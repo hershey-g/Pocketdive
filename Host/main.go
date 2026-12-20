@@ -337,15 +337,24 @@ func valid(v Event) bool {
 	return false
 }
 func fake(x, y float64) []byte {
-	im := image.NewRGBA(image.Rect(0, 0, 800, 500))
-	for j := 0; j < 500; j++ {
-		for i := 0; i < 800; i++ {
-			im.SetRGBA(i, j, color.RGBA{15, uint8(55 + j/4), uint8(80 + i/6), 255})
+	return fakeDisplay(x, y, false)
+}
+
+func fakeDisplay(x, y float64, detail bool) []byte {
+	scale := 1
+	if detail {
+		scale = 2
+	}
+	w, h := 800*scale, 500*scale
+	im := image.NewRGBA(image.Rect(0, 0, w, h))
+	for j := 0; j < h; j++ {
+		for i := 0; i < w; i++ {
+			im.SetRGBA(i, j, color.RGBA{15, uint8(55 + j/(4*scale)), uint8(80 + i/(6*scale)), 255})
 		}
 	}
-	for j := 0; j < 12; j++ {
-		for i := 0; i < 12; i++ {
-			im.Set(int(x*799)+i, int(y*499)+j, color.White)
+	for j := 0; j < 12*scale; j++ {
+		for i := 0; i < 12*scale; i++ {
+			im.Set(int(x*float64(w-1))+i, int(y*float64(h-1))+j, color.White)
 		}
 	}
 	var b bytes.Buffer

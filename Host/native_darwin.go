@@ -6,7 +6,7 @@ package main
 #cgo CFLAGS: -mmacosx-version-min=14.0
 #cgo LDFLAGS: -framework Foundation -framework ApplicationServices -framework ScreenCaptureKit -framework AudioToolbox -framework CoreAudio -framework ImageIO
 #include <stdlib.h>
-void *grab(int *, unsigned int);
+void *grab(int *, unsigned int, int, int);
 int cableAvailableNative(void);
 int audio(void*,int);
 void silence(void);
@@ -16,10 +16,19 @@ import "C"
 import "unsafe"
 
 func cableAvailable() bool { return C.cableAvailableNative() != 0 }
-func capture() []byte      { return captureDisplay(0) }
-func captureDisplay(id uint32) []byte {
+func capture() []byte      { return captureDisplay(0, false) }
+func captureDisplay(id uint32, detail bool) []byte {
+	if detail {
+		if frame := grabDisplay(id, 1); frame != nil {
+			return frame
+		}
+	}
+	return grabDisplay(id, 0)
+}
+
+func grabDisplay(id uint32, detail C.int) []byte {
 	var n C.int
-	p := C.grab(&n, C.uint(id))
+	p := C.grab(&n, C.uint(id), detail, maxDisplayJPEG)
 	if p == nil {
 		return nil
 	}

@@ -314,6 +314,9 @@ final class MenuViewer: NSObject, ObservableObject, WKNavigationDelegate {
       guard let value, value.utf8.count <= 2_796_204, let bytes = Data(base64Encoded: value),
         let frame = UIImage(data: bytes)
       else { return fail("Could not read the shared screen.") }
+      #if DEBUG
+        if image?.size != frame.size { menuTrace("frame size \(Int(frame.size.width))x\(Int(frame.size.height))") }
+      #endif
       image = frame
       webView?.evaluateJavaScript("frameDisplayed()", completionHandler: nil)
     case ("ended", _):
@@ -387,6 +390,12 @@ final class MenuViewer: NSObject, ObservableObject, WKNavigationDelegate {
   }
 
   // MARK: Display picker
+
+  func setScreenDetail(_ enabled: Bool) {
+    guard case .approved = phase else { return }
+    webView?.evaluateJavaScript(enabled ? "setScreenDetail(true)" : "setScreenDetail(false)",
+      completionHandler: nil)
+  }
 
   func selectDisplay(_ index: Int) {
     guard case .approved = phase, index != display, (0..<capabilities.count).contains(index) else { return }
@@ -600,6 +609,7 @@ struct MenuScreen: View {
   @State private var confirmEnd = false
   #if DEBUG
     @MainActor private static var pauseShot = false
+    @MainActor private static var tourShot = false
   #endif
 
   enum Sheet: String, Identifiable {
@@ -636,7 +646,7 @@ struct MenuScreen: View {
     // approval, using up the QR.
     .onAppear { UIApplication.shared.isIdleTimerDisabled = true }
     #if DEBUG
-      // Simulator screenshots: "-pdshot fullscreen|camera|help|voice|end|pause" as launch arguments.
+      // Simulator screenshots: "-pdshot fullscreen|camera|help|voice|end|pause|tour" as launch arguments.
       .task(id: viewer.image == nil) {
         guard viewer.image != nil, let i = CommandLine.arguments.firstIndex(of: "-pdshot"),
           i + 1 < CommandLine.arguments.count
@@ -648,6 +658,21 @@ struct MenuScreen: View {
         case "help": sheet = .help
         case "voice": sheet = .voice
         case "end": confirmEnd = true
+        case "tour":
+          // Once per launch: Screen 2, zoom in, zoom back out.
+          guard !Self.tourShot else { return }
+          Self.tourShot = true
+          Task {
+            try? await Task.sleep(for: .seconds(2))
+            menuTrace("tour screen 2")
+            viewer.selectDisplay(1)
+            try? await Task.sleep(for: .seconds(4))
+            menuTrace("tour zoom in")
+            zoomTick += 1
+            try? await Task.sleep(for: .seconds(5))
+            menuTrace("tour zoom out")
+            zoomTick += 1
+          }
         case "pause":
           // Once per launch: pause, then resume after 8 s.
           guard !Self.pauseShot else { return }
@@ -683,7 +708,8 @@ struct MenuScreen: View {
       if viewer.capabilities.count > 1 { tabs }
       ZStack(alignment: .bottomTrailing) {
         Color.black
-        RemoteCanvas(frame: frame, zoomTick: zoomTick)
+        RemoteCanvas(
+          frame: frame, zoomTick: zoomTick, screen: viewer.display, onDetail: viewer.setScreenDetail)
           .accessibilityLabel("Shared Mac screen")
         HStack(spacing: 10) {
           overlayButton("plus.magnifyingglass", "Zoom") { zoomTick += 1 }
@@ -831,7 +857,7 @@ struct MenuScreen: View {
       let h = min(proxy.size.width, proxy.size.height)
       ZStack {
         Color.black
-        RemoteCanvas(frame: frame)
+        RemoteCanvas(frame: frame, screen: viewer.display, onDetail: viewer.setScreenDetail)
           .accessibilityLabel("Shared Mac screen")
         VStack(spacing: 10) {
           Spacer()
