@@ -9,6 +9,7 @@
 <key>CFBundleIconFile</key><string>Pocketdive.icns</string>
 <key>CFBundleShortVersionString</key><string>0.5.3</string>
 <key>CFBundleVersion</key><string>12</string>
+<key>PocketdiveSite</key><string>https://pocketdive.hersheyg.app</string>
 <key>LSMinimumSystemVersion</key><string>14.0</string>
 <key>LSUIElement</key><true/>
 <key>NSLocalNetworkUsageDescription</key><string>Accept secure remote sessions from the iPhone you paired with this Mac.</string>

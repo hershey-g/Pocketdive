@@ -17,7 +17,7 @@ struct MenuInvite {
       let raw = Self.decodeKey(String(fragment.dropFirst(7)))
     else { return nil }
 
-    let production = url.scheme == "https" && url.host == "pocketdive.ai" && url.port == nil
+    let production = url.scheme == "https" && url.port == nil && Self.sites.contains(url.host ?? "")
     #if DEBUG
       let loopback = url.scheme == "http" && url.host == "127.0.0.1" && url.port == 5173
     #else
@@ -48,6 +48,20 @@ struct MenuInvite {
       .replacingOccurrences(of: "/", with: "_")
       .replacingOccurrences(of: "=", with: "")
   }
+
+  /// pocketdive.ai, plus the host of a fork's own pairing site (PocketdiveSite in Info.plist).
+  static let sites: Set<String> = {
+    var hosts: Set<String> = ["pocketdive.ai"]
+    if let value = Bundle.main.object(forInfoDictionaryKey: "PocketdiveSite") as? String,
+      !value.contains("?"), !value.contains("#"),
+      let u = URLComponents(string: value), u.scheme == "https", u.port == nil,
+      u.user == nil, u.password == nil, u.path.isEmpty || u.path == "/",
+      let host = u.host, host.contains("."), host == host.lowercased()
+    {
+      hosts.insert(host)
+    }
+    return hosts
+  }()
 
   private static func decodeKey(_ value: String) -> Data? {
     guard value.range(of: "^[A-Za-z0-9_-]{43}$", options: .regularExpression) != nil,

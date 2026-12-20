@@ -31,8 +31,15 @@ import SwiftUI
     sample.event("pocket https://example.org/#pocket=" + testKey)
     guard sample.qr == nil, !sample.pocket else { return false }
     sample.pocket = true
-    sample.event("pocket https://pocketdive.ai/#pocket=" + testKey)
-    guard sample.qr != nil, sample.pocketLink == "https://pocketdive.ai/#pocket=" + testKey else { return false }
+    let site = pocketdiveSite.absoluteString
+    sample.event("pocket " + site + "/#pocket=" + testKey)
+    guard sample.qr != nil, sample.pocketLink == site + "/#pocket=" + testKey else { return false }
+    let fallback = URL(string: "https://pocketdive.ai")!
+    guard configuredSite(nil) == fallback, configuredSite("http://a.example") == fallback,
+      configuredSite("https://a.example/x") == fallback, configuredSite("https://a.example:444") == fallback,
+      configuredSite("https://A.example") == fallback, configuredSite("https://a.example/?q") == fallback,
+      configuredSite("https://a.example/").absoluteString == "https://a.example"
+    else { return false }
     sample.event("session pocket")
     guard !sample.connected, !sample.pocket, sample.pocketLink == nil else { return false }
     sample.pocket = true

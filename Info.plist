@@ -5,7 +5,8 @@
 <key>CFBundleName</key><string>Pocketdive</string>
 <key>CFBundleShortVersionString</key><string>0.4.0</string>
 <key>UISupportedInterfaceOrientations</key><array><string>UIInterfaceOrientationPortrait</string></array>
-<key>CFBundleVersion</key><string>6</string>
+<key>CFBundleVersion</key><string>7</string>
+<key>PocketdiveSite</key><string>https://pocketdive.hersheyg.app</string>
 <key>CFBundlePackageType</key><string>APPL</string>
 <key>NSCameraUsageDescription</key><string>Scan your computer’s pairing code, or share what you point at with Skydive on your Mac when you tap Camera.</string>
 <key>NSLocalNetworkUsageDescription</key><string>Connect to the computer you selected.</string>

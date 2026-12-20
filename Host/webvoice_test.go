@@ -43,3 +43,24 @@ func TestVoiceProofAndPeak(t *testing.T) {
 		t.Fatal("signed little endian peak")
 	}
 }
+
+func TestSiteOrigin(t *testing.T) {
+	for in, want := range map[string]string{
+		"":                                    defaultSite,
+		"https://pocketdive.hersheyg.app":     "https://pocketdive.hersheyg.app",
+		"https://pocketdive.hersheyg.app/":    "https://pocketdive.hersheyg.app",
+		"http://pocketdive.hersheyg.app":      defaultSite,
+		"https://pocketdive.hersheyg.app:444": defaultSite,
+		"https://pocketdive.hersheyg.app/x":   defaultSite,
+		"https://pocketdive.hersheyg.app/?a":  defaultSite,
+		"https://pocketdive.hersheyg.app/#a":  defaultSite,
+		"https://u@pocketdive.hersheyg.app":   defaultSite,
+		"https://Pocketdive.hersheyg.app":     defaultSite,
+		"https://localhost":                   defaultSite,
+		"pocketdive.hersheyg.app":             defaultSite,
+	} {
+		if got := siteOrigin(in); got != want {
+			t.Errorf("siteOrigin(%q) = %q, want %q", in, got, want)
+		}
+	}
+}
