@@ -101,6 +101,19 @@ enum MenuPairError: LocalizedError {
   }
 }
 
+struct MenuDescription: Codable {
+  let type: String
+  let sdp: String
+}
+
+/// The sealed `answer` the phone writes. `native` is only present (true) on the first join from a
+/// QR, so the Mac knows it may send a trust key. Never on a resume.
+struct MenuAnswer: Encodable {
+  let nonce: String
+  let answer: MenuDescription
+  var native: Bool?
+}
+
 enum MenuHome: Equatable { case connect, pair, session }
 
 /// Pure deciders for the trusted iPhone flow. The long-lived trust key T works like a recovery
@@ -134,6 +147,16 @@ enum MenuTrust {
   static func needsReplaceConfirmation(savedID: String?, newID: String) -> Bool {
     guard let savedID, !savedID.isEmpty else { return false }
     return savedID != newID
+  }
+
+  /// `"native": true` goes into the answer only on the first join, never on a resume.
+  static func nativeFlag(resuming: Bool) -> Bool? { resuming ? nil : true }
+
+  /// Confirm to the Mac with `{"type":"trusted"}` only when this welcome carried a trust key, the
+  /// connection is not a resume, and the phone now holds that key (saved, or the same Mac was
+  /// already saved). Never after a failed save or a declined Replace.
+  static func shouldSendTrusted(welcomeCarriedTrust: Bool, resumed: Bool, saved: Bool) -> Bool {
+    welcomeCarriedTrust && !resumed && saved
   }
 
   static func isKey(_ value: String) -> Bool {

@@ -75,6 +75,7 @@ final class MenuViewer: NSObject, ObservableObject, WKNavigationDelegate {
   /// The trusted invite's link, in memory only while this session needs it. Never logged.
   private var trustedLink: String?
   private var everApproved = false
+  private var trustedConfirmed = false
   /// A trusted Mac is saved, so ending this session still lets the phone reconnect with one tap.
   @Published private(set) var canReconnect = false
   /// A different Mac is already trusted. The screen asks before replacing it.
@@ -248,9 +249,11 @@ final class MenuViewer: NSObject, ObservableObject, WKNavigationDelegate {
     else { return }
     if Vault.hasTrusted() {
       if !MenuTrust.needsReplaceConfirmation(savedID: Vault.trustedID() ?? "?", newID: trusted.id) {
-        // The same Mac again: its saved key already works, nothing to write.
+        // The same Mac again: its saved key already works, nothing to write. Still confirm, so
+        // the Mac saves the same key again.
         trustedLink = trusted.link
         canReconnect = true
+        confirmTrusted(saved: true)
       } else {
         pendingTrust = trusted
       }
@@ -259,11 +262,21 @@ final class MenuViewer: NSObject, ObservableObject, WKNavigationDelegate {
     persistTrust(trusted, replacing: nil)
   }
 
+  /// One `{"type":"trusted"}` on this session, only after the key is held on the phone.
+  private func confirmTrusted(saved: Bool) {
+    guard MenuTrust.shouldSendTrusted(welcomeCarriedTrust: true, resumed: beganTrusted, saved: saved),
+      !closed, !trustedConfirmed
+    else { return }
+    trustedConfirmed = true
+    webView?.evaluateJavaScript("confirmTrusted()", completionHandler: nil)
+  }
+
   private func persistTrust(_ trusted: MenuInvite, replacing old: MenuInvite?) {
     do {
       try Vault.saveTrusted(trusted, replacing: old)
       trustedLink = trusted.link
       canReconnect = true
+      confirmTrusted(saved: true)
     } catch {
       trustNotice = MenuTrust.saveFailedMessage
       #if DEBUG

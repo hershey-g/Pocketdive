@@ -51,6 +51,14 @@ function send(value) {
   }
 }
 
+// Tell the Mac the trusted key is saved on this phone. Once, first connection only.
+let trustedSent = false
+function confirmTrusted() {
+  if (closed || !approved || resuming || trustedSent || channels.pocketdive?.readyState !== "open") return
+  trustedSent = true
+  send(JSON.stringify({ type: "trusted" }))
+}
+
 function announceReady() {
   if (!closed && ready && channels.pocketdive?.readyState === "open" &&
       channels.pictures?.readyState === "open") {

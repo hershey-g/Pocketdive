@@ -38,3 +38,28 @@ extension TrustTests {
     }
   }
 }
+
+extension TrustTests {
+  static func contract() {
+    let description = MenuDescription(type: "answer", sdp: "v=0")
+    func json(_ answer: MenuAnswer) -> [String: Any] {
+      let data = (try? JSONEncoder().encode(answer)) ?? Data()
+      return (try? JSONSerialization.jsonObject(with: data) as? [String: Any]) ?? [:]
+    }
+    // Native declaration: only on the first join, never on a resume.
+    let first = json(MenuAnswer(nonce: "n", answer: description, native: MenuTrust.nativeFlag(resuming: false)))
+    check("native: first join declares native true", first["native"] as? Bool == true)
+    check("native: first join keeps nonce and answer",
+      first["nonce"] as? String == "n" && (first["answer"] as? [String: String])?["type"] == "answer")
+    let resume = json(MenuAnswer(nonce: "n", answer: description, native: MenuTrust.nativeFlag(resuming: true)))
+    check("native: resume omits the field", resume["native"] == nil)
+    check("native: resume keeps nonce and answer", resume["nonce"] as? String == "n" && resume["answer"] != nil)
+    check("native: flag values", MenuTrust.nativeFlag(resuming: false) == true && MenuTrust.nativeFlag(resuming: true) == nil)
+
+    // When to confirm {"type":"trusted"}.
+    check("trusted: carried, first, saved", MenuTrust.shouldSendTrusted(welcomeCarriedTrust: true, resumed: false, saved: true))
+    check("trusted: not without trust in the welcome", !MenuTrust.shouldSendTrusted(welcomeCarriedTrust: false, resumed: false, saved: true))
+    check("trusted: never on a resume", !MenuTrust.shouldSendTrusted(welcomeCarriedTrust: true, resumed: true, saved: true))
+    check("trusted: not after a failed save or declined replace", !MenuTrust.shouldSendTrusted(welcomeCarriedTrust: true, resumed: false, saved: false))
+  }
+}
