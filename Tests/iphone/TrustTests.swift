@@ -123,6 +123,8 @@ struct TrustTests {
       check("pairing origin reused for trusted invite", false)
     }
 
+    deciders()
+
     if failures > 0 {
       print("\(failures) failure(s)")
       exit(1)

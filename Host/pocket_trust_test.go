@@ -219,18 +219,24 @@ func TestAwaitTrust(t *testing.T) {
 	}
 }
 
-// A fake pairing service. It only answers resume polls for the mailbox id it
-// was given and records every id it was asked about.
+// A fake pairing service. It answers resume polls per mailbox id (sha256 of the
+// key), stores close notices like the real service, and records every poll and
+// every close write so tests can assert what the helper did and did not send.
 type trustMailbox struct {
-	mu     sync.Mutex
-	id     string
-	reply  pocketReply
-	polled map[string]int
+	mu      sync.Mutex
+	id      string
+	replies map[string]pocketReply
+	polled  map[string]int
+	closes  map[string]int
+}
+
+func mailboxID(key []byte) string {
+	digest := sha256.Sum256(key)
+	return hex.EncodeToString(digest[:])
 }
 
 func newTrustMailbox(t *testing.T, key []byte) (*httptest.Server, *trustMailbox) {
-	digest := sha256.Sum256(key)
-	m := &trustMailbox{id: hex.EncodeToString(digest[:]), polled: map[string]int{}}
+	m := &trustMailbox{id: mailboxID(key), replies: map[string]pocketReply{}, polled: map[string]int{}, closes: map[string]int{}}
 	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		var req map[string]string
 		if json.NewDecoder(r.Body).Decode(&req) != nil || r.URL.Path != "/api/pair" {
@@ -241,9 +247,14 @@ func newTrustMailbox(t *testing.T, key []byte) (*httptest.Server, *trustMailbox)
 		defer m.mu.Unlock()
 		reply := pocketReply{}
 		if req["action"] == "resume" {
-			m.polled[req["id"]]++
-			if req["id"] == m.id && req["slot"] == "" {
-				reply = m.reply
+			if req["slot"] == "close" {
+				m.closes[req["id"]]++
+				stored := m.replies[req["id"]]
+				stored.Closed = req["box"]
+				m.replies[req["id"]] = stored
+			} else {
+				m.polled[req["id"]]++
+				reply = m.replies[req["id"]]
 			}
 		}
 		_ = json.NewEncoder(w).Encode(reply)
@@ -252,15 +263,22 @@ func newTrustMailbox(t *testing.T, key []byte) (*httptest.Server, *trustMailbox)
 	return srv, m
 }
 
-func (m *trustMailbox) set(reply pocketReply) {
+// set replaces the reply for the primary (T) mailbox.
+func (m *trustMailbox) set(reply pocketReply) { m.setFor(m.id, reply) }
+func (m *trustMailbox) setFor(id string, reply pocketReply) {
 	m.mu.Lock()
-	m.reply = reply
+	m.replies[id] = reply
 	m.mu.Unlock()
 }
 func (m *trustMailbox) polls(id string) int {
 	m.mu.Lock()
 	defer m.mu.Unlock()
 	return m.polled[id]
+}
+func (m *trustMailbox) closeWrites(id string) int {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	return m.closes[id]
 }
 
 func TestTrustedModeTurnsSealedWakeIntoAttemptRoom(t *testing.T) {
