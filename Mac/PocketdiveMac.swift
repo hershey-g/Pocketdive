@@ -91,6 +91,26 @@ func makeCode(_ invitation: String) -> NSImage? {
   /// A code is on screen or the phone is joining. Closing the menu now would
   /// strand the phone, so the menu pops out into its own window instead.
   var pairingPending: Bool { pocket && !connected && (qr != nil || pairing || verifyingPhone) }
+  /// Pairing moved into its own window after the menu closed.
+  var poppedOut = false
+  /// Closing the menu now should keep pairing in a window. Remote pairing runs
+  /// without the menu, so it never pops out.
+  var shouldPopOut: Bool { pairingPending && popoverOpen && !remote && !poppedOut }
+  /// The pairing window was closed: that cancels pairing unless the phone is in.
+  func pairWindowClosed() {
+    poppedOut = false
+    if pocket && !connected { stop() }
+    dismissed()
+  }
+  /// A shown code ran out. An open menu gets a new one; a popped-out window
+  /// stops instead of minting codes forever on every Space.
+  func codeExpired() {
+    if attending && !poppedOut { startPocket() } else {
+      let wasOut = poppedOut
+      stop()
+      if wasOut { closePopover?() }
+    }
+  }
   var readyForQR: Bool { screenOK && (viewOnly || (skydiveOK && driver && (!autoListen || accessOK))) }
   var needsRestart: Bool { !driver && MicrophoneSetup.installed }
   @Published var installingMic = false
@@ -528,7 +548,7 @@ func makeCode(_ invitation: String) -> NSImage? {
         try? await Task.sleep(for: .seconds(self?.remote == true ? 280 : 105))
         guard !Task.isCancelled, let self, self.pocket, !self.connected, !self.pairing else { return }
         // A closed menu gets a fresh code when it next opens.
-        if self.attending { self.startPocket() } else { self.stop() }
+        self.codeExpired()
       }
     case "verify":
       guard pocket, !connected, !submitted, !verifyingPhone, value == "phone"
@@ -797,7 +817,7 @@ func makeCode(_ invitation: String) -> NSImage? {
       NotificationCenter.default.removeObserver(self, name: NSWindow.didMoveNotification, object: window)
     }
     menuWindow = nil
-    if model.pairingPending && model.attending && !model.testMode {
+    if model.shouldPopOut && !model.testMode {
       popOut()
     } else {
       model.dismissed()
@@ -827,14 +847,15 @@ func makeCode(_ invitation: String) -> NSImage? {
       window.center()
     }
     pairWindow = window
+    model.poppedOut = true
     NSApp.activate()
     window.makeKeyAndOrderFront(nil)
   }
   func windowWillClose(_ notification: Notification) {
     guard let window = notification.object as? NSWindow, window === pairWindow else { return }
     pairWindow = nil
-    // Same as closing the menu: a pending code waits 150 s, digits are dropped.
-    model.dismissed()
+    // Closing the pairing window cancels pairing.
+    model.pairWindowClosed()
   }
   /// The menu, or the popped-out window when one is up.
   func showMenu() {
