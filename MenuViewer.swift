@@ -706,10 +706,12 @@ struct MenuScreen: View {
       Button { sheet = .help } label: {
         Image(systemName: "questionmark.circle").font(.system(size: 22)).frame(width: 40, height: 40)
       }.accessibilityLabel("Help").foregroundStyle(.secondary)
+      if viewer.canPause {
       Button { viewer.pause() } label: {
         Text("Pause").font(.system(size: 15, weight: .semibold))
           .padding(.horizontal, 14).frame(height: 36).background(Color(.secondarySystemFill), in: Capsule())
       }.accessibilityLabel("Pause").accessibilityHint("Turns off screen, mic and camera. Resume without scanning.")
+      }
       Button(action: endSession) {
         Text("End").font(.system(size: 15, weight: .semibold)).foregroundStyle(.white)
           .padding(.horizontal, 14).frame(height: 36).background(Color.red, in: Capsule())
