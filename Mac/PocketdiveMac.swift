@@ -109,6 +109,7 @@ func makeCode(_ invitation: String) -> NSImage? {
       let wasOut = poppedOut
       stop()
       if wasOut { closePopover?() }
+      startTrustedListener()
     }
   }
   var readyForQR: Bool { screenOK && (viewOnly || (skydiveOK && driver && (!autoListen || accessOK))) }
@@ -154,6 +155,7 @@ func makeCode(_ invitation: String) -> NSImage? {
   var status: String {
     if recovering { return "Waiting for iPhone" }
     if pocket { return connected ? "iPhone connected" : "Pair iPhone" }
+    if trustedListening { return connected ? "iPhone connected" : "Ready for your iPhone" }
     if browser { return connected ? "Browser connected" : "Connecting" }
     return running ? (connected ? "Connected" : "Sharing") : "Off"
   }
@@ -161,6 +163,32 @@ func makeCode(_ invitation: String) -> NSImage? {
   var input: Pipe?
   var updateIcon: (() -> Void)?
   var testMode = false
+
+  // Trusted iPhone. See Trust.swift. T lives in the store and in memory only
+  // while the helper needs it; it is never logged or shown.
+  var trustStore: TrustStore = KeychainTrustStore()
+  /// The headless -trusted helper is running, from launch until it stops.
+  /// It stays true during a trusted session.
+  var trustedListening = false
+  /// The T for the QR helper that is pairing now. Saved only after the digits were approved.
+  var candidateTrust: String?
+  /// The screen is locked, the session is switched away or the Mac sleeps.
+  var screenLocked = false
+  /// Replaces the real helper launch. It must set `child` and `input`. Tests use it.
+  var launcher: (@MainActor ([String]) -> Void)?
+  @Published var trustRevision = 0
+  /// Digest of the last wake the helper accepted. Memory only. Handed back after a relaunch.
+  private var lastSeen: String?
+  private var trustedForcedViewOnly = false
+  private var trustedLaunchedAt = Date.distantPast
+  private var trustedQuickExits = 0
+  private var trustedRetry: Task<Void, Never>?
+  var hasTrustedIPhone: Bool { trustStore.load() != nil }
+  /// Everything except permissions: nothing else runs and nobody is mid-pairing.
+  var shouldListenTrusted: Bool {
+    child == nil && !trustedListening && !pocket && !browser && !running && !connected && !privateMode
+      && !remote && !screenLocked && !installingMic && !quitting && qr == nil && hasTrustedIPhone
+  }
   var webReady = false
   func refresh() {
     screenOK = CGPreflightScreenCaptureAccess()
@@ -195,7 +223,8 @@ func makeCode(_ invitation: String) -> NSImage? {
     cancelPermissionWait()
     refresh()
     if skydiveOK && driver && (accessOK || !autoListen) { viewOnly = false }
-    if child == nil {
+    // An idle trusted listener makes way for a pairing code. A connected one stays.
+    if child == nil || (trustedListening && !connected) {
       ended = false
       startPocket()
     }
@@ -216,7 +245,10 @@ func makeCode(_ invitation: String) -> NSImage? {
   func dismissed() {
     popoverOpen = false
     phoneDigits = ""
-    guard pocket && !connected else { return }
+    guard pocket && !connected else {
+      startTrustedListener()
+      return
+    }
     idleStop?.cancel()
     let owner = child
     idleStop = Task { [weak self] in
@@ -225,6 +257,7 @@ func makeCode(_ invitation: String) -> NSImage? {
         self.pocket, !self.connected
       else { return }
       self.stop()
+      self.startTrustedListener()
     }
   }
   func continueWithoutVoice() {
@@ -235,29 +268,139 @@ func makeCode(_ invitation: String) -> NSImage? {
   func startPocket() {
     guard attending, !privateMode, !running, !browser, !connected, !installingMic else { return }
     let keepRemote = remote
-    if pocket { stop() }
+    // A pairing code needs the helper slot. An idle trusted listener goes first.
+    if pocket || (trustedListening && !connected) { stop() }
     remote = keepRemote
     guard readyForQR, child == nil else { remote = false; return }
     cancelPermissionWait()
     notice = ""
     ended = false
     pocket = true
-    // Enumerate all active displays, with the main display first. Never accept
-    // an arbitrary Core Graphics display ID from the network.
+    let flags = ["-panel", "-pocket", "-displays", displayList().map { String($0) }.joined(separator: ",")]
+    let sync = autoListen && !viewOnly ? ["-sync-voice"] : []
+    // A fresh candidate T goes to the helper on stdin. It becomes the trusted
+    // key only if this pairing reaches `session pocket` after the digits.
+    let candidate = Model.makeTrustKey()
+    candidateTrust = candidate.isEmpty ? nil : candidate
+    launch(flags + (testMode ? ["-demo"] : []) + (viewOnly ? ["-no-voice"] : []) + sync)
+    if child != nil, let candidate = candidateTrust { send(Model.trustLine(candidate)) }
+  }
+  /// All active displays, main display first. Never accept an arbitrary
+  /// Core Graphics display ID from the network.
+  private func displayList() -> [UInt32] {
     let first = CGMainDisplayID()
     let ids = NSScreen.screens.compactMap {
       ($0.deviceDescription[NSDeviceDescriptionKey("NSScreenNumber")] as? NSNumber)?.uint32Value
     }
     let all = [first] + ids.filter { $0 != first }
     offeredDisplays = all.count
-    let flags = ["-panel", "-pocket", "-displays", all.map { String($0) }.joined(separator: ",")]
-    let sync = autoListen && !viewOnly ? ["-sync-voice"] : []
-    launch(flags + (testMode ? ["-demo"] : []) + (viewOnly ? ["-no-voice"] : []) + sync)
+    return all
+  }
+  /// One line to the helper's stdin. A broken pipe stops it.
+  @discardableResult private func send(_ data: Data) -> Bool {
+    guard let input else { return false }
+    do { try input.fileHandleForWriting.write(contentsOf: data); return true }
+    catch { stop(); return false }
+  }
+
+  // MARK: Trusted iPhone
+
+  func trustedArguments(displays: [UInt32]) -> [String] {
+    ["-panel", "-pocket", "-trusted", "-displays", displays.map { String($0) }.joined(separator: ",")]
+      + (testMode ? ["-demo"] : []) + (viewOnly ? ["-no-voice"] : [])
+      + (autoListen && !viewOnly ? ["-sync-voice"] : [])
+  }
+  /// Starts the headless helper that waits for the paired iPhone. Safe to call
+  /// from anywhere: it does nothing unless nothing else is running.
+  func startTrustedListener() {
+    if testMode && launcher == nil { return }
+    guard shouldListenTrusted, let trust = trustStore.load() else { return }
+    if !testMode { refresh() }
+    guard screenOK else { return }
+    // Nobody is at the Mac to finish voice setup: fall back to the screen alone.
+    if !readyForQR {
+      viewOnly = true
+      trustedForcedViewOnly = true
+    }
+    trustedRetry?.cancel()
+    trustedRetry = nil
+    trustedLaunchedAt = Date()
+    launch(trustedArguments(displays: displayList()))
+    guard child != nil, input != nil else { return }
+    trustedListening = true
+    guard send(Model.trustLine(trust)) else { return }
+    if let seen = lastSeen { send(Data(("seen " + seen + "\n").utf8)) }
+  }
+  func forgetTrustedIPhone() {
+    trustStore.clear()
+    lastSeen = nil
+    candidateTrust = nil
+    if trustedListening { stop() }
+    trustRevision += 1
+  }
+  /// End session: only the session ends. The listener comes back.
+  func endSession() {
+    stop()
+    ended = true
+    startTrustedListener()
+  }
+  func screenDidLock() {
+    screenLocked = true
+    if child != nil { stop() }
+  }
+  func screenDidUnlock() {
+    screenLocked = false
+    startTrustedListener()
+  }
+  /// A helper that dies at once, again and again, is not relaunched in a tight loop.
+  private func scheduleTrustedRestart() {
+    trustedQuickExits += 1
+    let wait = min(300, 5 << min(trustedQuickExits, 6))
+    trustedRetry?.cancel()
+    trustedRetry = Task { [weak self] in
+      try? await Task.sleep(for: .seconds(wait))
+      guard !Task.isCancelled, let self else { return }
+      self.startTrustedListener()
+    }
+  }
+  func helperExited(_ task: Process) {
+    guard child === task else { return }
+    if trustedListening {
+      let quick = Date().timeIntervalSince(trustedLaunchedAt) < 5
+      stop()
+      if quick && !testMode { scheduleTrustedRestart() } else {
+        trustedQuickExits = 0
+        startTrustedListener()
+      }
+      return
+    }
+    if pocket {
+      let joined = connected
+      if !joined && (submitted || verifyingPhone) {
+        notice = "The code didn’t match or pairing expired. Scan a new code to try again."
+      }
+      stop()
+      ended = true
+      if !joined && notice.isEmpty { notice = "Couldn’t pair. Check your connection and try again." }
+      startTrustedListener()
+      return
+    }
+    let web = browser
+    stop()
+    if web {
+      startTrustedListener()
+      return
+    }
+    notice =
+      "Couldn’t run the host. Stop any Terminal copy of Pocketdive and check Keychain access, then turn sharing on again."
   }
   func privateSharing(_ active: Bool) {
-    if pocket && !connected { stop() }
+    if (pocket || trustedListening) && !connected { stop() }
     privateMode = active
-    if !active { startPocket() }
+    if !active {
+      startPocket()
+      startTrustedListener()
+    }
   }
   func installDriver() {
     // Local consent only. No launch, web URL or remote message calls this action.
@@ -284,7 +427,7 @@ func makeCode(_ invitation: String) -> NSImage? {
       let key = u.fragment, key.utf8.count == 64,
       key.allSatisfy({ $0.isASCII && $0.isHexDigit })
     else { return }
-    if pocket && !connected { stop() }
+    if (pocket || trustedListening) && !connected { stop() }
     guard child == nil else {
       showMessage("Pocketdive is busy", "End your current session or switch off private sharing before connecting Pocketdive.")
       return
@@ -340,7 +483,7 @@ func makeCode(_ invitation: String) -> NSImage? {
     }
   }
   func feedback(_ line: String) {
-    guard pocket, connected, !recovering, !viewOnly, !testMode, let input else { return }
+    guard pocket || trustedListening, connected, !recovering, !viewOnly, !testMode, let input else { return }
     try? input.fileHandleForWriting.write(contentsOf: Data((line + "\n").utf8))
   }
   private func finishListening() {
@@ -426,8 +569,11 @@ func makeCode(_ invitation: String) -> NSImage? {
     verifyingPhone = false
     phoneDigits = ""
     submitted = false
-    let graceful = pocket && connected
+    let graceful = (pocket || trustedListening) && connected
     pocket = false
+    trustedListening = false
+    candidateTrust = nil
+    if trustedForcedViewOnly { viewOnly = false; trustedForcedViewOnly = false }
     let p = child
     child = nil
     try? input?.fileHandleForWriting.close()
@@ -463,6 +609,10 @@ func makeCode(_ invitation: String) -> NSImage? {
     launch(testMode ? ["-panel", "-demo"] : ["-panel", "-ip", ip])
   }
   private func launch(_ arguments: [String], key: String? = nil) {
+    if let launcher {
+      launcher(arguments)
+      return
+    }
     let p = Process()
     let pipe = Pipe()
     let control = Pipe()
@@ -479,24 +629,7 @@ func makeCode(_ invitation: String) -> NSImage? {
     p.standardInput = control
     p.standardError = FileHandle.nullDevice
     p.terminationHandler = { [weak self] task in
-      Task { @MainActor in
-        guard let self, self.child === task else { return }
-        if self.pocket {
-          let joined = self.connected
-          if !joined && (self.submitted || self.verifyingPhone) {
-            self.notice = "The code didn’t match or pairing expired. Scan a new code to try again."
-          }
-          self.stop()
-          self.ended = true
-          if !joined && self.notice.isEmpty { self.notice = "Couldn’t pair. Check your connection and try again." }
-          return
-        }
-        let web = self.browser
-        self.stop()
-        if web { return }
-        self.notice =
-          "Couldn’t run the host. Stop any Terminal copy of Pocketdive and check Keychain access, then turn sharing on again."
-      }
+      Task { @MainActor in self?.helperExited(task) }
     }
     do {
       try p.run()
@@ -560,7 +693,7 @@ func makeCode(_ invitation: String) -> NSImage? {
       // Bring the code field back if the menu was closed while the phone joined.
       if !attending { openPopover?() }
     case "recovering":
-      guard pocket, connected else { return }
+      guard pocket || trustedListening, connected else { return }
       recovering = value == "1"
       if recovering {
         stopRequest = nil
@@ -574,7 +707,7 @@ func makeCode(_ invitation: String) -> NSImage? {
     case "pairing":
       if pocket { pairing = true; qr = nil }
     case "photo":
-      guard pocket, connected else { return }
+      guard pocket || trustedListening, connected else { return }
       if value == "-" {
         preview.hide()
         cameraOn = false
@@ -592,13 +725,33 @@ func makeCode(_ invitation: String) -> NSImage? {
       if !testMode && !CGPreflightScreenCaptureAccess() {
         notice = "Allow Screen Recording in Settings to share the Mac’s display."
       }
+    case "trust":
+      handleTrust(value)
     case "session":
       if value == "-" {
+        let trusted = trustedListening
         if pocket { ended = true }
         clearSession()
+        // A trusted session ended: only the session. The listener comes back.
+        if trusted {
+          stop()
+          startTrustedListener()
+        }
+      } else if value == "trusted" {
+        acceptTrustedSession()
       } else {
+        // The headless listener never reports a code pairing or anything else.
+        if trustedListening { stop(); return }
         if pocket {
           guard submitted, value == "pocket" else { stop(); return }
+          // The phone proved the six digits: this pairing's key becomes the trusted one.
+          if let candidate = candidateTrust {
+            trustStore.save(candidate)
+            candidateTrust = nil
+            lastSeen = nil
+            trustRevision += 1
+            if trustStore.load() != candidate { notice = "Couldn’t save your trusted iPhone to the Keychain." }
+          }
           connected = true
           qr = nil
           pairing = false
@@ -626,7 +779,7 @@ func makeCode(_ invitation: String) -> NSImage? {
       if voice && autoListen && !testMode { listening.start(remote: true) }
       updateIcon?()
     case "stop-listening":
-      guard pocket, connected, !recovering, !viewOnly, !testMode, !voice, autoListen,
+      guard pocket || trustedListening, connected, !recovering, !viewOnly, !testMode, !voice, autoListen,
         let number = UInt32(value), number > 0, String(number) == value else { return }
       stopRequest = value
       finishListening()
@@ -637,10 +790,47 @@ func makeCode(_ invitation: String) -> NSImage? {
       case "pair": notice = "This connection expired or was interrupted. Try a fresh code."
       case "audio": notice = "Voice is unavailable. Finish microphone setup and restart your Mac."
       case "access": notice = "Allow Pocketdive in Accessibility, then retry."
+      case "trust": notice = ""
       default: notice = "Allow Pocketdive in Screen Recording, then quit and reopen Pocketdive."
       }
     default: break
     }
+  }
+  /// `trust seen <digest>` and `trust revoked`, from a trusted helper only.
+  private func handleTrust(_ value: String) {
+    if value == "revoked" {
+      // The phone forgot this Mac. Only a trusted helper may delete T.
+      let trusted = trustedListening
+      stop()
+      if trusted {
+        trustStore.clear()
+        lastSeen = nil
+        trustRevision += 1
+      }
+    } else if trustedListening, let digest = value.hasPrefix("seen ") ? String(value.dropFirst(5)) : nil,
+      Model.validDigest(digest)
+    {
+      lastSeen = digest
+    }
+  }
+  /// The paired iPhone connected with no code. Fail closed unless the headless
+  /// listener is running and nothing else is on screen.
+  private func acceptTrustedSession() {
+    guard trustedListening, !connected, !pocket, !browser, !privateMode, !screenLocked, qr == nil else {
+      stop()
+      return
+    }
+    // Never start capture with the menu open.
+    if popoverOpen { closePopover?() }
+    guard child != nil, send(Data("visible\n".utf8)) else { stop(); return }
+    trustedQuickExits = 0
+    peer = "Your iPhone"
+    connected = true
+    if !testMode && activeSession == nil {
+      activeSession = ProcessInfo.processInfo.beginActivity(
+        options: [.idleSystemSleepDisabled], reason: "Pocketdive phone session")
+    }
+    updateIcon?()
   }
   func setLogin(_ enabled: Bool) {
     do {
@@ -798,9 +988,17 @@ func makeCode(_ invitation: String) -> NSImage? {
     for event in [NSWorkspace.willSleepNotification, NSWorkspace.sessionDidResignActiveNotification] {
       center.addObserver(self, selector: #selector(stopBrowser), name: event, object: nil)
     }
+    for event in [NSWorkspace.didWakeNotification, NSWorkspace.sessionDidBecomeActiveNotification] {
+      center.addObserver(self, selector: #selector(maybeUnlocked), name: event, object: nil)
+    }
     DistributedNotificationCenter.default().addObserver(
       self, selector: #selector(stopBrowser), name: Notification.Name("com.apple.screenIsLocked"), object: nil)
+    DistributedNotificationCenter.default().addObserver(
+      self, selector: #selector(maybeUnlocked), name: Notification.Name("com.apple.screenIsUnlocked"), object: nil)
     RemotePair.listen(model)
+    // A paired iPhone can connect with nobody at the Mac, so wait for it from launch.
+    model.screenLocked = Self.sessionLocked()
+    model.startTrustedListener()
 
     // Open at login never starts an unattended private listener.
     if !model.browser {
@@ -884,11 +1082,22 @@ func makeCode(_ invitation: String) -> NSImage? {
     let target = MenuPlacement.frame(size: window.frame.size, anchor: menuAnchor, visible: menuArea)
     if window.frame != target { window.setFrame(target, display: true) }
   }
+  /// Lock, sleep, fast user switching: stop everything, including the trusted listener.
   @objc func stopBrowser() {
     model.cancelPermissionWait()
-    if model.child != nil { model.stop() }
+    model.screenDidLock()
     pop.performClose(nil)
     pairWindow?.close()
+  }
+  static func sessionLocked() -> Bool {
+    (CGSessionCopyCurrentDictionary() as? [String: Any])?["CGSSessionScreenIsLocked"] as? Bool ?? false
+  }
+  /// Unlock, wake and switching back. Waking can leave the lock screen up, so ask the session.
+  @objc func maybeUnlocked() {
+    DispatchQueue.main.asyncAfter(deadline: .now() + 1.5) { [weak self] in
+      guard let self, !Self.sessionLocked() else { return }
+      self.model.screenDidUnlock()
+    }
   }
   func application(_ app: NSApplication, open urls: [URL]) {
     if let url = urls.first, !CommandLine.arguments.contains("--self-test") {

@@ -23,6 +23,19 @@ The native endpoint rejects browser origins and requires a bearer header and an 
 - Explicit Close clears the tab’s key. The peers send an end message on the channel and a best-effort sealed revocation in a separate cache entry for up to five minutes. Offline devices can miss that notice. End the session on the Mac if the tab is lost. A disconnected Mac can otherwise remain waiting indefinitely. Mac lock, sleep, quit or End session always revokes a menu grant locally.
 - Desktop website sessions keep the Mac tab’s existing display tracks and local voice connection. After a verified reconnect, only still-live, previously approved tracks are reattached. Refreshing the Mac tab ends browser sharing. WebSocket control pongs keep the idle local voice bridge connected even if JavaScript timers slow down. Pongs cannot extend the timeout on missing microphone audio.
 
+## Trusted iPhone
+
+The six digits are needed once. After that the paired iPhone app reconnects with one tap (Face ID on the phone), from any network, with nobody at the Mac. Ending a session never unpairs.
+
+- **Trust key T.** When the Mac starts a QR pairing it makes a fresh random 256-bit key and gives it to the helper on stdin (`trust <T>`, never argv, environment, files or logs). Only the connection approved with the six digits gets `trust` in its welcome. The Mac saves the key to its login Keychain (`local.pocketdive.mac.trust`, this device only, when unlocked) only after that connection reaches `session pocket`. A failed or abandoned pairing never replaces the stored key.
+- **Mailbox.** T works like a recovery key: its mailbox is the room for sha256(T) on the pairing service. The phone seals a fresh room key into a `wake` with T. The Mac negotiates in the room from that fresh key with the usual room ownership, nonce, DTLS and TURN checks, so reconnecting works over a VPN or cellular and never needs the same network.
+- **Idle listener.** While a T is stored and nothing else runs (no session, not private mode, no pairing on screen, screen unlocked and awake), the Mac app starts the helper with `-pocket -trusted`. It shows no code and opens no menu. It polls the T mailbox with the recovery back-off (0.8 s, then 3 s, then 12 s). The first accepted connection skips the six digits, reports `session trusted`, and the app answers `visible` itself, closing the menu first if it is open.
+- **After connecting.** Rotating recovery keys, transport-loss recovery and End work as for a normal session. The helper keeps polling the T mailbox next to the rotating key, so a phone that lost the rotating key can still wake it. A failed attempt goes back to waiting; the helper only stops on stop, End, Forget or a bad key at start.
+- **Ending never forgets.** The helper never writes to the T mailbox. End, lock, sleep, quit and a lost connection leave T alone, and the app brings the listener back afterwards. Only the phone's Forget seals `close` = `end` into the T mailbox. The helper then reports `trust revoked` and the Mac deletes T. The app accepts that line only from the trusted helper.
+- **No stale replay.** A wake stays in the mailbox for up to 60 seconds. The helper reports `trust seen <sha256 of the sealed wake>` for each wake it accepts. The app keeps the latest value in memory and hands it back (`seen <hex>`) when it relaunches the listener, so the same wake is never accepted twice. The digest is not a key.
+- **Lock, sleep and quit** stop the listener. Unlock, wake, app launch, End, closing the menu without a pairing and turning off private sharing start it again. A helper that keeps dying at once is retried with a growing delay.
+- **Settings.** The menu shows "Trusted iPhone" with a Forget button when a key exists.
+
 ## What each path supports
 
 | | Menu QR → phone browser | Desktop website → phone browser | Private iPhone app |

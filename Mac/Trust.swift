@@ -1,0 +1,100 @@
+// SPDX-License-Identifier: GPL-3.0-only
+import Foundation
+import Security
+
+/// Where the trust key T lives on the Mac. One trusted iPhone at a time.
+/// Not main-actor bound so a test can swap in memory.
+protocol TrustStore: AnyObject {
+  func load() -> String?
+  func save(_ trust: String)
+  func clear()
+}
+
+/// The login Keychain. T is never logged, shown or written anywhere else.
+/// Nothing is read until something asks, and a read is remembered in memory.
+final class KeychainTrustStore: TrustStore {
+  static let service = "local.pocketdive.mac.trust"
+  static let account = "iphone"
+  private let lock = NSLock()
+  private var loaded = false
+  private var cached: String?
+
+  private var match: [String: Any] {
+    [
+      kSecClass as String: kSecClassGenericPassword,
+      kSecAttrService as String: Self.service,
+      kSecAttrAccount as String: Self.account,
+    ]
+  }
+
+  func load() -> String? {
+    lock.lock()
+    defer { lock.unlock() }
+    if loaded { return cached }
+    var query = match
+    query[kSecReturnData as String] = true
+    query[kSecMatchLimit as String] = kSecMatchLimitOne
+    var out: CFTypeRef?
+    let status = SecItemCopyMatching(query as CFDictionary, &out)
+    if status == errSecSuccess, let data = out as? Data, let key = String(data: data, encoding: .utf8),
+      key.range(of: "^[A-Za-z0-9_-]{43}$", options: .regularExpression) != nil
+    {
+      cached = key
+      loaded = true
+    } else if status == errSecItemNotFound {
+      cached = nil
+      loaded = true
+    } else {
+      // Locked or unreadable: treat as none for now and ask again next time.
+      return nil
+    }
+    return cached
+  }
+
+  func save(_ trust: String) {
+    lock.lock()
+    defer { lock.unlock() }
+    SecItemDelete(match as CFDictionary)
+    var item = match
+    item[kSecValueData as String] = Data(trust.utf8)
+    item[kSecAttrAccessible as String] = kSecAttrAccessibleWhenUnlockedThisDeviceOnly
+    if SecItemAdd(item as CFDictionary, nil) == errSecSuccess {
+      cached = trust
+      loaded = true
+    } else {
+      cached = nil
+      loaded = false
+    }
+  }
+
+  func clear() {
+    lock.lock()
+    defer { lock.unlock() }
+    SecItemDelete(match as CFDictionary)
+    cached = nil
+    loaded = true
+  }
+}
+
+extension Model {
+  /// A fresh trust key: 32 random bytes, base64url without padding (43 characters), like a pocket key.
+  static func makeTrustKey() -> String {
+    var bytes = [UInt8](repeating: 0, count: 32)
+    guard SecRandomCopyBytes(kSecRandomDefault, bytes.count, &bytes) == errSecSuccess else {
+      // Never fall back to a weak key. A fresh pairing simply won't be trusted.
+      return ""
+    }
+    return Data(bytes).base64EncodedString()
+      .replacingOccurrences(of: "+", with: "-")
+      .replacingOccurrences(of: "/", with: "_")
+      .replacingOccurrences(of: "=", with: "")
+  }
+
+  /// The one line that carries T to the helper. Only ever written to its stdin.
+  static func trustLine(_ trust: String) -> Data { Data(("trust " + trust + "\n").utf8) }
+
+  /// A digest of a wake the helper accepted: 64 lowercase hex characters.
+  static func validDigest(_ value: String) -> Bool {
+    value.utf8.count == 64 && value.utf8.allSatisfy { (48...57).contains($0) || (97...102).contains($0) }
+  }
+}
