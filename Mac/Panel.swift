@@ -193,8 +193,9 @@ struct Panel: View {
     VStack(alignment: .leading, spacing: 14) {
       heading(m.recovering ? "Reconnecting…" : m.connected ? "iPhone connected" : "Connecting…", "iphone.gen3")
       if m.recovering {
-        detail("Sharing is paused. Return to the same tab on your iPhone to reconnect.")
-      } else if m.pocket {
+        detail(m.trustedListening ? "Sharing is paused. Open Pocketdive on your iPhone and tap Connect to your Mac." :
+          "Sharing is paused. Return to the same tab on your iPhone to reconnect.")
+      } else if m.pocket || m.trustedListening {
         detail(m.offeredDisplays == 1 ? "Your Mac display is visible on your phone." :
           m.offeredDisplays == 2 ? "Both displays are available on your phone." :
           "All \(m.offeredDisplays) displays are available on your phone.")
@@ -203,9 +204,13 @@ struct Panel: View {
         detail("End the session in the Mac tab to stop sharing your screen.")
       }
       meter
-      action(m.pocket ? "End session" : "Disconnect voice", "power") {
-        m.stop()
-        m.ended = true
+      action(m.pocket || m.trustedListening ? "End session" : "Disconnect voice", "power") {
+        if m.pocket || m.trustedListening {
+          m.endSession()
+        } else {
+          m.stop()
+          m.ended = true
+        }
       }
     }
   }
@@ -232,6 +237,15 @@ struct Panel: View {
       action("Set up voice", "mic") { m.viewOnly = false; settings = false; m.opened() }
     }
     if !m.notice.isEmpty { detail(m.notice) }
+    if m.hasTrustedIPhone {
+      Divider()
+      HStack {
+        Label("Trusted iPhone", systemImage: "iphone.gen3")
+        Spacer()
+        Button("Forget") { m.forgetTrustedIPhone() }.buttonStyle(.plain).foregroundStyle(blue)
+      }.font(.system(size: 13, weight: .medium))
+      detail("Your iPhone reconnects with one tap, no code. Forget it if you lose the phone.")
+    }
     Divider()
     Text("Mac permissions").font(.headline)
     permission("Screen Recording", "display", m.screenOK) { m.permissions(false) }
