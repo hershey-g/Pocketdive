@@ -8,25 +8,35 @@
 #include <stdatomic.h>
 
 static SCContentFilter *filter;
-static SCStreamConfiguration *cfg;
 static CGDirectDisplayID chosen;
-void *grab(int *size, unsigned int requested) {
+void *grab(int *size, unsigned int requested, int detail, int limit) {
  @autoreleasepool {
   if (!CGPreflightScreenCaptureAccess() && !CGRequestScreenCaptureAccess()) return NULL;
   CGDirectDisplayID target=requested ? requested : CGMainDisplayID();
-  if(chosen!=target){[filter release];[cfg release];filter=nil;cfg=nil;chosen=target;}
+  if(chosen!=target){[filter release];filter=nil;chosen=target;}
   if (!filter) {
    dispatch_semaphore_t done=dispatch_semaphore_create(0);
    [SCShareableContent getShareableContentExcludingDesktopWindows:NO onScreenWindowsOnly:YES completionHandler:^(SCShareableContent *content,NSError *e){
     for(SCDisplay *d in content.displays) if(d.displayID==target) {
      filter=[[SCContentFilter alloc] initWithDisplay:d excludingWindows:@[]];
-     cfg=[[SCStreamConfiguration alloc] init];cfg.width=MIN(d.width,1280);cfg.height=cfg.width*d.height/d.width;cfg.showsCursor=YES;
+     break;
     }
     dispatch_semaphore_signal(done);
    }];
    dispatch_semaphore_wait(done,DISPATCH_TIME_FOREVER);dispatch_release(done);
    if(!filter)return NULL;
   }
+  CGRect rect=filter.contentRect;
+  if(rect.size.width<1 || rect.size.height<1)return NULL;
+  // ScreenCaptureKit reports points. Use backing pixels in detail mode,
+  // without upscaling small displays or exceeding a bounded long edge.
+  CGFloat scale=detail
+      ? MIN(filter.pointPixelScale,2560/MAX(rect.size.width,rect.size.height))
+      : MIN(1,1280/rect.size.width);
+  SCStreamConfiguration *cfg=[[[SCStreamConfiguration alloc] init] autorelease];
+  cfg.width=MAX(1,lround(rect.size.width*scale));
+  cfg.height=MAX(1,lround(rect.size.height*scale));
+  cfg.showsCursor=YES;
   __block CGImageRef img=NULL;
   dispatch_semaphore_t done=dispatch_semaphore_create(0);
   [SCScreenshotManager captureImageWithFilter:filter configuration:cfg completionHandler:^(CGImageRef result,NSError *e){
@@ -34,12 +44,13 @@ void *grab(int *size, unsigned int requested) {
    dispatch_semaphore_signal(done);
   }];
   dispatch_semaphore_wait(done,DISPATCH_TIME_FOREVER);dispatch_release(done);
-  if(!img){[filter release];filter=nil;[cfg release];cfg=nil;return NULL;}
+  if(!img){[filter release];filter=nil;return NULL;}
   NSMutableData *data=[NSMutableData data];
   CGImageDestinationRef dst=CGImageDestinationCreateWithData((CFMutableDataRef)data,CFSTR("public.jpeg"),1,NULL);
-  CGImageDestinationAddImage(dst,img,(CFDictionaryRef)@{(id)kCGImageDestinationLossyCompressionQuality:@0.64});
+  if(!dst){CGImageRelease(img);return NULL;}
+  CGImageDestinationAddImage(dst,img,(CFDictionaryRef)@{(id)kCGImageDestinationLossyCompressionQuality:(detail ? @0.76 : @0.64)});
   BOOL ok=CGImageDestinationFinalize(dst);CFRelease(dst);CGImageRelease(img);
-  if(!ok)return NULL;
+  if(!ok || data.length>(NSUInteger)limit)return NULL;
   *size=(int)data.length;void *p=malloc(*size);if(p)memcpy(p,data.bytes,*size);return p;
  }
 }

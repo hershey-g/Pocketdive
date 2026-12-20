@@ -360,6 +360,12 @@ final class MenuViewer: NSObject, ObservableObject, WKNavigationDelegate {
 
   // MARK: Display picker
 
+  func setScreenDetail(_ enabled: Bool) {
+    guard case .approved = phase else { return }
+    webView?.evaluateJavaScript(enabled ? "setScreenDetail(true)" : "setScreenDetail(false)",
+      completionHandler: nil)
+  }
+
   func selectDisplay(_ index: Int) {
     guard case .approved = phase, index != display, (0..<capabilities.count).contains(index) else { return }
     display = index
@@ -629,7 +635,7 @@ struct MenuScreen: View {
       if viewer.capabilities.count > 1 { tabs }
       ZStack(alignment: .bottomTrailing) {
         Color.black
-        RemoteCanvas(frame: frame, zoomTick: zoomTick)
+        RemoteCanvas(frame: frame, zoomTick: zoomTick, onDetail: viewer.setScreenDetail)
           .accessibilityLabel("Shared Mac screen")
         HStack(spacing: 10) {
           overlayButton("plus.magnifyingglass", "Zoom") { zoomTick += 1 }
@@ -770,7 +776,7 @@ struct MenuScreen: View {
       let h = min(proxy.size.width, proxy.size.height)
       ZStack {
         Color.black
-        RemoteCanvas(frame: frame)
+        RemoteCanvas(frame: frame, onDetail: viewer.setScreenDetail)
           .accessibilityLabel("Shared Mac screen")
         VStack(spacing: 10) {
           Spacer()

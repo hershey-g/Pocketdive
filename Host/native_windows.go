@@ -113,8 +113,8 @@ func play(b []byte) bool {
 	return n == 0
 }
 
-func captureDisplay(_ uint32) []byte { return capture() }
-func cableAvailable() bool           { return false }
+func captureDisplay(_ uint32, _ bool) []byte { return capture() }
+func cableAvailable() bool                   { return false }
 
 // Windows has no menu voice route.
 func takeRenderPeak() int { return -1 }

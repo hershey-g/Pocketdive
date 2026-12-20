@@ -11,6 +11,7 @@ let peer, heartbeat, closeTimer
 let ready = false, verified = false, approved = false, closed = false, resuming = false
 let parts = [], length = 0, lastPong = 0, lastFrame = 0
 let displays = 1, selected = 0, voice = false, turn = "", micOn = false
+let zoomDetail = false, wantsDetail = false
 
 function close() {
   if (closed) return
@@ -93,6 +94,7 @@ function controlMessage({ data }) {
     lastPong = lastFrame = Date.now()
     displays = message.count
     voice = message.voice === true
+    zoomDetail = message.zoomDetail === true
     report("capabilities", JSON.stringify({
       count: displays, voice,
       meter: voice && message.micMeter === true,
@@ -108,10 +110,18 @@ function controlMessage({ data }) {
   }
 }
 
+function requestFrame() {
+  send("frame " + selected + (zoomDetail && wantsDetail ? " detail" : ""))
+}
+
+function setScreenDetail(enabled) {
+  wantsDetail = enabled === true
+}
+
 function beginViewing() {
   if (closed || !approved || heartbeat) return
   send("ping")
-  send("frame " + selected)
+  requestFrame()
   if (closed) return
   heartbeat = setInterval(() => {
     const now = Date.now()
@@ -148,7 +158,7 @@ function pictureMessage({ data }) {
 }
 
 function frameDisplayed() {
-  if (approved && !closed) send("frame " + selected)
+  if (approved && !closed) requestFrame()
 }
 
 function selectDisplay(index) {
@@ -157,7 +167,7 @@ function selectDisplay(index) {
   parts = []
   length = 0
   lastFrame = Date.now()
-  send("frame " + selected)
+  requestFrame()
 }
 
 // The phone app captures the microphone and hands over 20 ms PCM packets.
