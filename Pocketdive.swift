@@ -335,15 +335,22 @@ struct RemoteCanvas: UIViewRepresentable {
   let frame: UIImage
   /// Changing this toggles between fit and a closer look, for a zoom button.
   var zoomTick = 0
+  /// The selected display. Switching displays returns to the fit view.
+  var screen = 0
   var onDetail: ((Bool) -> Void)? = nil
   func makeUIView(context: Context) -> DesktopScroll {
     let view = DesktopScroll()
     view.zoomTick = zoomTick
+    view.screen = screen
     view.onDetail = onDetail
     return view
   }
   func updateUIView(_ view: DesktopScroll, context: Context) {
     view.onDetail = onDetail
+    if view.screen != screen {
+      view.screen = screen
+      view.refit()
+    }
     view.display(frame)
     if view.zoomTick != zoomTick {
       view.zoomTick = zoomTick
@@ -358,6 +365,7 @@ final class DesktopScroll: UIScrollView, UIScrollViewDelegate {
   var zoomTick = 0
   var onDetail: ((Bool) -> Void)?
   private var sentDetail: Bool?
+  var screen = 0
   override init(frame: CGRect) {
     super.init(frame: frame)
     delegate = self
@@ -384,6 +392,8 @@ final class DesktopScroll: UIScrollView, UIScrollViewDelegate {
       setNeedsLayout()
     }
   }
+  /// The next frame starts at the fit view, even when it has the same aspect ratio.
+  func refit() { source = .zero }
   override func layoutSubviews() {
     super.layoutSubviews()
     guard source.width > 0, source.height > 0, bounds.width > 0, bounds.height > 0,
@@ -408,7 +418,8 @@ final class DesktopScroll: UIScrollView, UIScrollViewDelegate {
     guard let onDetail, viewport != .zero else { return }
     let pixels = max(picture.frame.width, picture.frame.height) * traitCollection.displayScale
     // A small gap keeps an animated pinch near the boundary from switching repeatedly.
-    let detail = pixels > (sentDetail == true ? 1280 : 1440)
+    // Only a zoomed-in view asks for detail, so a fitted landscape view stays standard.
+    let detail = zoomScale > 1.01 && pixels > (sentDetail == true ? 1280 : 1440)
     guard detail != sentDetail else { return }
     sentDetail = detail
     onDetail(detail)

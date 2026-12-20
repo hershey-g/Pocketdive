@@ -708,7 +708,8 @@ struct MenuScreen: View {
       if viewer.capabilities.count > 1 { tabs }
       ZStack(alignment: .bottomTrailing) {
         Color.black
-        RemoteCanvas(frame: frame, zoomTick: zoomTick, onDetail: viewer.setScreenDetail)
+        RemoteCanvas(
+          frame: frame, zoomTick: zoomTick, screen: viewer.display, onDetail: viewer.setScreenDetail)
           .accessibilityLabel("Shared Mac screen")
         HStack(spacing: 10) {
           overlayButton("plus.magnifyingglass", "Zoom") { zoomTick += 1 }
@@ -856,7 +857,7 @@ struct MenuScreen: View {
       let h = min(proxy.size.width, proxy.size.height)
       ZStack {
         Color.black
-        RemoteCanvas(frame: frame, onDetail: viewer.setScreenDetail)
+        RemoteCanvas(frame: frame, screen: viewer.display, onDetail: viewer.setScreenDetail)
           .accessibilityLabel("Shared Mac screen")
         VStack(spacing: 10) {
           Spacer()
