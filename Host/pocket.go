@@ -92,11 +92,12 @@ func runPocket(demo, local bool, displays string, viewOnly, syncVoice bool) erro
 		onReady := func(ctx context.Context) error {
 			if started {
 				emit("recovering", "0")
-				recovery = &pocketRecovery{room: next, previous: recovery.room, last: recovery.last}
+				recovery = &pocketRecovery{room: next, previous: recovery.room, last: recovery.last, trust: recovery.trust}
+				recovery.connected()
 				return nil
 			}
 			started = true
-			emit("session", "pocket")
+			emit("session", sessionEvent(false))
 			select {
 			case <-armed:
 				recovery = &pocketRecovery{room: next}
@@ -110,7 +111,15 @@ func runPocket(demo, local bool, displays string, viewOnly, syncVoice bool) erro
 		// Until the first control packet acknowledges the new welcome, a
 		// disconnect may leave the phone holding the previous recovery key.
 		confirmed := func() { recovery.previous = nil }
-		err := connectPocket(ctx, room, qr, secret, approvals, onReady, confirmed, demo, viewOnly, ids, voice, trustNow)
+		// Once the phone says it saved T, the T mailbox stays live for this
+		// helper too, so a phone that lost the rotating key can still reconnect.
+		stored := func() {
+			emit("trust", "stored")
+			if recovery != nil {
+				attachTrust(recovery, pocketOrigin(local), trustNow())
+			}
+		}
+		err := connectPocket(ctx, room, qr, secret, approvals, onReady, confirmed, demo, viewOnly, ids, voice, trustNow, stored)
 		if ctx.Err() != nil {
 			return nil
 		}
@@ -137,7 +146,7 @@ func watchPanel(parent io.Reader, voice *pocketVoice, approvals chan<- string) (
 var transportLost = errors.New("connection interrupted")
 var errRejoin = errors.New("rejoin interrupted")
 
-func connectPocket(parent context.Context, room *pocketRoom, qr, secret string, approvals <-chan string, onReady func(context.Context) error, confirmed func(), demo, viewOnly bool, ids []uint32, voice *pocketVoice, trust func() string) error {
+func connectPocket(parent context.Context, room *pocketRoom, qr, secret string, approvals <-chan string, onReady func(context.Context) error, confirmed func(), demo, viewOnly bool, ids []uint32, voice *pocketVoice, trust func() string, stored func()) error {
 	ctx, cancel := context.WithCancel(parent)
 	defer cancel()
 	var channel, pictures *webrtc.DataChannel
@@ -238,7 +247,9 @@ func connectPocket(parent context.Context, room *pocketRoom, qr, secret string, 
 		return err
 	}
 	welcome := ""
-	if trust != nil {
+	// Only the native app, which declared itself in its sealed answer, gets T.
+	// A browser pairing neither receives nor replaces it.
+	if trust != nil && room.native {
 		welcome = welcomeTrust(qr, trust())
 	}
 	expire()
@@ -251,7 +262,7 @@ func connectPocket(parent context.Context, room *pocketRoom, qr, secret string, 
 			}
 		}
 	}
-	err = servePocket(ctx, cancel, demo, viewOnly, ids, channel, pictures, packets, photos, secret, welcome, voice, confirmed)
+	err = servePocket(ctx, cancel, demo, viewOnly, ids, channel, pictures, packets, photos, secret, welcome, voice, confirmed, stored)
 	cancel()
 	if !errors.Is(err, transportLost) || parent.Err() != nil {
 		// Tell Safari that an intentional stop must not start a recovery.
@@ -311,7 +322,7 @@ func sendPicture(dc *webrtc.DataChannel, id int, b []byte) error {
 	return nil
 }
 
-func servePocket(ctx context.Context, cancel context.CancelFunc, demo, viewOnly bool, ids []uint32, dc, images *webrtc.DataChannel, packets <-chan webrtc.DataChannelMessage, photos <-chan []byte, resume, trust string, voice *pocketVoice, confirmed func()) error {
+func servePocket(ctx context.Context, cancel context.CancelFunc, demo, viewOnly bool, ids []uint32, dc, images *webrtc.DataChannel, packets <-chan webrtc.DataChannelMessage, photos <-chan []byte, resume, trust string, voice *pocketVoice, confirmed func(), stored func()) error {
 	send := func(s string) {
 		if dc.SendText(s) != nil {
 			cancel()
@@ -431,6 +442,12 @@ func servePocket(ctx context.Context, cancel context.CancelFunc, demo, viewOnly 
 				switch {
 				case msg == "bye":
 					return nil
+				case isTrustedMessage(msg):
+					// The phone saved T. Once, and only if this welcome carried it.
+					if trust != "" && stored != nil {
+						stored()
+						stored = nil
+					}
 				case msg == "ping":
 					send("pong")
 				case strings.HasPrefix(msg, "mic "):

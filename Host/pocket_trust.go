@@ -86,6 +86,46 @@ func trustedRecovery(origin, trust string) *pocketRecovery {
 	return &pocketRecovery{room: room, trust: room}
 }
 
+// attachTrust keeps the trust mailbox live for a helper that started from a
+// code pairing. Ending still never writes to it (see end).
+func attachTrust(rec *pocketRecovery, origin, trust string) {
+	if rec == nil {
+		return
+	}
+	if again := trustedRecovery(origin, trust); again != nil {
+		rec.trust = again.trust
+	}
+}
+
+// isTrustedMessage is the phone's one-time confirmation that it saved T in its
+// Keychain. Anything else, including extra fields, does not count.
+func isTrustedMessage(msg string) bool {
+	var m map[string]any
+	if len(msg) > 64 || json.Unmarshal([]byte(msg), &m) != nil || len(m) != 1 {
+		return false
+	}
+	kind, _ := m["type"].(string)
+	return kind == "trusted"
+}
+
+// A started trusted session that ends with anything but a lost connection or
+// an expired rejoin is over: tell the Mac so it clears the session.
+func endsStartedSession(started bool, err error) bool {
+	return started && err != nil && !errors.Is(err, transportLost) && !errors.Is(err, errRejoin)
+}
+
+// out wrapper for the real helper: a revoke is flushed before the process may
+// exit, so the Mac sees the line.
+func revokeFlush(out func(string, any)) func(string, any) {
+	return func(event string, value any) {
+		out(event, value)
+		if event == "trust" && value == "revoked" {
+			_ = os.Stdout.Sync()
+			time.Sleep(200 * time.Millisecond)
+		}
+	}
+}
+
 var errTrustMissing = errors.New("trusted mode needs a valid trust key")
 
 func awaitTrust(ctx context.Context, trusts <-chan string, timeout time.Duration) (string, bool) {
@@ -175,6 +215,7 @@ func runPocketTrusted(demo, local bool, displays string, viewOnly, syncVoice boo
 		next, link := newPocketRoom(local)
 		_, secret, _ := strings.Cut(link, "#pocket=")
 		onReady := func(ctx context.Context) error {
+			rec.connected()
 			if started {
 				emit("recovering", "0")
 				if !rec.isTrust(rec.room) {
@@ -197,7 +238,7 @@ func runPocketTrusted(demo, local bool, displays string, viewOnly, syncVoice boo
 			return pairingFailed
 		}
 		confirmed := func() { rec.previous = nil }
-		err := connectPocket(ctx, room, "", secret, approvals, onReady, confirmed, demo, viewOnly, ids, voice, nil)
+		err := connectPocket(ctx, room, "", secret, approvals, onReady, confirmed, demo, viewOnly, ids, voice, nil, nil)
 		if ctx.Err() != nil {
 			return nil
 		}
@@ -205,9 +246,14 @@ func runPocketTrusted(demo, local bool, displays string, viewOnly, syncVoice boo
 			emit("photo", "-")
 			emit("recovering", "1")
 		}
+		if endsStartedSession(started, err) {
+			// Say so, so the Mac clears the session and brings the listener back.
+			// The deferred session - and close notice run when the loop ends.
+			return errPhoneClosed
+		}
 		return err
 	}
-	return runTrusted(ctx, pocketOrigin(local), trusts, seens, 5*time.Second, emit, attempt)
+	return runTrusted(ctx, pocketOrigin(local), trusts, seens, 5*time.Second, revokeFlush(emit), attempt)
 }
 
 func parseDisplays(displays string, demo bool) ([]uint32, bool) {

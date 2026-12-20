@@ -20,6 +20,40 @@ type pocketRecovery struct {
 	last           string
 	seen           string
 	onSeen         func(string)
+	// Back-off survives failed attempts in one helper. See nextPause.
+	began    time.Time
+	errPause time.Duration
+}
+
+// A connection that really came up means the phone is around: start the poll
+// schedule over. Failed attempts never call this.
+func (r *pocketRecovery) connected() {
+	r.began = time.Time{}
+	r.errPause = 0
+}
+
+// nextPause is the wait before the next poll. The schedule (0.8 s, 3 s after
+// 15 s, 12 s after 2 min) runs from the first wait and is not reset by a failed
+// attempt. When every poll in a round failed (offline, 429, 5xx) the pause
+// doubles, up to a minute, and stays doubled until a poll succeeds.
+func (r *pocketRecovery) nextPause(failed bool) time.Duration {
+	if r.began.IsZero() {
+		r.began = time.Now()
+	}
+	pause := 800 * time.Millisecond
+	if time.Since(r.began) > 15*time.Second {
+		pause = 3 * time.Second
+	}
+	if time.Since(r.began) > 2*time.Minute {
+		pause = 12 * time.Second
+	}
+	if failed {
+		r.errPause = max(2*r.errPause, 2*pause)
+		r.errPause = min(r.errPause, time.Minute)
+	} else {
+		r.errPause = 0
+	}
+	return max(pause, r.errPause)
 }
 
 var errPhoneClosed = errors.New("phone closed")
@@ -77,9 +111,9 @@ func (r *pocketRecovery) request(mailbox *pocketRoom, reply pocketReply) (*pocke
 }
 
 func (r *pocketRecovery) wait(ctx context.Context) (*pocketRoom, error) {
-	started := time.Now()
 	for {
 		polled := map[string]bool{}
+		failed, answered := false, false
 		for _, mailbox := range []*pocketRoom{r.room, r.previous, r.trust} {
 			if mailbox == nil || polled[mailbox.id] {
 				continue
@@ -87,19 +121,15 @@ func (r *pocketRecovery) wait(ctx context.Context) (*pocketRoom, error) {
 			polled[mailbox.id] = true
 			reply, err := mailbox.api(ctx, "resume", "", "")
 			if err != nil {
+				failed = true
 				continue
 			}
+			answered = true
 			if next, err := r.request(mailbox, reply); err != nil || next != nil {
 				return next, err
 			}
 		}
-		pause := 800 * time.Millisecond
-		if time.Since(started) > 15*time.Second {
-			pause = 3 * time.Second
-		}
-		if time.Since(started) > 2*time.Minute {
-			pause = 12 * time.Second
-		}
+		pause := r.nextPause(failed && !answered)
 		select {
 		case <-ctx.Done():
 			return nil, ctx.Err()
