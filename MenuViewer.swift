@@ -24,6 +24,10 @@ final class MenuViewer: NSObject, ObservableObject, WKNavigationDelegate {
   }
 
   @Published private(set) var phase = Phase.connecting
+  /// Paused: screen, mic and camera are off, but the Mac keeps the session
+  /// and the reconnect key stays saved, so Resume needs no new scan.
+  @Published private(set) var paused = UserDefaults.standard.bool(forKey: MenuViewer.pausedKey)
+  static let pausedKey = "menuPaused"
   @Published private(set) var image: UIImage?
   @Published private(set) var webView: WKWebView?
   @Published private(set) var capabilities = MenuCapabilities()
@@ -81,13 +85,37 @@ final class MenuViewer: NSObject, ObservableObject, WKNavigationDelegate {
   init(_ invite: MenuInvite, restoring: Bool = false) {
     self.invite = restoring ? nil : invite
     recovery = restoring ? invite : nil
+    super.init()
+    // Only a restored, approved session can stay paused across launches.
+    if !restoring { setPaused(false) }
+  }
+
+  /// True once the Mac approved this phone, so it can reconnect without a scan.
+  var canPause: Bool { recovery != nil && !closed }
+
+  func pause() {
+    guard canPause, !paused else { return }
+    suspend()
+    setPaused(true)
+  }
+
+  func unpause() {
+    guard paused, !closed else { return }
+    setPaused(false)
+    resume()
+  }
+
+  private func setPaused(_ on: Bool) {
+    paused = on
+    if on { UserDefaults.standard.set(true, forKey: Self.pausedKey) }
+    else { UserDefaults.standard.removeObject(forKey: Self.pausedKey) }
   }
 
   func resume() {
     #if DEBUG
       menuTrace("resume closed=\(closed) active=\(active)")
     #endif
-    guard !closed, !active else { return }
+    guard !closed, !active, !paused else { return }
     active = true
     if recovery != nil {
       reconnectUntil = .now + .seconds(120)
@@ -545,6 +573,7 @@ final class MenuViewer: NSObject, ObservableObject, WKNavigationDelegate {
     #endif
     guard !closed else { return }
     closed = true
+    setPaused(false)
     invite = nil
     if let recovery {
       Vault.clearRecovery()
@@ -568,6 +597,10 @@ struct MenuScreen: View {
   @State private var fullscreen = false
   @State private var zoomTick = 0
   @State private var sheet: Sheet?
+  @State private var confirmEnd = false
+  #if DEBUG
+    @MainActor private static var pauseShot = false
+  #endif
 
   enum Sheet: String, Identifiable {
     case help, voice
@@ -603,7 +636,7 @@ struct MenuScreen: View {
     // approval, using up the QR.
     .onAppear { UIApplication.shared.isIdleTimerDisabled = true }
     #if DEBUG
-      // Simulator screenshots: "-pdshot fullscreen|camera|help|voice" as launch arguments.
+      // Simulator screenshots: "-pdshot fullscreen|camera|help|voice|end|pause" as launch arguments.
       .task(id: viewer.image == nil) {
         guard viewer.image != nil, let i = CommandLine.arguments.firstIndex(of: "-pdshot"),
           i + 1 < CommandLine.arguments.count
@@ -614,11 +647,32 @@ struct MenuScreen: View {
         case "camera": await viewer.toggleCamera()
         case "help": sheet = .help
         case "voice": sheet = .voice
+        case "end": confirmEnd = true
+        case "pause":
+          // Once per launch: pause, then resume after 8 s.
+          guard !Self.pauseShot else { return }
+          Self.pauseShot = true
+          viewer.pause()
+          Task { [viewer] in
+            try? await Task.sleep(for: .seconds(8))
+            viewer.unpause()
+          }
         default: break
         }
       }
     #endif
     .onDisappear { UIApplication.shared.isIdleTimerDisabled = false }
+    .confirmationDialog("End this session?", isPresented: $confirmEnd, titleVisibility: .visible) {
+      Button("End session", role: .destructive, action: close)
+      if !viewer.paused { Button("Pause instead") { viewer.pause() } }
+    } message: {
+      Text("You’ll need to scan a new QR on your Mac to connect again. Pause keeps the session so you can come back without scanning.")
+    }
+  }
+
+  /// Ending an approved session asks first, since reconnecting needs a new scan.
+  private func endSession() {
+    if viewer.canPause { confirmEnd = true } else { close() }
   }
 
   // MARK: Upright, like the web app
@@ -645,16 +699,23 @@ struct MenuScreen: View {
   private var topBar: some View {
     HStack(spacing: 10) {
       Image(systemName: "laptopcomputer").font(.system(size: 18, weight: .semibold))
-      Text("Connected to Mac").font(.system(size: 17, weight: .semibold))
+      Text("Connected").font(.system(size: 17, weight: .semibold))
+        .lineLimit(1).minimumScaleFactor(0.75)
       Circle().fill(Color.green).frame(width: 9, height: 9).accessibilityHidden(true)
       Spacer()
       Button { sheet = .help } label: {
         Image(systemName: "questionmark.circle").font(.system(size: 22)).frame(width: 40, height: 40)
       }.accessibilityLabel("Help").foregroundStyle(.secondary)
-      Button(action: close) {
-        Text("Close").font(.system(size: 15, weight: .semibold)).foregroundStyle(.white)
-          .padding(.horizontal, 16).frame(height: 36).background(Color.red, in: Capsule())
-      }.accessibilityLabel("Close")
+      if viewer.canPause {
+      Button { viewer.pause() } label: {
+        Text("Pause").font(.system(size: 15, weight: .semibold))
+          .padding(.horizontal, 14).frame(height: 36).background(Color(.secondarySystemFill), in: Capsule())
+      }.accessibilityLabel("Pause").accessibilityHint("Turns off screen, mic and camera. Resume without scanning.")
+      }
+      Button(action: endSession) {
+        Text("End").font(.system(size: 15, weight: .semibold)).foregroundStyle(.white)
+          .padding(.horizontal, 14).frame(height: 36).background(Color.red, in: Capsule())
+      }.accessibilityLabel("End session")
     }.padding(.horizontal, 14).padding(.vertical, 6)
   }
 
@@ -868,7 +929,7 @@ struct MenuScreen: View {
       step("2", "Tap Unmute to talk.", "Wait for Skydive to say Listening. Tap Mute when you’re done.")
       step("3", "Share your camera.", "A floating window appears on your Mac so Skydive can see what you see. Tap Camera again to close it.")
       step("4", "Fullscreen for reading.", "The expand button turns the screen sideways to fill your phone. Tap the shrink button to come back.")
-      Text("Keep your Mac awake and unlocked. If you switch apps or lose service, come back here to reconnect.")
+      Text("Keep your Mac awake and unlocked. If you switch apps or lose service, come back here to reconnect. Pause turns everything off without ending the session. End session means scanning a new QR next time.")
         .font(.footnote).foregroundStyle(.secondary)
     }.padding(20).frame(maxWidth: .infinity, alignment: .leading)
   }
@@ -879,7 +940,7 @@ struct MenuScreen: View {
       step("1", "Open Pocketdive on your Mac.", "Click the parachute in the menu bar.")
       step("2", "Finish voice setup.", "Follow the steps in the menu until it says voice is ready.")
       step("3", "Make sure Skydive is running.", "Open Skydive in the ChatGPT sidebar.")
-      step("4", "Scan the new code.", "Close this session and scan again so voice is on.")
+      step("4", "Scan the new code.", "End this session and scan again so voice is on.")
     }.padding(20).frame(maxWidth: .infinity, alignment: .leading)
   }
 
@@ -899,9 +960,23 @@ struct MenuScreen: View {
       HStack {
         Text("Mac screen").font(.headline)
         Spacer()
-        Button("Close", action: close).padding(8)
+        if case .failed = viewer.phase {
+          Button("Close", action: close).padding(8)
+        } else {
+          Button("End session", action: endSession).padding(8).foregroundStyle(.red)
+        }
       }.padding(.horizontal, 16)
       Spacer(minLength: 0)
+      if viewer.paused {
+        Image(systemName: "pause.circle").font(.system(size: 44)).foregroundStyle(.secondary)
+        Text("Paused").font(.title2.bold())
+        Text("Screen, mic and camera are off. Your Mac keeps the session, so you can come back without scanning.")
+          .foregroundStyle(.secondary)
+        Button { viewer.unpause() } label: {
+          Text("Resume").font(.headline).foregroundStyle(.white)
+            .padding(.horizontal, 28).frame(height: 44).background(Color.blue, in: Capsule())
+        }.padding(.top, 4)
+      } else {
       switch viewer.phase {
       case .connecting:
         ProgressView("Connecting to your Mac…")
@@ -919,11 +994,12 @@ struct MenuScreen: View {
       case .reconnecting:
         ProgressView("Reconnecting to your Mac…")
       case .waiting:
-        Text("The Mac is still unreachable. Retry when it is online or close to pair again.")
+        Text("The Mac is still unreachable. Retry when it is online, or end the session to pair again.")
           .foregroundStyle(.secondary)
         Button("Retry connection", action: viewer.retryNow).padding(8)
       case .failed(let message):
         Text(message).foregroundStyle(.secondary)
+      }
       }
       Spacer(minLength: 0)
     }
