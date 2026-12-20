@@ -309,7 +309,7 @@ func makeCode(_ invitation: String) -> NSImage? {
   }
   private func finishListening() {
     guard !testMode else { return }
-    listening.finish(force: stopRequest != nil) { [weak self] confirmed in
+    listening.finish(force: stopRequest != nil || quitting) { [weak self] confirmed in
       guard let self, !voice else { return }
       // Do not expose the physical Mac mic to a listener that may still be on.
       if confirmed { Inputs.restore() }
@@ -319,16 +319,18 @@ func makeCode(_ invitation: String) -> NSImage? {
       }
     }
   }
-  private var quitting = false
+  private var quitting = false, quitWaiting = false
   /// Quit stops phone audio at once, then waits for Skydive to confirm it is
   /// muted so the previous input can come back. If it never confirms, quit
   /// leaves the input on the phone cable rather than expose the Mac mic.
   /// Returns false when nothing needs waiting for.
   func quit(_ done: @escaping () -> Void) -> Bool {
-    if quitting { return true }
+    if quitWaiting { return true }
+    // Force a verified stop, even for listening started with the hotkey.
+    quitting = true
     stop()
     guard !testMode, listening.stopping else { return false }
-    quitting = true
+    quitWaiting = true
     let deadline = Date().addingTimeInterval(5)
     func poll() {
       if !listening.stopping || Date() > deadline { done(); return }
@@ -691,7 +693,6 @@ func makeCode(_ invitation: String) -> NSImage? {
   private var fitting = false
   func applicationDidFinishLaunching(_ n: Notification) {
     model.testMode = CommandLine.arguments.contains("--self-test")
-    if !model.testMode { Model.recoverInput() }
     if model.testMode {
       model.share(true)
       DispatchQueue.main.asyncAfter(deadline: .now() + 3) {
@@ -737,7 +738,7 @@ func makeCode(_ invitation: String) -> NSImage? {
     if !model.listening.register() {
       model.notice = "Control–Option–Space is in use by another app."
     }
-    Inputs.restore()
+    Model.recoverInput()
     item = NSStatusBar.system.statusItem(withLength: NSStatusItem.variableLength)
     item.button?.target = self
     item.button?.action = #selector(toggle)
