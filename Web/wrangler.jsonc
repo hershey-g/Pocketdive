@@ -1,0 +1,22 @@
+// SPDX-License-Identifier: GPL-3.0-only
+// Cloudflare deploy of the site and the pairing API. Secrets (never vars):
+//   npx wrangler secret put TURN_KEY_ID | TURN_KEY_API_TOKEN | TURN_HOST_HASHES
+{
+  "$schema": "node_modules/wrangler/config-schema.json",
+  "name": "pocketdive",
+  "main": "worker/index.ts",
+  "compatibility_date": "2026-12-16",
+  "assets": {
+    "directory": "./dist",
+    // One page at "/"; pairing state rides in the #fragment, so unknown paths stay 404 like on Vercel.
+    "not_found_handling": "none",
+    "run_worker_first": ["/api/*"],
+  },
+  "durable_objects": {
+    "bindings": [{ "name": "ROOMS", "class_name": "PairRoom" }],
+  },
+  // SQLite-backed Durable Objects work on the Free plan.
+  "migrations": [{ "tag": "v1", "new_sqlite_classes": ["PairRoom"] }],
+  // No stored invocation logs: request headers include the host TURN access token.
+  "observability": { "enabled": false },
+}
