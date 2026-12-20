@@ -10,7 +10,7 @@ const channels = {}
 let peer, heartbeat, closeTimer
 let ready = false, verified = false, approved = false, closed = false, resuming = false
 let parts = [], length = 0, lastPong = 0, lastFrame = 0
-let displays = 1, selected = 0, voice = false, turn = ""
+let displays = 1, selected = 0, voice = false, turn = "", micOn = false
 
 function close() {
   if (closed) return
@@ -163,6 +163,7 @@ function selectDisplay(index) {
 // The phone app captures the microphone and hands over 20 ms PCM packets.
 function startMic(id) {
   if (!approved || closed || !voice) return false
+  micOn = true
   turn = typeof id === "string" && /^[1-9][0-9]{0,9}$/.test(id) ? id : ""
   if (turn) send("mic " + turn)
   return !closed
@@ -187,9 +188,46 @@ function sendAudio(base64) {
 
 function stopMic(stopId) {
   turn = ""
+  micOn = false
   if (!approved || closed || !voice) return
   if (typeof stopId === "string" && /^[1-9][0-9]{0,9}$/.test(stopId)) send("stop-listening " + stopId)
   else send("mute")
+}
+
+// The phone app shoots the camera and hands over finished JPEGs. They go to
+// the Mac on the pictures channel exactly like the web app sends them: chunks
+// of up to 12288 bytes, each led by 0 (more follows) or 1 (last chunk).
+// [2, 0] tells the Mac the camera is off. Returns false when a frame is dropped.
+function sendPhoto(base64) {
+  const images = channels.pictures, control = channels.pocketdive
+  if (!approved || closed || images?.readyState !== "open" || typeof base64 !== "string" ||
+      base64.length > 491520) return false
+  if (images.bufferedAmount > 32768) return false
+  // Under upload pressure photos yield to the 20 ms audio packets.
+  if (micOn && (images.bufferedAmount || (control?.bufferedAmount ?? 0) > 1920)) return false
+  const raw = atob(base64)
+  if (raw.length < 4 || raw.length > 368640) return false
+  const data = new Uint8Array(raw.length)
+  for (let i = 0; i < raw.length; i++) data[i] = raw.charCodeAt(i)
+  try {
+    for (let offset = 0; offset < data.length; offset += 12288) {
+      const chunk = data.subarray(offset, offset + 12288)
+      const packet = new Uint8Array(chunk.length + 1)
+      packet[0] = Number(offset + chunk.length === data.length)
+      packet.set(chunk, 1)
+      images.send(packet)
+    }
+  } catch {
+    stop("connection")
+    return false
+  }
+  return true
+}
+
+function stopPhoto() {
+  const images = channels.pictures
+  if (!approved || closed || images?.readyState !== "open") return
+  try { images.send(Uint8Array.of(2, 0)) } catch { /* The session is ending anyway. */ }
 }
 
 function bind(channel) {

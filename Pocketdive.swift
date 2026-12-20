@@ -70,6 +70,7 @@ struct Home: View {
         if phase != .active {
           link.mute()
           menu?.stopTalking()
+          menu?.endCamera(notice: nil, tellMac: true)
         }
         if phase == .background {
           link.close()
@@ -322,13 +323,26 @@ struct Home: View {
 // The scroll view never posts pointer or keyboard events to the host.
 struct RemoteCanvas: UIViewRepresentable {
   let frame: UIImage
-  func makeUIView(context: Context) -> DesktopScroll { DesktopScroll() }
-  func updateUIView(_ view: DesktopScroll, context: Context) { view.display(frame) }
+  /// Changing this toggles between fit and a closer look, for a zoom button.
+  var zoomTick = 0
+  func makeUIView(context: Context) -> DesktopScroll {
+    let view = DesktopScroll()
+    view.zoomTick = zoomTick
+    return view
+  }
+  func updateUIView(_ view: DesktopScroll, context: Context) {
+    view.display(frame)
+    if view.zoomTick != zoomTick {
+      view.zoomTick = zoomTick
+      view.toggleZoom()
+    }
+  }
 }
 final class DesktopScroll: UIScrollView, UIScrollViewDelegate {
   let picture = UIImageView()
   var source = CGSize.zero
   var viewport = CGSize.zero
+  var zoomTick = 0
   override init(frame: CGRect) {
     super.init(frame: frame)
     delegate = self
@@ -373,6 +387,16 @@ final class DesktopScroll: UIScrollView, UIScrollViewDelegate {
     let x = max(0, (bounds.width - picture.frame.width) / 2)
     let y = max(0, (bounds.height - picture.frame.height) / 2)
     contentInset = UIEdgeInsets(top: y, left: x, bottom: y, right: x)
+  }
+  func toggleZoom() {
+    if zoomScale > 1.01 {
+      setZoomScale(1, animated: true)
+      return
+    }
+    let w = bounds.width / 2.5
+    let h = bounds.height / 2.5
+    let c = CGPoint(x: picture.bounds.midX, y: picture.bounds.midY)
+    zoom(to: CGRect(x: c.x - w / 2, y: c.y - h / 2, width: w, height: h), animated: true)
   }
   @objc func fitOrFill(_ tap: UITapGestureRecognizer) {
     if zoomScale > 1.01 {

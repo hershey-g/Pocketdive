@@ -229,3 +229,56 @@ test("a view-only session refuses mic traffic", async () => {
     context.close()
   }
 })
+
+test("sends camera frames on the pictures channel in 12 KB chunks and a stop marker", async () => {
+  const session = await approved({ voice: false })
+  const { context, pictures, control } = session
+  try {
+    const out = []
+    pictures.send = packet => out.push(packet)
+    // Not a real JPEG: the Mac checks it, the transport only moves bytes.
+    const jpeg = Buffer.alloc(30000, 7)
+    assert.equal(context.sendPhoto(jpeg.toString("base64")), true)
+    assert.deepEqual(out.map(p => [p[0], p.length - 1]), [[0, 12288], [0, 12288], [1, 5424]])
+    assert.equal(Buffer.concat(out.map(p => Buffer.from(p.subarray(1)))).equals(jpeg), true)
+    out.length = 0
+    context.stopPhoto()
+    assert.deepEqual(out.map(p => [...p]), [[2, 0]])
+    // Frames that are too big or arrive under upload pressure are dropped.
+    out.length = 0
+    assert.equal(context.sendPhoto(Buffer.alloc(368641).toString("base64")), false)
+    pictures.bufferedAmount = 40000
+    assert.equal(context.sendPhoto(jpeg.toString("base64")), false)
+    pictures.bufferedAmount = 0
+    assert.equal(out.length, 0)
+    assert.equal(session.value("ended"), undefined)
+    assert.equal(control.readyState, "open")
+  } finally {
+    context.close()
+  }
+})
+
+test("camera frames yield to a live microphone and never go out before approval", async () => {
+  const early = await connection()
+  early.open(early.control)
+  early.open(early.pictures)
+  early.pictures.send = () => assert.fail("sent before approval")
+  assert.equal(early.context.sendPhoto(Buffer.alloc(100, 1).toString("base64")), false)
+  early.context.close()
+
+  const session = await approved({ voice: true })
+  const { context, pictures, control } = session
+  try {
+    const out = []
+    pictures.send = packet => out.push(packet)
+    assert.equal(context.startMic("9"), true)
+    control.bufferedAmount = 4000
+    assert.equal(context.sendPhoto(Buffer.alloc(100, 1).toString("base64")), false)
+    control.bufferedAmount = 0
+    assert.equal(context.sendPhoto(Buffer.alloc(100, 1).toString("base64")), true)
+    context.stopMic(null)
+    assert.equal(out.length, 1)
+  } finally {
+    context.close()
+  }
+})

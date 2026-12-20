@@ -10,6 +10,7 @@
 		E4159AD144AC2BC522160004 /* MenuTransport.html in Resources */ = {isa = PBXBuildFile; fileRef = E4159AD144AC2BC521160004 /* MenuTransport.html */; };
 		E4159AD144AC2BC522160003 /* MenuViewer.swift in Sources */ = {isa = PBXBuildFile; fileRef = E4159AD144AC2BC521160003 /* MenuViewer.swift */; };
 		E4159AD144AC2BC522160002 /* MenuSignaling.swift in Sources */ = {isa = PBXBuildFile; fileRef = E4159AD144AC2BC521160002 /* MenuSignaling.swift */; };
+		E4159AD144AC2BC522160005 /* MenuCamera.swift in Sources */ = {isa = PBXBuildFile; fileRef = E4159AD144AC2BC521160005 /* MenuCamera.swift */; };
 		E4159AD144AC2BC522160001 /* MenuInvite.swift in Sources */ = {isa = PBXBuildFile; fileRef = E4159AD144AC2BC521160001 /* MenuInvite.swift */; };
 		C527C88296704EE490DB0203 /* LICENSE in Resources */ = {isa = PBXBuildFile; fileRef = 242C86A3E68B40AD92D8E153 /* LICENSE */; };
 		C527C88296704EE490DB0202 /* Web/public/sky.webp in Resources */ = {isa = PBXBuildFile; fileRef = 242C86A3E68B40AD92D8E152 /* Web/public/sky.webp */; };
@@ -23,6 +24,7 @@
 		E4159AD144AC2BC521160004 /* MenuTransport.html */ = {isa = PBXFileReference; lastKnownFileType = text.html; path = MenuTransport.html; sourceTree = "<group>"; };
 		E4159AD144AC2BC521160003 /* MenuViewer.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = MenuViewer.swift; sourceTree = "<group>"; };
 		E4159AD144AC2BC521160002 /* MenuSignaling.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = MenuSignaling.swift; sourceTree = "<group>"; };
+		E4159AD144AC2BC521160005 /* MenuCamera.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = MenuCamera.swift; sourceTree = "<group>"; };
 		E4159AD144AC2BC521160001 /* MenuInvite.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = MenuInvite.swift; sourceTree = "<group>"; };
 		242C86A3E68B40AD92D8E153 /* LICENSE */ = {isa = PBXFileReference; lastKnownFileType = text; path = LICENSE; sourceTree = "<group>"; };
 		242C86A3E68B40AD92D8E152 /* Web/public/sky.webp */ = {isa = PBXFileReference; lastKnownFileType = file; path = "Web/public/sky.webp"; sourceTree = "<group>"; };
@@ -56,6 +58,7 @@
 				E4159AD144AC2BC521160004 /* MenuTransport.html */,
 				E4159AD144AC2BC521160003 /* MenuViewer.swift */,
 				E4159AD144AC2BC521160002 /* MenuSignaling.swift */,
+				E4159AD144AC2BC521160005 /* MenuCamera.swift */,
 				E4159AD144AC2BC521160001 /* MenuInvite.swift */,
 				90446EA4A802E013A09A30C5 /* Info.plist */,
 				242C86A3E68B40AD92D8E152 /* Web/public/sky.webp */,
@@ -160,6 +163,7 @@
 				5FA2EF8695366855F40CB30A /* Link.swift in Sources */,
 				E4159AD144AC2BC522160003 /* MenuViewer.swift in Sources */,
 				E4159AD144AC2BC522160002 /* MenuSignaling.swift in Sources */,
+				E4159AD144AC2BC522160005 /* MenuCamera.swift in Sources */,
 				E4159AD144AC2BC522160001 /* MenuInvite.swift in Sources */,
 			);
 			runOnlyForDeploymentPostprocessing = 0;

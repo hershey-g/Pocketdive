@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: GPL-3.0-only
 import AVFAudio
+import AVFoundation
 import SwiftUI
 import WebKit
 
@@ -42,6 +43,11 @@ final class MenuViewer: NSObject, ObservableObject, WKNavigationDelegate {
     }
   }
   private var noticeTimer: Task<Void, Never>?
+  @Published private(set) var cameraOn = false
+  @Published private(set) var cameraBusy = false
+  @Published private(set) var cameraNotice: String?
+  private var camera: MenuCamera?
+  private var cameraNoticeTimer: Task<Void, Never>?
   @Published private(set) var level: Double = 0
   private var voice: Voice?
   private var turn = ""
@@ -329,6 +335,7 @@ final class MenuViewer: NSObject, ObservableObject, WKNavigationDelegate {
       menuTrace("stopAttempt leaving=\(leaving)")
     #endif
     endVoice()
+    endCamera(notice: nil, tellMac: true)
     if case .notice = talk {} else { talk = .off }
     pendingStop = ""
     statusTimer?.cancel()
@@ -400,6 +407,7 @@ final class MenuViewer: NSObject, ObservableObject, WKNavigationDelegate {
       return
     }
     talking = true
+    camera?.setMicOn(true)
     level = 0
     lastLevel = .now
     lastAudio = .now
@@ -443,6 +451,7 @@ final class MenuViewer: NSObject, ObservableObject, WKNavigationDelegate {
     voice?.stop()
     voice = nil
     talking = false
+    camera?.setMicOn(false)
     turn = ""
     level = 0
   }
@@ -455,6 +464,78 @@ final class MenuViewer: NSObject, ObservableObject, WKNavigationDelegate {
       guard !Task.isCancelled, let self, self.talk == state else { return }
       self.pendingStop = ""
       self.talk = .notice("Check Skydive on your Mac. It may not have heard the change.")
+    }
+  }
+
+  // MARK: Phone camera
+
+  /// Streams the phone camera to the floating camera window on the Mac, so
+  /// Skydive sees what the phone sees. Same frames as the web app sends.
+  func toggleCamera() async {
+    if cameraOn { return endCamera(notice: nil, tellMac: true) }
+    guard case .approved = phase, !cameraBusy, webView != nil else { return }
+    cameraBusy = true
+    defer { cameraBusy = false }
+    do {
+      try await startCamera(.back)
+    } catch let failure as MenuCamera.Failure {
+      endCamera(notice: failure.message, tellMac: false)
+    } catch {
+      endCamera(notice: "Couldn’t start the camera. Try again.", tellMac: false)
+    }
+  }
+
+  func flipCamera() async {
+    guard cameraOn, !cameraBusy, let current = camera?.position else { return }
+    cameraBusy = true
+    defer { cameraBusy = false }
+    do {
+      try await startCamera(current == .back ? .front : .back)
+    } catch {
+      endCamera(notice: "Couldn’t switch cameras.", tellMac: true)
+    }
+  }
+
+  private func startCamera(_ position: AVCaptureDevice.Position) async throws {
+    let shooter = camera ?? MenuCamera()
+    shooter.setMicOn(talking)
+    shooter.onFrame = { [weak self] packet, done in
+      Task { @MainActor in
+        guard let self, self.camera === shooter, let view = self.webView else { return done() }
+        view.callAsyncJavaScript(
+          "return sendPhoto(packet)", arguments: ["packet": packet], in: nil, in: .page
+        ) { _ in done() }
+      }
+    }
+    shooter.onStopped = { [weak self] in
+      Task { @MainActor in
+        guard let self, self.camera === shooter else { return }
+        self.endCamera(notice: "The camera stopped. Tap Camera to try again.", tellMac: true)
+      }
+    }
+    try await shooter.start(position: position)
+    guard case .approved = phase, active, webView != nil else { return shooter.stop() }
+    camera = shooter
+    cameraOn = true
+    cameraNotice = nil
+  }
+
+  /// Camera off. `tellMac` closes the camera window on the Mac.
+  func endCamera(notice: String?, tellMac: Bool) {
+    let was = camera != nil
+    camera?.onFrame = nil
+    camera?.onStopped = nil
+    camera?.stop()
+    camera = nil
+    cameraOn = false
+    if was && tellMac { webView?.evaluateJavaScript("stopPhoto()", completionHandler: nil) }
+    cameraNoticeTimer?.cancel()
+    cameraNotice = notice
+    guard let notice else { return }
+    cameraNoticeTimer = Task { [weak self] in
+      try? await Task.sleep(for: .seconds(6))
+      guard !Task.isCancelled, let self, self.cameraNotice == notice else { return }
+      self.cameraNotice = nil
     }
   }
 
@@ -484,10 +565,22 @@ struct MenuEngine: UIViewRepresentable {
 struct MenuScreen: View {
   @ObservedObject var viewer: MenuViewer
   let close: () -> Void
+  @State private var fullscreen = false
+  @State private var zoomTick = 0
+  @State private var sheet: Sheet?
+
+  enum Sheet: String, Identifiable {
+    case help, voice
+    var id: String { rawValue }
+  }
 
   var body: some View {
     Group {
-      if let frame = viewer.image { screen(frame) } else { status }
+      if let frame = viewer.image {
+        if fullscreen { sideways(frame) } else { upright(frame) }
+      } else {
+        status
+      }
     }
     .background(alignment: .bottomTrailing) {
       if let webView = viewer.webView {
@@ -498,15 +591,179 @@ struct MenuScreen: View {
           .allowsHitTesting(false)
       }
     }
+    .sheet(item: $sheet) { which in
+      NavigationStack {
+        ScrollView { which == .help ? AnyView(helpText) : AnyView(voiceText) }
+          .navigationTitle(which == .help ? "Using Pocketdive" : "Set up voice on Mac")
+          .navigationBarTitleDisplayMode(.inline)
+          .toolbar { ToolbarItem(placement: .confirmationAction) { Button("Done") { sheet = nil } } }
+      }.presentationDetents([.medium, .large])
+    }
     // Auto-lock would background the app, dropping the session or, before
     // approval, using up the QR.
     .onAppear { UIApplication.shared.isIdleTimerDisabled = true }
+    #if DEBUG
+      // Simulator screenshots: "-pdshot fullscreen|camera|help|voice" as launch arguments.
+      .task(id: viewer.image == nil) {
+        guard viewer.image != nil, let i = CommandLine.arguments.firstIndex(of: "-pdshot"),
+          i + 1 < CommandLine.arguments.count
+        else { return }
+        try? await Task.sleep(for: .seconds(1))
+        switch CommandLine.arguments[i + 1] {
+        case "fullscreen": fullscreen = true
+        case "camera": await viewer.toggleCamera()
+        case "help": sheet = .help
+        case "voice": sheet = .voice
+        default: break
+        }
+      }
+    #endif
     .onDisappear { UIApplication.shared.isIdleTimerDisabled = false }
   }
 
+  // MARK: Upright, like the web app
+
+  private func upright(_ frame: UIImage) -> some View {
+    VStack(spacing: 0) {
+      topBar
+      if viewer.capabilities.count > 1 { tabs }
+      ZStack(alignment: .bottomTrailing) {
+        Color.black
+        RemoteCanvas(frame: frame, zoomTick: zoomTick)
+          .accessibilityLabel("Shared Mac screen")
+        HStack(spacing: 10) {
+          overlayButton("plus.magnifyingglass", "Zoom") { zoomTick += 1 }
+          overlayButton("arrow.up.left.and.arrow.down.right", "Fullscreen") { fullscreen = true }
+        }.padding(10)
+      }
+      .clipShape(RoundedRectangle(cornerRadius: 14, style: .continuous))
+      .padding(.horizontal, 10).padding(.top, 8)
+      controls
+    }.background(Color(.systemBackground))
+  }
+
+  private var topBar: some View {
+    HStack(spacing: 10) {
+      Image(systemName: "laptopcomputer").font(.system(size: 18, weight: .semibold))
+      Text("Connected to Mac").font(.system(size: 17, weight: .semibold))
+      Circle().fill(Color.green).frame(width: 9, height: 9).accessibilityHidden(true)
+      Spacer()
+      Button { sheet = .help } label: {
+        Image(systemName: "questionmark.circle").font(.system(size: 22)).frame(width: 40, height: 40)
+      }.accessibilityLabel("Help").foregroundStyle(.secondary)
+      Button(action: close) {
+        Text("Close").font(.system(size: 15, weight: .semibold)).foregroundStyle(.white)
+          .padding(.horizontal, 16).frame(height: 36).background(Color.red, in: Capsule())
+      }.accessibilityLabel("Close")
+    }.padding(.horizontal, 14).padding(.vertical, 6)
+  }
+
+  private var tabs: some View {
+    ScrollView(.horizontal, showsIndicators: false) {
+      HStack(spacing: 8) {
+        ForEach(0..<viewer.capabilities.count, id: \.self) { index in
+          let on = viewer.display == index
+          Button { viewer.selectDisplay(index) } label: {
+            Text("Screen \(index + 1)").font(.system(size: 15, weight: .semibold))
+              .foregroundStyle(on ? Color.white : Color.primary)
+              .padding(.horizontal, 16).frame(height: 34)
+              .background(on ? Color.blue : Color(.secondarySystemFill), in: Capsule())
+          }
+          .accessibilityLabel("Screen \(index + 1)")
+          .accessibilityAddTraits(on ? .isSelected : [])
+        }
+      }.padding(.horizontal, 14)
+    }.padding(.top, 4)
+  }
+
+  private var controls: some View {
+    VStack(spacing: 10) {
+      if let text = statusText {
+        Text(text).font(.footnote.weight(.semibold)).multilineTextAlignment(.center)
+          .accessibilityAddTraits(.updatesFrequently)
+      }
+      if !viewer.capabilities.voice {
+        Button { sheet = .voice } label: {
+          Label("Set up voice on Mac", systemImage: "questionmark.circle")
+            .font(.system(size: 15, weight: .medium))
+        }
+      }
+      HStack(spacing: 12) {
+        micBar
+        cameraBar
+      }
+    }.padding(.horizontal, 14).padding(.top, 10).padding(.bottom, 12)
+  }
+
+  private var micBar: some View {
+    let on = viewer.talking
+    let enabled = viewer.capabilities.voice && viewer.talk != .stopping
+    return Button {
+      Task { await viewer.toggleTalk() }
+    } label: {
+      HStack(spacing: 8) {
+        Image(systemName: on ? "mic.fill" : "mic.slash.fill")
+        Text(on ? "Mute" : "Unmute")
+      }
+      .font(.system(size: 18, weight: .semibold))
+      .foregroundStyle(on ? Color.black : Color.white)
+      .frame(maxWidth: .infinity).frame(height: 56)
+      .background(on ? Color.mint : Color.blue, in: Capsule())
+      // The ring grows with the level the Mac reports for this turn.
+      .overlay(Capsule().stroke(Color.mint.opacity(0.6), lineWidth: 2 + 6 * viewer.level)
+        .opacity(on ? 1 : 0).animation(.easeOut(duration: 0.12), value: viewer.level))
+    }
+    .disabled(!enabled).opacity(enabled ? 1 : 0.4)
+    .accessibilityLabel(on ? "Mute" : "Unmute")
+    .accessibilityHint(viewer.capabilities.voice ? "" : "Voice isn’t set up on your Mac")
+    .keyboardShortcut(.space, modifiers: [.control, .option])
+  }
+
+  private var cameraBar: some View {
+    let on = viewer.cameraOn
+    return Button {
+      Task { await viewer.toggleCamera() }
+    } label: {
+      HStack(spacing: 8) {
+        Image(systemName: on ? "camera.fill" : "camera")
+        Text("Camera")
+      }
+      .font(.system(size: 18, weight: .semibold))
+      .foregroundStyle(on ? Color.white : Color.primary)
+      .frame(maxWidth: .infinity).frame(height: 56)
+      .background(on ? Color.blue : Color(.secondarySystemFill), in: Capsule())
+    }
+    .disabled(viewer.cameraBusy)
+    .accessibilityLabel("Camera")
+    .accessibilityAddTraits(on ? .isSelected : [])
+    .contextMenu {
+      if on { Button("Flip camera", systemImage: "camera.rotate") { Task { await viewer.flipCamera() } } }
+    }
+    .overlay(alignment: .topTrailing) {
+      if on {
+        Button { Task { await viewer.flipCamera() } } label: {
+          Image(systemName: "camera.rotate").font(.system(size: 14, weight: .bold)).foregroundStyle(.white)
+            .frame(width: 30, height: 30).background(Color.black.opacity(0.6), in: Circle())
+        }.offset(x: 4, y: -10).accessibilityLabel("Flip camera")
+      }
+    }
+  }
+
+  private func overlayButton(_ symbol: String, _ label: String, _ action: @escaping () -> Void)
+    -> some View
+  {
+    Button(action: action) {
+      Image(systemName: symbol).font(.system(size: 16, weight: .semibold)).foregroundStyle(.white)
+        .frame(width: 40, height: 40).background(.black.opacity(0.62), in: Circle())
+        .overlay(Circle().stroke(.white.opacity(0.28)))
+    }.accessibilityLabel(label)
+  }
+
+  // MARK: Fullscreen, turned sideways
+
   // Same layout as the private-network session: a landscape Mac screen is
-  // turned 90° to fill the portrait phone.
-  private func screen(_ frame: UIImage) -> some View {
+  // turned 90° to fill the portrait phone. Good for reading text.
+  private func sideways(_ frame: UIImage) -> some View {
     GeometryReader { proxy in
       let vertical = proxy.size.height > proxy.size.width
       let w = max(proxy.size.width, proxy.size.height)
@@ -525,12 +782,18 @@ struct MenuScreen: View {
           }
           HStack(alignment: .center, spacing: 14) {
             round(46) {
-              Image(systemName: "xmark").font(.system(size: 18, weight: .semibold))
-            } action: { close() }
-              .accessibilityLabel("Close")
+              Image(systemName: "arrow.down.right.and.arrow.up.left")
+                .font(.system(size: 18, weight: .semibold))
+            } action: { fullscreen = false }
+              .accessibilityLabel("Exit fullscreen")
             if viewer.capabilities.count > 1 { displayPicker }
             Spacer()
-            if viewer.capabilities.voice { micButton }
+            round(46) {
+              Image(systemName: viewer.cameraOn ? "camera.fill" : "camera")
+                .font(.system(size: 18, weight: .semibold))
+            } action: { Task { await viewer.toggleCamera() } }
+              .accessibilityLabel("Camera")
+            micButton
           }
         }.padding(.horizontal, 28).padding(.bottom, 32)
       }.frame(width: w, height: h).rotationEffect(.degrees(vertical ? 90 : 0))
@@ -544,18 +807,19 @@ struct MenuScreen: View {
     Button {
       viewer.selectDisplay((viewer.display + 1) % viewer.capabilities.count)
     } label: {
-      Label("Display \(viewer.display + 1) of \(viewer.capabilities.count)", systemImage: "display.2")
+      Label("Screen \(viewer.display + 1) of \(viewer.capabilities.count)", systemImage: "display.2")
         .font(.system(size: 15, weight: .semibold)).foregroundStyle(.white)
         .padding(.horizontal, 16).frame(height: 46)
         .background(.black.opacity(0.66), in: Capsule())
         .overlay(Capsule().stroke(.white.opacity(0.28)))
     }
-    .accessibilityLabel("Display \(viewer.display + 1) of \(viewer.capabilities.count)")
-    .accessibilityHint("Shows the next Mac display")
+    .accessibilityLabel("Screen \(viewer.display + 1) of \(viewer.capabilities.count)")
+    .accessibilityHint("Shows the next Mac screen")
   }
 
   private var micButton: some View {
     let on = viewer.talking
+    let enabled = viewer.capabilities.voice && viewer.talk != .stopping
     return Button {
       Task { await viewer.toggleTalk() }
     } label: {
@@ -565,23 +829,25 @@ struct MenuScreen: View {
         .frame(width: 56, height: 56)
         .background(on ? Color.mint : Color.black.opacity(0.72), in: Circle())
         .overlay(Circle().stroke(on ? Color.mint : .white.opacity(0.42)))
-        // The ring grows with the level the Mac reports for this turn.
         .overlay(Circle().stroke(Color.mint.opacity(0.55), lineWidth: 3)
           .scaleEffect(1 + 0.35 * viewer.level).opacity(on ? 1 : 0)
           .animation(.easeOut(duration: 0.12), value: viewer.level))
     }
-    .accessibilityLabel(on ? "Mute" : "Talk to Skydive")
+    .disabled(!enabled).opacity(enabled ? 1 : 0.4)
+    .accessibilityLabel(on ? "Mute" : "Unmute")
     .keyboardShortcut(.space, modifiers: [.control, .option])
-    .disabled(viewer.talk == .stopping)
   }
 
   private var statusText: String? {
     switch viewer.talk {
-    case .off: viewer.talking ? "Mic on" : nil
-    case .starting: "Waiting for Skydive…"
-    case .listening: "Skydive is listening"
-    case .stopping: "Stopping…"
-    case .notice(let text): text
+    case .off:
+      if viewer.talking { return "Mic on" }
+      if let note = viewer.cameraNotice { return note }
+      return viewer.cameraOn ? "Camera on. Skydive can see it on your Mac." : nil
+    case .starting: return "Waiting for Skydive…"
+    case .listening: return "Skydive is listening"
+    case .stopping: return "Stopping…"
+    case .notice(let text): return text
     }
   }
 
@@ -592,6 +858,40 @@ struct MenuScreen: View {
       label().frame(width: size, height: size).background(.black.opacity(0.66), in: Circle())
         .overlay(Circle().stroke(.white.opacity(0.28)))
     }.foregroundStyle(.white)
+  }
+
+  // MARK: Help
+
+  private var helpText: some View {
+    VStack(alignment: .leading, spacing: 14) {
+      step("1", "Pick a screen.", "Tap Screen 1 or 2 to switch. Pinch to zoom or drag to look around. Your touches stay on your phone.")
+      step("2", "Tap Unmute to talk.", "Wait for Skydive to say Listening. Tap Mute when you’re done.")
+      step("3", "Share your camera.", "A floating window appears on your Mac so Skydive can see what you see. Tap Camera again to close it.")
+      step("4", "Fullscreen for reading.", "The expand button turns the screen sideways to fill your phone. Tap the shrink button to come back.")
+      Text("Keep your Mac awake and unlocked. If you switch apps or lose service, come back here to reconnect.")
+        .font(.footnote).foregroundStyle(.secondary)
+    }.padding(20).frame(maxWidth: .infinity, alignment: .leading)
+  }
+
+  private var voiceText: some View {
+    VStack(alignment: .leading, spacing: 14) {
+      Text("This session is view only. Your Mac didn’t turn voice on.").font(.headline)
+      step("1", "Open Pocketdive on your Mac.", "Click the parachute in the menu bar.")
+      step("2", "Finish voice setup.", "Follow the steps in the menu until it says voice is ready.")
+      step("3", "Make sure Skydive is running.", "Open Skydive in the ChatGPT sidebar.")
+      step("4", "Scan the new code.", "Close this session and scan again so voice is on.")
+    }.padding(20).frame(maxWidth: .infinity, alignment: .leading)
+  }
+
+  private func step(_ number: String, _ title: String, _ body: String) -> some View {
+    HStack(alignment: .top, spacing: 12) {
+      Text(number).font(.subheadline.weight(.bold)).foregroundStyle(.white)
+        .frame(width: 26, height: 26).background(Color.blue, in: Circle())
+      VStack(alignment: .leading, spacing: 2) {
+        Text(title).font(.body.weight(.semibold))
+        Text(body).foregroundStyle(.secondary)
+      }
+    }
   }
 
   private var status: some View {
