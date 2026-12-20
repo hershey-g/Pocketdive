@@ -5,7 +5,20 @@ import Darwin
 import ServiceManagement
 import SwiftUI
 
-let pocketdiveSite = URL(string: "https://pocketdive.ai")!
+/// The pairing site. A fork that runs its own copy of Web/ sets PocketdiveSite
+/// in Info.plist. Anything but a bare https origin falls back to pocketdive.ai.
+let pocketdiveSite = configuredSite(Bundle.main.object(forInfoDictionaryKey: "PocketdiveSite") as? String)
+
+func configuredSite(_ value: String?) -> URL {
+  let fallback = URL(string: "https://pocketdive.ai")!
+  guard let value, !value.contains("?"), !value.contains("#"), !value.contains("%"), !value.contains("["),
+    let u = URLComponents(string: value), u.scheme == "https",
+    let host = u.host, host.contains("."), host == host.lowercased(),
+    u.port == nil, u.user == nil, u.password == nil, u.path.isEmpty || u.path == "/",
+    let site = URL(string: "https://" + host)
+  else { return fallback }
+  return site
+}
 
 func privateAddress() -> String? {
   var first: UnsafeMutablePointer<ifaddrs>?
@@ -432,11 +445,13 @@ func makeCode(_ invitation: String) -> NSImage? {
     let control = Pipe()
     p.executableURL = Bundle.main.bundleURL.appendingPathComponent("Contents/Helpers/pocketdive-host")
     p.arguments = arguments
+    var environment = ProcessInfo.processInfo.environment
+    environment["POCKETDIVE_SITE"] = pocketdiveSite.absoluteString
+    environment["POCKETDIVE_TURN_ACCESS"] = nil
     if arguments.contains("-pocket"), !testMode, let access = TurnAccess.access {
-      var environment = ProcessInfo.processInfo.environment
       environment["POCKETDIVE_TURN_ACCESS"] = access
-      p.environment = environment
     }
+    p.environment = environment
     p.standardOutput = pipe
     p.standardInput = control
     p.standardError = FileHandle.nullDevice

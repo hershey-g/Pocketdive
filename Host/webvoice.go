@@ -14,6 +14,7 @@ import (
 	"io"
 	"net"
 	"net/http"
+	"net/url"
 	"os"
 	"strings"
 	"sync/atomic"
@@ -22,7 +23,23 @@ import (
 	"github.com/gorilla/websocket"
 )
 
-const webOrigin = "https://pocketdive.ai"
+const defaultSite = "https://pocketdive.ai"
+
+// The pairing site. A fork can run its own copy of Web/ and point the Mac at
+// it with POCKETDIVE_SITE. Anything but a bare https origin falls back.
+var webOrigin = siteOrigin(os.Getenv("POCKETDIVE_SITE"))
+
+func siteOrigin(value string) string {
+	u, err := url.Parse(value)
+	if err != nil || u.Scheme != "https" || u.User != nil || u.Host == "" || u.Port() != "" ||
+		u.Hostname() != strings.ToLower(u.Hostname()) || !strings.Contains(u.Hostname(), ".") ||
+		(u.Path != "" && u.Path != "/") || u.RawQuery != "" || u.Fragment != "" || u.Opaque != "" ||
+		strings.ContainsAny(value, "?#%[") {
+		return defaultSite
+	}
+	return "https://" + u.Hostname()
+}
+
 const webAddr = "127.0.0.1:49877"
 
 // A separate entry point for the *Mac* tab. No R1 identity, LAN listener,
