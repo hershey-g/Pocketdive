@@ -171,9 +171,17 @@ struct Panel: View {
       if let qr = m.qr {
         code(qr)
         detail("Tap the link in Camera. You’ll enter the six digits from your phone here. Keep this code private.")
-        Button { m.startPocket() } label: {
-          Label("New code", systemImage: "arrow.clockwise")
-        }.buttonStyle(.plain).foregroundStyle(blue)
+        HStack(spacing: 18) {
+          Button { m.copyLink() } label: {
+            Label(m.linkCopied ? "Copied" : "Copy link", systemImage: m.linkCopied ? "checkmark" : "doc.on.doc")
+          }.buttonStyle(.plain).foregroundStyle(blue)
+          Button { m.startPocket() } label: {
+            Label("New code", systemImage: "arrow.clockwise")
+          }.buttonStyle(.plain).foregroundStyle(blue)
+        }
+        if m.linkCopied {
+          detail("Away from your Mac? Paste it in the Pocketdive iPhone app. It works for a couple of minutes.")
+        }
       } else {
         ProgressView().frame(height: 74)
         detail(m.pairing ? "Keep this menu open until your screen appears." : "Creating a private connection…")

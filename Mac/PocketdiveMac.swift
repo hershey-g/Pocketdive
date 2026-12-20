@@ -101,7 +101,14 @@ func makeCode(_ invitation: String) -> NSImage? {
   @Published var notice = ""
   @Published var driver = Inputs.cable != nil
   @Published var login = SMAppService.mainApp.status == .enabled
-  @Published var qr: NSImage?
+  @Published var qr: NSImage? {
+    didSet { if qr == nil { pocketLink = nil; forgetCopiedLink() } }
+  }
+  /// The link behind the QR, for Copy link (Jump Desktop and other remote
+  /// sessions sync the clipboard to the phone).
+  private(set) var pocketLink: String?
+  @Published var linkCopied = false
+  private var copiedChange: Int?
   @Published var automatic = UserDefaults.standard.object(forKey: "automatic") as? Bool ?? true {
     didSet {
       UserDefaults.standard.set(automatic, forKey: "automatic")
@@ -327,6 +334,24 @@ func makeCode(_ invitation: String) -> NSImage? {
     peer = Host.current().localizedName ?? "This Mac"
     updateIcon?()
   }
+  func copyLink() {
+    guard let pocketLink else { return }
+    let board = NSPasteboard.general
+    board.clearContents()
+    board.setString(pocketLink, forType: .string)
+    // Keep it out of clipboard managers' history where they honor this marker.
+    board.setString("", forType: NSPasteboard.PasteboardType("org.nspasteboard.ConcealedType"))
+    copiedChange = board.changeCount
+    linkCopied = true
+  }
+  /// The link is a credential. Once it is used or replaced, take it back off
+  /// the clipboard unless something else was copied since.
+  private func forgetCopiedLink() {
+    guard let copied = copiedChange else { return }
+    copiedChange = nil
+    linkCopied = false
+    if NSPasteboard.general.changeCount == copied { NSPasteboard.general.clearContents() }
+  }
   func stop() {
     if remote { remote = false; RemotePair.clear() }
     rotate?.cancel()
@@ -448,6 +473,8 @@ func makeCode(_ invitation: String) -> NSImage? {
         return
       }
       qr = code
+      pocketLink = value
+      linkCopied = false
       if remote { RemotePair.save(value) }
       rotate = Task { [weak self] in
         // A remote link travels to a phone that isn't here, so it lives close to

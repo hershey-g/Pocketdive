@@ -185,6 +185,16 @@ struct Home: View {
         if cameraHelp {
           Text("Camera unavailable. Paste a pairing link instead.").foregroundStyle(.orange)
         }
+        // Away from the Mac: tap Copy link in its menu (over Jump Desktop or
+        // any remote session that shares the clipboard), then paste here.
+        // PasteButton reads the clipboard without the iOS paste prompt.
+        PasteButton(payloadType: String.self) { items in
+          let pasted = (items.first ?? "").trimmingCharacters(in: .whitespacesAndNewlines)
+          Task { @MainActor in
+            code = pasted
+            if let invite = MenuInvite(pasted) { connectMenu(invite) }
+          }
+        }.buttonBorderShape(.capsule).tint(ocean).labelStyle(.titleAndIcon)
         SecureField("Paste QR link or R1 invitation", text: $code).autocorrectionDisabled()
           .textInputAutocapitalization(.never).padding().background(
             panel, in: .rect(cornerRadius: 14))

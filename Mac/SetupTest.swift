@@ -32,9 +32,9 @@ import SwiftUI
     guard sample.qr == nil, !sample.pocket else { return false }
     sample.pocket = true
     sample.event("pocket https://pocketdive.ai/#pocket=" + testKey)
-    guard sample.qr != nil else { return false }
+    guard sample.qr != nil, sample.pocketLink == "https://pocketdive.ai/#pocket=" + testKey else { return false }
     sample.event("session pocket")
-    guard !sample.connected, !sample.pocket else { return false }
+    guard !sample.connected, !sample.pocket, sample.pocketLink == nil else { return false }
     sample.pocket = true
     sample.event("verify phone")
     guard sample.verifyingPhone, !sample.canApprove else { return false }
