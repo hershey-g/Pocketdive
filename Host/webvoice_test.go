@@ -58,6 +58,9 @@ func TestSiteOrigin(t *testing.T) {
 		"https://Pocketdive.hersheyg.app":     defaultSite,
 		"https://localhost":                   defaultSite,
 		"pocketdive.hersheyg.app":             defaultSite,
+		"https://evil.example%40a.example":    defaultSite,
+		"https://a.example%2Fx":               defaultSite,
+		"https://[fe80::1.2.3.4]":             defaultSite,
 	} {
 		if got := siteOrigin(in); got != want {
 			t.Errorf("siteOrigin(%q) = %q, want %q", in, got, want)

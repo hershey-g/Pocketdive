@@ -34,7 +34,7 @@ func siteOrigin(value string) string {
 	if err != nil || u.Scheme != "https" || u.User != nil || u.Host == "" || u.Port() != "" ||
 		u.Hostname() != strings.ToLower(u.Hostname()) || !strings.Contains(u.Hostname(), ".") ||
 		(u.Path != "" && u.Path != "/") || u.RawQuery != "" || u.Fragment != "" || u.Opaque != "" ||
-		strings.ContainsAny(value, "?#") {
+		strings.ContainsAny(value, "?#%[") {
 		return defaultSite
 	}
 	return "https://" + u.Hostname()

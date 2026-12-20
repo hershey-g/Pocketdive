@@ -7,13 +7,14 @@ import (
 	"io"
 	"net"
 	"net/http"
+	"net/http/httptest"
 	"strings"
 	"testing"
 	"testing/synctest"
 )
 
 func TestMenuPairingOrigin(t *testing.T) {
-	for local, want := range map[bool]string{false: "https://pocketdive.ai", true: "http://127.0.0.1:5173"} {
+	for local, want := range map[bool]string{false: webOrigin, true: "http://127.0.0.1:5173"} {
 		room, invite := newPocketRoom(local)
 		secret, ok := strings.CutPrefix(invite, want+"/#pocket=")
 		key, err := b64.DecodeString(secret)
@@ -75,5 +76,30 @@ func TestRetryOffer(t *testing.T) {
 				t.Fatalf("denied status %d retried", status)
 			}
 		})
+	}
+}
+
+// The TURN access token goes only to the configured pairing site, never to the
+// local dev origin or any other room origin.
+func TestTurnAccessOnlyToConfiguredSite(t *testing.T) {
+	t.Setenv("POCKETDIVE_TURN_ACCESS", strings.Repeat("a", 64))
+	var got []string
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		got = append(got, r.Header.Get("X-Pocketdive-Host"))
+		w.Write([]byte("{}"))
+	}))
+	defer srv.Close()
+	saved := webOrigin
+	defer func() { webOrigin = saved }()
+	key := make([]byte, 32)
+	webOrigin = "https://pocketdive.example"
+	other := roomForKey(srv.URL, key)
+	other.api(context.Background(), "create", "", "")
+	webOrigin = srv.URL
+	site := roomForKey(srv.URL, key)
+	site.api(context.Background(), "create", "", "")
+	site.api(context.Background(), "read", "", "")
+	if len(got) != 3 || got[0] != "" || got[1] != strings.Repeat("a", 64) || got[2] != "" {
+		t.Fatalf("TURN header sent to the wrong place: %q", got)
 	}
 }

@@ -37,7 +37,8 @@ import SwiftUI
     let fallback = URL(string: "https://pocketdive.ai")!
     guard configuredSite(nil) == fallback, configuredSite("http://a.example") == fallback,
       configuredSite("https://a.example/x") == fallback, configuredSite("https://a.example:444") == fallback,
-      configuredSite("https://A.example") == fallback, configuredSite("https://a.example/?q") == fallback,
+      configuredSite("https://A.example") == fallback, configuredSite("https://evil.example%40a.example") == fallback,
+      configuredSite("https://a.example%2Fx") == fallback, configuredSite("https://a.example/?q") == fallback,
       configuredSite("https://a.example/").absoluteString == "https://a.example"
     else { return false }
     sample.event("session pocket")

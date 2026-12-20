@@ -11,7 +11,7 @@ let pocketdiveSite = configuredSite(Bundle.main.object(forInfoDictionaryKey: "Po
 
 func configuredSite(_ value: String?) -> URL {
   let fallback = URL(string: "https://pocketdive.ai")!
-  guard let value, !value.contains("?"), !value.contains("#"),
+  guard let value, !value.contains("?"), !value.contains("#"), !value.contains("%"), !value.contains("["),
     let u = URLComponents(string: value), u.scheme == "https",
     let host = u.host, host.contains("."), host == host.lowercased(),
     u.port == nil, u.user == nil, u.password == nil, u.path.isEmpty || u.path == "/",

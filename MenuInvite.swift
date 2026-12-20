@@ -53,7 +53,7 @@ struct MenuInvite {
   static let sites: Set<String> = {
     var hosts: Set<String> = ["pocketdive.ai"]
     if let value = Bundle.main.object(forInfoDictionaryKey: "PocketdiveSite") as? String,
-      !value.contains("?"), !value.contains("#"),
+      !value.contains("?"), !value.contains("#"), !value.contains("%"), !value.contains("["),
       let u = URLComponents(string: value), u.scheme == "https", u.port == nil,
       u.user == nil, u.password == nil, u.path.isEmpty || u.path == "/",
       let host = u.host, host.contains("."), host == host.lowercased()
