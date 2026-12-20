@@ -16,6 +16,7 @@ import (
 	"io"
 	"math/big"
 	"os"
+	"runtime"
 	"strconv"
 	"strings"
 	"time"
@@ -24,6 +25,21 @@ import (
 )
 
 const pictureChunk = 12 * 1024
+const maxDisplayJPEG = 2 * 1024 * 1024
+
+type displayRequest struct {
+	index  int
+	detail bool
+}
+
+func parseDisplayRequest(value string, count int, canDetail bool) (displayRequest, bool) {
+	raw, quality, extra := strings.Cut(value, " ")
+	index, err := strconv.Atoi(raw)
+	if err != nil || index < 0 || index >= count || extra && (!canDetail || quality != "detail") {
+		return displayRequest{}, false
+	}
+	return displayRequest{index, extra}, true
+}
 
 // One-use Safari session. The menu owns the process via stdin. Closing the
 // pipe revokes access. Only display indexes from the Mac's list are accepted.
@@ -296,7 +312,7 @@ func verifyPhone(ctx context.Context, send func(string) error, approvals <-chan 
 }
 
 func sendPicture(dc *webrtc.DataChannel, id int, b []byte) error {
-	if len(b) == 0 || len(b) > 2*1024*1024 {
+	if len(b) == 0 || len(b) > maxDisplayJPEG {
 		return errors.New("display unavailable")
 	}
 	for len(b) > 0 {
@@ -322,17 +338,18 @@ func servePocket(ctx context.Context, cancel context.CancelFunc, demo, viewOnly 
 		}
 	}
 	driver := !viewOnly && (demo || cableAvailable())
-	info, _ := json.Marshal(map[string]any{"type": "welcome", "count": len(ids), "voice": driver, "micMeter": driver, "resume": resume, "rejoin": true, "sync": driver && voice.enabled})
+	canDetail := demo || runtime.GOOS == "darwin"
+	info, _ := json.Marshal(map[string]any{"type": "welcome", "count": len(ids), "voice": driver, "micMeter": driver, "resume": resume, "rejoin": true, "sync": driver && voice.enabled, "zoomDetail": canDetail})
 	send(string(info))
 	// Limit capture to one outstanding frame. A slow phone cannot grow a queue.
-	requests := make(chan int, 1)
+	requests := make(chan displayRequest, 1)
 	go func() {
 		var last time.Time
 		for {
 			select {
 			case <-ctx.Done():
 				return
-			case index := <-requests:
+			case request := <-requests:
 				if wait := time.Until(last.Add(time.Second / 15)); wait > 0 {
 					time.Sleep(wait)
 				}
@@ -340,11 +357,12 @@ func servePocket(ctx context.Context, cancel context.CancelFunc, demo, viewOnly 
 					return
 				}
 				last = time.Now()
+				index := request.index
 				var frame []byte
 				if demo {
-					frame = fake(.35+.3*float64(index), .5)
+					frame = fakeDisplay(.35+.3*float64(index), .5, request.detail)
 				} else {
-					frame = captureDisplay(ids[index])
+					frame = captureDisplay(ids[index], request.detail)
 				}
 				if len(frame) == 0 {
 					emit("error", "screen")
@@ -463,12 +481,12 @@ func servePocket(ctx context.Context, cancel context.CancelFunc, demo, viewOnly 
 					emit("stop-listening", id)
 
 				case strings.HasPrefix(msg, "frame "):
-					index, err := strconv.Atoi(strings.TrimPrefix(msg, "frame "))
-					if err != nil || index < 0 || index >= len(ids) {
+					request, ok := parseDisplayRequest(strings.TrimPrefix(msg, "frame "), len(ids), canDetail)
+					if !ok {
 						return pairingFailed
 					}
 					select {
-					case requests <- index:
+					case requests <- request:
 					default:
 					}
 				default:
