@@ -102,11 +102,18 @@ struct MenuSignaling {
     return next
   }
 
-  func revoke() async {
+  /// Seals close=end into this mailbox. True when the server took it.
+  @discardableResult
+  func revoke() async -> Bool {
     let session = openSession()
     defer { session.invalidateAndCancel() }
-    guard let box = try? invite.seal("close", "end") else { return }
-    _ = try? await post(Request(action: "resume", id: invite.id, slot: "close", box: box), using: session)
+    guard let box = try? invite.seal("close", "end") else { return false }
+    do {
+      _ = try await post(Request(action: "resume", id: invite.id, slot: "close", box: box), using: session)
+      return true
+    } catch {
+      return false
+    }
   }
 
   func join(resuming: Bool = false, answer: (MenuOffer) async throws -> MenuDescription) async throws {

@@ -70,6 +70,17 @@ final class MenuViewer: NSObject, ObservableObject, WKNavigationDelegate {
   private var failures = 0
   private var active = false
   private var closed = false
+  /// This session began from the saved trusted invite, so its first recovery key is T itself.
+  private let beganTrusted: Bool
+  /// The trusted invite's link, in memory only while this session needs it. Never logged.
+  private var trustedLink: String?
+  private var everApproved = false
+  /// A trusted Mac is saved, so ending this session still lets the phone reconnect with one tap.
+  @Published private(set) var canReconnect = false
+  /// A different Mac is already trusted. The screen asks before replacing it.
+  @Published private(set) var pendingTrust: MenuInvite?
+  /// A short, plain notice for the screen to show once.
+  @Published var trustNotice: String?
 
   private final class Messages: NSObject, WKScriptMessageHandler {
     weak var viewer: MenuViewer?
@@ -82,13 +93,21 @@ final class MenuViewer: NSObject, ObservableObject, WKNavigationDelegate {
     }
   }
 
-  init(_ invite: MenuInvite, restoring: Bool = false) {
+  init(_ invite: MenuInvite, restoring: Bool = false, trusted: Bool = false) {
     self.invite = restoring ? nil : invite
     recovery = restoring ? invite : nil
+    beganTrusted = restoring && trusted
+    trustedLink = beganTrusted ? invite.link : nil
+    // A restored session can come back without a scan whenever a trusted Mac is saved.
+    canReconnect = beganTrusted || (restoring && Vault.hasTrusted())
     super.init()
     // Only a restored, approved session can stay paused across launches.
-    if !restoring { setPaused(false) }
+    if !restoring || trusted { setPaused(false) }
   }
+
+  /// How long a reconnect keeps trying. A trusted wake that never gets an answer gives up sooner
+  /// and says the Mac isn't reachable.
+  private var reconnectWindow: Int { beganTrusted && !everApproved ? 40 : 120 }
 
   /// True once the Mac approved this phone, so it can reconnect without a scan.
   var canPause: Bool { recovery != nil && !closed }
@@ -118,7 +137,7 @@ final class MenuViewer: NSObject, ObservableObject, WKNavigationDelegate {
     guard !closed, !active, !paused else { return }
     active = true
     if recovery != nil {
-      reconnectUntil = .now + .seconds(120)
+      reconnectUntil = .now + .seconds(reconnectWindow)
       failures = 0
       reconnect()
     } else if let invite {
@@ -128,7 +147,7 @@ final class MenuViewer: NSObject, ObservableObject, WKNavigationDelegate {
 
   func retryNow() {
     guard active, !closed, recovery != nil else { return }
-    reconnectUntil = .now + .seconds(120)
+    reconnectUntil = .now + .seconds(reconnectWindow)
     failures = 0
     reconnect()
   }
@@ -156,8 +175,16 @@ final class MenuViewer: NSObject, ObservableObject, WKNavigationDelegate {
     view.navigationDelegate = self
     view.isUserInteractionEnabled = false
     webView = view
-    arm(resuming ? 35 : 45, "Your Mac didn’t answer. Open the Pocketdive menu, keep it open and scan the new QR.")
+    arm(attemptSeconds(resuming ? 35 : 45), "Your Mac didn’t answer. Open the Pocketdive menu, keep it open and scan the new QR.")
     view.loadFileURL(document, allowingReadAccessTo: document)
+  }
+
+  /// A trusted wake that was never answered gives up when the reconnect window ends, not a
+  /// whole attempt later.
+  private func attemptSeconds(_ base: Int) -> Int {
+    guard beganTrusted, !everApproved, let until = reconnectUntil else { return base }
+    let left = Int(((until - .now) / .seconds(1)).rounded(.up))
+    return max(1, min(base, left))
   }
 
   private func arm(_ seconds: Int, _ message: String) {
@@ -173,6 +200,7 @@ final class MenuViewer: NSObject, ObservableObject, WKNavigationDelegate {
     guard active, !closed, let recovery else { return }
     stopAttempt()
     guard let until = reconnectUntil, .now < until else {
+      if beganTrusted && !everApproved { return fail(MenuTrust.unreachableMessage) }
       phase = .waiting
       return
     }
@@ -188,12 +216,82 @@ final class MenuViewer: NSObject, ObservableObject, WKNavigationDelegate {
         try Task.checkCancellation()
         self?.begin(invite, resuming: true)
       } catch MenuPairError.ended {
-        if !Task.isCancelled { self?.fail("The Mac ended this session. Scan a fresh QR to reconnect.") }
+        if !Task.isCancelled { self?.mailboxEnded(recovery) }
       } catch {
         if !Task.isCancelled { self?.interrupted("Could not reconnect.") }
       }
     }
   }
+
+  /// The wake saw close=end. On the trusted mailbox that means the Mac forgot this phone.
+  private func mailboxEnded(_ mailbox: MenuInvite) {
+    if let trustedLink, mailbox.link == trustedLink {
+      Vault.clearTrusted()
+      self.trustedLink = nil
+      canReconnect = false
+      return fail(MenuTrust.forgottenMessage)
+    }
+    fail(macEndedMessage)
+  }
+
+  private var macEndedMessage: String {
+    canReconnect
+      ? "The Mac ended this session. Tap Connect to your Mac to reconnect."
+      : "The Mac ended this session. Scan a fresh QR to reconnect."
+  }
+
+  /// First, code-approved connection only: keep the Mac's trust key so the next connect is one tap.
+  private func storeTrust(_ value: String?) {
+    guard !beganTrusted, let recovery,
+      MenuTrust.shouldStore(welcomeTrust: value, alreadySaved: trustedLink != nil),
+      let value, let trusted = MenuTrust.invite(trust: value, origin: recovery.origin)
+    else { return }
+    if Vault.hasTrusted() {
+      if !MenuTrust.needsReplaceConfirmation(savedID: Vault.trustedID() ?? "?", newID: trusted.id) {
+        // The same Mac again: its saved key already works, nothing to write.
+        trustedLink = trusted.link
+        canReconnect = true
+      } else {
+        pendingTrust = trusted
+      }
+      return
+    }
+    persistTrust(trusted, replacing: nil)
+  }
+
+  private func persistTrust(_ trusted: MenuInvite, replacing old: MenuInvite?) {
+    do {
+      try Vault.saveTrusted(trusted, replacing: old)
+      trustedLink = trusted.link
+      canReconnect = true
+    } catch {
+      trustNotice = MenuTrust.saveFailedMessage
+      #if DEBUG
+        menuTrace("could not save the trusted Mac")
+      #endif
+    }
+  }
+
+  /// The user agreed to replace the trusted Mac. Tell the old one to forget this phone first,
+  /// best effort. Cancelling Face ID keeps the old one.
+  func replaceTrust() {
+    guard let trusted = pendingTrust else { return }
+    pendingTrust = nil
+    Task { @MainActor [weak self] in
+      let result = await Task.detached { Vault.readTrusted(reason: "Replace your trusted Mac") }.value
+      var old: MenuInvite?
+      switch result {
+      case .cancelled: return
+      case .found(let invite):
+        old = invite
+        await MenuSignaling(invite: invite).revoke()
+      case .missing, .failed: break
+      }
+      self?.persistTrust(trusted, replacing: old)
+    }
+  }
+
+  func keepTrust() { pendingTrust = nil }
 
   func webView(_ webView: WKWebView, decidePolicyFor action: WKNavigationAction) async
     -> WKNavigationActionPolicy
@@ -275,6 +373,7 @@ final class MenuViewer: NSObject, ObservableObject, WKNavigationDelegate {
         recovery = updated
       }
       invite = nil
+      everApproved = true
       deadline?.cancel()
       deadline = nil
       failures = 0
@@ -284,6 +383,8 @@ final class MenuViewer: NSObject, ObservableObject, WKNavigationDelegate {
         webView?.evaluateJavaScript("selected = \(display)", completionHandler: nil)
       }
       webView?.evaluateJavaScript("beginViewing()", completionHandler: nil)
+    case ("trust", .approved):
+      storeTrust(value)
     case ("capabilities", .verify), ("capabilities", .reconnecting):
       guard let data = value?.data(using: .utf8),
         let offered = try? JSONDecoder().decode(MenuCapabilities.self, from: data),
@@ -327,7 +428,7 @@ final class MenuViewer: NSObject, ObservableObject, WKNavigationDelegate {
         fail("Your Mac couldn’t play the phone’s audio. Check the microphone setup in Pocketdive.")
       case "host":
         if recovery != nil {
-          fail("The Mac ended this session. Scan a fresh QR to reconnect.")
+          fail(macEndedMessage)
         } else {
           fail("The Mac didn’t approve this session. Scan a fresh QR and check the six digits.")
         }
@@ -351,7 +452,7 @@ final class MenuViewer: NSObject, ObservableObject, WKNavigationDelegate {
     #endif
     guard active, !closed else { return }
     guard recovery != nil else { return fail(message) }
-    if reconnectUntil == nil { reconnectUntil = .now + .seconds(120) }
+    if reconnectUntil == nil { reconnectUntil = .now + .seconds(reconnectWindow) }
     failures += 1
     reconnect()
   }
@@ -586,7 +687,11 @@ final class MenuViewer: NSObject, ObservableObject, WKNavigationDelegate {
     invite = nil
     if let recovery {
       Vault.clearRecovery()
-      Task { await MenuSignaling(invite: recovery).revoke() }
+      // Ending never forgets: the trusted mailbox is only revoked by "Forget this Mac".
+      // trustedLink is T, so a rotated recovery key is revoked and T itself never is.
+      if MenuTrust.revokeOnEnd(current: recovery.link, trusted: trustedLink) {
+        Task { await MenuSignaling(invite: recovery).revoke() }
+      }
     }
     recovery = nil
     stopAttempt(leaving: true)
@@ -687,11 +792,29 @@ struct MenuScreen: View {
       }
     #endif
     .onDisappear { UIApplication.shared.isIdleTimerDisabled = false }
+    .alert(MenuTrust.replaceTitle, isPresented: Binding(
+      get: { viewer.pendingTrust != nil }, set: { _ in })
+    ) {
+      Button("Replace", role: .destructive) { viewer.replaceTrust() }
+      Button("Keep current", role: .cancel) { viewer.keepTrust() }
+    } message: {
+      Text(MenuTrust.replaceMessage)
+    }
+    .alert("Pocketdive", isPresented: Binding(
+      get: { viewer.trustNotice != nil }, set: { if !$0 { viewer.trustNotice = nil } })
+    ) {
+      Button("OK") { viewer.trustNotice = nil }
+    } message: {
+      Text(viewer.trustNotice ?? "")
+    }
     .confirmationDialog("End this session?", isPresented: $confirmEnd, titleVisibility: .visible) {
       Button("End session", role: .destructive, action: close)
       if !viewer.paused { Button("Pause instead") { viewer.pause() } }
     } message: {
-      Text("You’ll need to scan a new QR on your Mac to connect again. Pause keeps the session so you can come back without scanning.")
+      Text(
+        viewer.canReconnect
+          ? "You can connect again any time with Connect to your Mac. Pause keeps this session open."
+          : "You’ll need to scan a new QR on your Mac to connect again. Pause keeps the session so you can come back without scanning.")
     }
   }
 
@@ -1020,7 +1143,10 @@ struct MenuScreen: View {
       case .reconnecting:
         ProgressView("Reconnecting to your Mac…")
       case .waiting:
-        Text("The Mac is still unreachable. Retry when it is online, or end the session to pair again.")
+        Text(
+          viewer.canReconnect
+            ? "The Mac is still unreachable. Retry when it is online, or end the session, then tap Connect to your Mac."
+            : "The Mac is still unreachable. Retry when it is online, or end the session to pair again.")
           .foregroundStyle(.secondary)
         Button("Retry connection", action: viewer.retryNow).padding(8)
       case .failed(let message):

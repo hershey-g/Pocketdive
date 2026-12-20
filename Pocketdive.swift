@@ -49,6 +49,10 @@ struct Home: View {
   @State var code = ""
   @State var remove: Peer?
   @State var privacy = false
+  @State private var trusted = Vault.hasTrusted()
+  @State private var connecting = false
+  @State private var forgetMac = false
+  @State private var trustNotice = ""
   @Environment(\.scenePhase) var phase
   var body: some View {
     ZStack {
@@ -76,6 +80,7 @@ struct Home: View {
           link.close()
           menu?.suspend()
         } else if phase == .active {
+          trusted = Vault.hasTrusted()
           restoreMenu()
           menu?.resume()
         }
@@ -109,6 +114,18 @@ struct Home: View {
           link.save(link.list.filter { $0.id != p.id })
         }
       }
+      .alert(
+        "Pocketdive", isPresented: Binding(get: { !trustNotice.isEmpty }, set: { _ in trustNotice = "" })
+      ) {
+        Button("OK") { trustNotice = "" }
+      } message: {
+        Text(trustNotice)
+      }
+      .confirmationDialog("Forget this Mac?", isPresented: $forgetMac, titleVisibility: .visible) {
+        Button("Forget this Mac", role: .destructive) { forgetTrustedMac() }
+      } message: {
+        Text("Your iPhone will need a fresh QR and code to pair with it again.")
+      }
       .task {
         if phase == .active {
           restoreMenu()
@@ -133,6 +150,50 @@ struct Home: View {
   private func closeMenu() {
     menu?.close()
     menu = nil
+    // Back home right away: the trusted Mac (saved or forgotten during the session) decides the button.
+    trusted = Vault.hasTrusted()
+  }
+
+  /// One tap: Face ID unlocks the trusted invite, then it reconnects like a restored session.
+  private func connectTrusted() {
+    guard !connecting else { return }
+    connecting = true
+    Task {
+      let result = await Task.detached { Vault.readTrusted() }.value
+      connecting = false
+      switch result {
+      case .found(let invite):
+        link.close()
+        closeMenu()
+        pair = false
+        let viewer = MenuViewer(invite, restoring: true, trusted: true)
+        menu = viewer
+        if phase == .active { viewer.resume() }
+      case .missing:
+        trusted = false
+        trustNotice = "No Mac is saved on this iPhone. Scan a QR to pair."
+      case .cancelled:
+        break
+      case .failed:
+        trustNotice = "Couldn't unlock your saved Mac. Try again."
+      }
+    }
+  }
+
+  /// Best effort: tell the Mac to forget this phone, then delete the saved Mac either way. If
+  /// Face ID is cancelled or fails, or the Mac can't be told, it is still forgotten here and the
+  /// notice says to use Forget on the Mac too.
+  private func forgetTrustedMac() {
+    Task {
+      let result = await Task.detached { Vault.readTrusted(reason: "Forget this Mac") }.value
+      var told = false
+      if case .found(let invite) = result { told = await MenuSignaling(invite: invite).revoke() }
+      Vault.clearTrusted()
+      trusted = Vault.hasTrusted()
+      var alreadyGone = false
+      if case .missing = result { alreadyGone = true }
+      if !told && !alreadyGone { trustNotice = MenuTrust.forgetUnsentMessage }
+    }
   }
 
   private func connectMenu(_ invite: MenuInvite) {
@@ -245,7 +306,17 @@ struct Home: View {
       ).font(.subheadline).foregroundStyle(.secondary).padding(.vertical, 12)
       ScrollView {
         VStack(spacing: 14) {
-          if link.list.isEmpty {
+          if MenuTrust.home(hasTrusted: trusted, hasSession: menu != nil || link.selected != nil) == .connect {
+            Button { connectTrusted() } label: {
+              HStack {
+                if connecting { ProgressView().tint(ink) }
+                Label(MenuTrust.connectLabel, systemImage: "faceid").font(.headline)
+              }.frame(maxWidth: .infinity).padding().foregroundStyle(ink).background(ocean, in: .capsule)
+            }.disabled(connecting)
+            Button("Forget this Mac", role: .destructive) { forgetMac = true }
+              .font(.subheadline).padding(.bottom, 6)
+          }
+          if link.list.isEmpty && trusted == false {
             VStack(spacing: 20) {
               HStack(spacing: 6) {
                 Monitor(i: 0)

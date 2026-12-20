@@ -9,6 +9,7 @@
 <key>PocketdiveSite</key><string>https://pocketdive.hersheyg.app</string>
 <key>CFBundlePackageType</key><string>APPL</string>
 <key>NSCameraUsageDescription</key><string>Scan your computer’s pairing code, or share what you point at with Skydive on your Mac when you tap Camera.</string>
+<key>NSFaceIDUsageDescription</key><string>Connect to your Mac.</string>
 <key>NSLocalNetworkUsageDescription</key><string>Connect to the computer you selected.</string>
 <key>NSMicrophoneUsageDescription</key><string>Forward voice to your selected computer when you unmute.</string>
 <key>NSAppTransportSecurity</key><dict><key>NSAllowsLocalNetworking</key><true/></dict>
