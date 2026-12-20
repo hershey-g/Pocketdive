@@ -21,9 +21,10 @@ function secure(res: Response) {
 }
 
 // Per-isolate, per-minute counters keyed by limit name + client IP (same scheme as Vercel).
-// Room-level limits are checked inside the room so the response order stays identical:
-// the front Worker sends which limits would be exceeded, the room reports which ones
-// it actually checked, and only those are counted.
+// Room-level limits are checked inside the room so the response order stays identical.
+// The front Worker reserves a slot for the action's limit before calling the room (so
+// parallel requests cannot all slip under it), sends whether that slot is over the limit,
+// and gives the slot back if the room reports it never reached the check.
 const counts = new Map<string, number>()
 let minute = -1
 function count(key: string, ip: string, add = 0) {
@@ -32,11 +33,12 @@ function count(key: string, ip: string, add = 0) {
     counts.clear()
     minute = now
   }
-  const value = (counts.get(key + ip) || 0) + add
+  const value = Math.max(0, (counts.get(key + ip) || 0) + add)
   if (add) counts.set(key + ip, value)
   return value
 }
-const roomLimits = ["resume", "open", "turn"] as const
+// The one room-level limit each action can hit.
+const roomLimit = { resume: "resume", create: "open", turn: "turn" } as const
 
 export default {
   async fetch(req: Request, env: Env): Promise<Response> {
@@ -44,7 +46,9 @@ export default {
     const ip = req.headers.get("cf-connecting-ip") || "dev"
     const parsed = await readBody(req, (key, max) => count(key, ip, 1) > max)
     if (parsed instanceof Response) return secure(parsed)
-    const over = Object.fromEntries(roomLimits.map((key) => [key, count(key, ip) + 1 > LIMITS[key]]))
+    const action = parsed.body.action
+    const limit = Object.hasOwn(roomLimit, action) ? roomLimit[action as keyof typeof roomLimit] : null
+    const over = limit ? { [limit]: count(limit, ip, 1) > LIMITS[limit] } : {}
     const room: RoomRequest = { body: parsed.body, host: req.headers.get("x-pocketdive-host"), over }
     let res: Response
     try {
@@ -53,9 +57,10 @@ export default {
       const stub = env.ROOMS.get(env.ROOMS.idFromName(parsed.body.id))
       res = await stub.fetch("https://room/", { method: "POST", body: JSON.stringify(room) })
     } catch {
+      if (limit) count(limit, ip, -1)
       return secure(reply({}, 503))
     }
-    for (const key of (res.headers.get("x-pd-used") || "").split(",")) if (key) count(key, ip, 1)
+    if (limit && !(res.headers.get("x-pd-used") || "").split(",").includes(limit)) count(limit, ip, -1)
     return secure(res)
   },
 } satisfies ExportedHandler<Env>

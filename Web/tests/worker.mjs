@@ -11,6 +11,8 @@ import { setTimeout as wait } from "node:timers/promises"
 import assert from "node:assert/strict"
 
 if (!existsSync("dist/index.html")) throw Error("Run npm run build first")
+// Invocation logs would store request headers, including the host TURN access token.
+assert.match(readFileSync("wrangler.jsonc", "utf8"), /"observability":\s*\{\s*"enabled":\s*false\s*\}/)
 const freePort = () =>
   new Promise((resolve, reject) => {
     const server = createServer()
@@ -190,23 +192,25 @@ try {
     )
     assert.deepEqual(other.body, { ok: true, turn: false })
   })
-  await check("immediate create -> hello -> turn never sees a missing room", async () => {
-    for (let i = 0; i < 3; i++) {
-      const tid = token(),
-        towner = token(),
-        auth = { "x-pocketdive-host": hostToken }
-      const [created, sent, turn] = [
-        await call({ id: tid, action: "create", owner: towner }, auth),
-        await call({ id: tid, action: "send", slot: "hello", box: box() }),
-        await call({ id: tid, action: "turn", owner: towner }, auth),
-      ]
-      assert.deepEqual(created.body, { ok: true, turn: true })
-      assert.equal(sent.status, 200)
-      // Fake credentials: the upstream call fails, so 502. Never 410.
-      assert.equal(turn.status, 502)
-      // One TURN request per room.
-      assert.equal((await call({ id: tid, action: "turn", owner: towner }, auth)).status, 429)
-    }
+  // Fires each step the moment the previous response arrives. Fake credentials make
+  // the upstream call fail, so turn must be 502 (never 410 missing room, never 429 no hello).
+  const pairFast = async (ip) => {
+    const tid = token(),
+      towner = token(),
+      auth = { "x-pocketdive-host": hostToken, ...(ip ? { "cf-connecting-ip": ip } : {}) }
+    const created = await post({ id: tid, action: "create", owner: towner }, auth)
+    const sent = await post({ id: tid, action: "send", slot: "hello", box: box() }, auth)
+    const turn = await post({ id: tid, action: "turn", owner: towner }, auth)
+    const again = await post({ id: tid, action: "turn", owner: towner }, auth)
+    return [created.status, (await created.json()).turn, sent.status, turn.status, again.status]
+  }
+  await check("back-to-back create -> hello -> turn sees the room", async () => {
+    for (let i = 0; i < 3; i++) assert.deepEqual(await pairFast(), [200, true, 200, 502, 429])
+  })
+  await check("8 rooms in parallel: create -> hello -> turn sees each room", async () => {
+    // Own IP per room so the per-IP TURN limit (10) does not interfere.
+    const results = await Promise.all(Array.from({ length: 8 }, (_, i) => pairFast(`198.51.100.${i + 1}`)))
+    for (const result of results) assert.deepEqual(result, [200, true, 200, 502, 429])
   })
   await check("turn needs the host token and a hello", async () => {
     const tid = token(),
@@ -237,6 +241,42 @@ try {
     }
     assert.equal(last, 429)
     assert.ok(allowed === 34 || (reset && allowed === 36), `allowed ${allowed}`)
+  })
+  // Parallel bursts from one fresh IP must not slip past the per-IP limits.
+  const tally = (statuses) => statuses.reduce((t, s) => ({ ...t, [s]: (t[s] || 0) + 1 }), {})
+  const burst = async (n, make) => {
+    if (Date.now() % 60000 > 50000) await wait(60500 - (Date.now() % 60000))
+    return tally(
+      await Promise.all(Array.from({ length: n }, (_, i) => post(...make(i)).then((r) => r.status))),
+    )
+  }
+  await check("60 parallel creates from one IP: 24 open, 36 limited", async () => {
+    const ip = { "cf-connecting-ip": "203.0.113.10" }
+    assert.deepEqual(await burst(60, () => [{ id: token(), action: "create", owner: token() }, ip]), {
+      200: 24,
+      429: 36,
+    })
+  })
+  await check("60 parallel resume writes from one IP: 36 stored, 24 limited", async () => {
+    const ip = { "cf-connecting-ip": "203.0.113.11" },
+      rid = token()
+    assert.deepEqual(
+      await burst(60, () => [{ id: rid, action: "resume", slot: "close", box: box(60) }, ip]),
+      { 200: 36, 429: 24 },
+    )
+  })
+  await check("requests that never reach the room limit do not use it up", async () => {
+    const ip = { "cf-connecting-ip": "203.0.113.12" },
+      taken = token()
+    assert.equal((await call({ id: taken, action: "create", owner: token() }, ip)).status, 200)
+    // 30 creates on an existing room are 409 and must give their reserved slot back.
+    assert.deepEqual(await burst(30, () => [{ id: taken, action: "create", owner: token() }, ip]), {
+      409: 30,
+    })
+    assert.deepEqual(await burst(30, () => [{ id: token(), action: "create", owner: token() }, ip]), {
+      200: 23,
+      429: 7,
+    })
   })
   await check("unknown /api path is 404 with headers", async () => {
     const res = await fetch(origin + "/api/other")

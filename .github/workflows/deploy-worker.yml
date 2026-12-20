@@ -33,10 +33,9 @@ jobs:
           package-manager-cache: false
       - name: Install
         run: npm ci
-      - name: Build and type-check the Worker
-        run: |
-          npm run build
-          npm run cf:check
+      # Builds, type-checks and runs the API checks on wrangler dev --local with fake values only.
+      - name: Build, type-check and test the Worker
+        run: npm run test:worker
       - name: Deploy
         run: npx --no-install wrangler deploy
         env:

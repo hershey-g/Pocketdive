@@ -17,5 +17,6 @@
   },
   // SQLite-backed Durable Objects work on the Free plan.
   "migrations": [{ "tag": "v1", "new_sqlite_classes": ["PairRoom"] }],
-  "observability": { "enabled": true },
+  // No stored invocation logs: request headers include the host TURN access token.
+  "observability": { "enabled": false },
 }
