@@ -6,3 +6,4 @@
   X-Frame-Options: DENY
   X-Content-Type-Options: nosniff
   Permissions-Policy: camera=(self), microphone=(self), display-capture=(self), geolocation=(), payment=()
+  Strict-Transport-Security: max-age=31536000
