@@ -88,6 +88,29 @@ func makeCode(_ invitation: String) -> NSImage? {
   var attending: Bool { popoverOpen || remote }
   @Published var menuHeight: CGFloat = 650
   var closePopover: (() -> Void)?
+  /// A code is on screen or the phone is joining. Closing the menu now would
+  /// strand the phone, so the menu pops out into its own window instead.
+  var pairingPending: Bool { pocket && !connected && (qr != nil || pairing || verifyingPhone) }
+  /// Pairing moved into its own window after the menu closed.
+  var poppedOut = false
+  /// Closing the menu now should keep pairing in a window. Remote pairing runs
+  /// without the menu, so it never pops out.
+  var shouldPopOut: Bool { pairingPending && popoverOpen && !remote && !poppedOut }
+  /// The pairing window was closed: that cancels pairing unless the phone is in.
+  func pairWindowClosed() {
+    poppedOut = false
+    if pocket && !connected { stop() }
+    dismissed()
+  }
+  /// A shown code ran out. An open menu gets a new one; a popped-out window
+  /// stops instead of minting codes forever on every Space.
+  func codeExpired() {
+    if attending && !poppedOut { startPocket() } else {
+      let wasOut = poppedOut
+      stop()
+      if wasOut { closePopover?() }
+    }
+  }
   var readyForQR: Bool { screenOK && (viewOnly || (skydiveOK && driver && (!autoListen || accessOK))) }
   var needsRestart: Bool { !driver && MicrophoneSetup.installed }
   @Published var installingMic = false
@@ -525,7 +548,7 @@ func makeCode(_ invitation: String) -> NSImage? {
         try? await Task.sleep(for: .seconds(self?.remote == true ? 280 : 105))
         guard !Task.isCancelled, let self, self.pocket, !self.connected, !self.pairing else { return }
         // A closed menu gets a fresh code when it next opens.
-        if self.attending { self.startPocket() } else { self.stop() }
+        self.codeExpired()
       }
     case "verify":
       guard pocket, !connected, !submitted, !verifyingPhone, value == "phone"
@@ -699,9 +722,11 @@ func makeCode(_ invitation: String) -> NSImage? {
     }
   }
 }
-@MainActor final class AppDelegate: NSObject, NSApplicationDelegate, NSPopoverDelegate {
+@MainActor final class AppDelegate: NSObject, NSApplicationDelegate, NSPopoverDelegate, NSWindowDelegate {
   let model = Model(), pop = NSPopover()
   var item: NSStatusItem!
+  /// The menu, popped out while a phone pairs. See popoverDidClose.
+  private(set) var pairWindow: NSWindow?
   private weak var menuWindow: NSWindow?
   private var menuAnchor = CGRect.zero
   private var menuArea = CGRect.zero
@@ -760,13 +785,12 @@ func makeCode(_ invitation: String) -> NSImage? {
     model.updateIcon = { [weak self] in self?.icon() }
     icon()
     pop.delegate = self
-    model.closePopover = { [weak self] in self?.pop.performClose(nil) }
-    model.openPopover = { [weak self] in
-      if let self, !self.pop.isShown { self.toggle() }
+    model.closePopover = { [weak self] in
+      self?.pop.performClose(nil)
+      self?.pairWindow?.close()
     }
-    model.showSetup = { [weak self] in
-      if let self, !self.pop.isShown { self.toggle() }
-    }
+    model.openPopover = { [weak self] in self?.showMenu() }
+    model.showSetup = { [weak self] in self?.showMenu() }
     pop.behavior = .transient
     pop.animates = false
     pop.contentViewController = NSHostingController(rootView: Panel(m: model))
@@ -793,7 +817,54 @@ func makeCode(_ invitation: String) -> NSImage? {
       NotificationCenter.default.removeObserver(self, name: NSWindow.didMoveNotification, object: window)
     }
     menuWindow = nil
-    model.dismissed()
+    if model.shouldPopOut && !model.testMode {
+      popOut()
+    } else {
+      model.dismissed()
+    }
+  }
+  /// Keeps pairing alive after the menu closes: same panel, in a small window
+  /// that stays on top until the phone connects or the person closes it.
+  func popOut() {
+    if let pairWindow {
+      pairWindow.makeKeyAndOrderFront(nil)
+      return
+    }
+    let host = NSHostingController(rootView: Panel(m: model))
+    host.sizingOptions = [.preferredContentSize]
+    let window = NSWindow(contentViewController: host)
+    window.title = "Pair your iPhone"
+    window.styleMask = [.titled, .closable]
+    window.isReleasedWhenClosed = false
+    window.level = .floating
+    window.collectionBehavior = [.canJoinAllSpaces, .fullScreenAuxiliary]
+    window.delegate = self
+    if !menuAnchor.isEmpty {
+      let size = window.frame.size
+      let x = min(max(menuAnchor.midX - size.width / 2, menuArea.minX + 8), menuArea.maxX - size.width - 8)
+      window.setFrameTopLeftPoint(NSPoint(x: x, y: menuArea.maxY - 8))
+    } else {
+      window.center()
+    }
+    pairWindow = window
+    model.poppedOut = true
+    NSApp.activate()
+    window.makeKeyAndOrderFront(nil)
+  }
+  func windowWillClose(_ notification: Notification) {
+    guard let window = notification.object as? NSWindow, window === pairWindow else { return }
+    pairWindow = nil
+    // Closing the pairing window cancels pairing.
+    model.pairWindowClosed()
+  }
+  /// The menu, or the popped-out window when one is up.
+  func showMenu() {
+    if let pairWindow {
+      NSApp.activate()
+      pairWindow.makeKeyAndOrderFront(nil)
+    } else if !pop.isShown {
+      toggle()
+    }
   }
   func popoverDidShow(_ notification: Notification) {
     guard let window = pop.contentViewController?.view.window else { return }
@@ -817,6 +888,7 @@ func makeCode(_ invitation: String) -> NSImage? {
     model.cancelPermissionWait()
     if model.child != nil { model.stop() }
     pop.performClose(nil)
+    pairWindow?.close()
   }
   func application(_ app: NSApplication, open urls: [URL]) {
     if let url = urls.first, !CommandLine.arguments.contains("--self-test") {
@@ -829,6 +901,10 @@ func makeCode(_ invitation: String) -> NSImage? {
     item.button?.toolTip = "Pocketdive · " + model.status
   }
   @objc func toggle() {
+    if pairWindow != nil {
+      showMenu()
+      return
+    }
     if pop.isShown {
       pop.performClose(nil)
       return
@@ -842,7 +918,7 @@ func makeCode(_ invitation: String) -> NSImage? {
     pop.contentViewController?.view.window?.makeKey()
   }
   func applicationShouldHandleReopen(_ s: NSApplication, hasVisibleWindows flag: Bool) -> Bool {
-    if !pop.isShown { toggle() }
+    showMenu()
     return true
   }
   func applicationShouldTerminate(_ s: NSApplication) -> NSApplication.TerminateReply {

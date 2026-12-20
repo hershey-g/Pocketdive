@@ -184,7 +184,7 @@ struct Panel: View {
         }
       } else {
         ProgressView().frame(height: 74)
-        detail(m.pairing ? "Keep this menu open until your screen appears." : "Creating a private connection…")
+        detail(m.pairing ? "Almost there. Your screen will show up on your iPhone." : "Creating a private connection…")
       }
     }.multilineTextAlignment(.center).frame(maxWidth: .infinity)
   }
