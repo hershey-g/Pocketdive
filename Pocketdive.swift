@@ -180,20 +180,19 @@ struct Home: View {
     }
   }
 
-  /// Best effort: tell the Mac to forget this phone, then delete the saved Mac either way.
+  /// Best effort: tell the Mac to forget this phone, then delete the saved Mac either way. If
+  /// Face ID is cancelled or fails, or the Mac can't be told, it is still forgotten here and the
+  /// notice says to use Forget on the Mac too.
   private func forgetTrustedMac() {
     Task {
       let result = await Task.detached { Vault.readTrusted(reason: "Forget this Mac") }.value
-      switch result {
-      case .cancelled:
-        return
-      case .found(let invite):
-        await MenuSignaling(invite: invite).revoke()
-      case .missing, .failed:
-        break
-      }
+      var told = false
+      if case .found(let invite) = result { told = await MenuSignaling(invite: invite).revoke() }
       Vault.clearTrusted()
       trusted = Vault.hasTrusted()
+      var alreadyGone = false
+      if case .missing = result { alreadyGone = true }
+      if !told && !alreadyGone { trustNotice = MenuTrust.forgetUnsentMessage }
     }
   }
 

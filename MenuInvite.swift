@@ -114,6 +114,28 @@ enum MenuTrust {
   static let forgottenMessage = "This Mac forgot your iPhone. Scan a fresh QR to pair again."
   static let connectLabel = "Connect to your Mac"
 
+  static let forgetUnsentMessage =
+    "Forgot it here. Your Mac didn't get the message, use Forget on the Mac too."
+  static let saveFailedMessage =
+    "Couldn't save this Mac for one tap connect. Scan a QR to pair next time."
+  static let replaceTitle = "Replace your trusted Mac?"
+  static let replaceMessage =
+    "This iPhone already trusts another Mac. Replacing it makes that Mac forget this iPhone."
+
+  /// Only a phone with no passcode may keep the trusted key without the Face ID / passcode lock.
+  /// Any other failure to save under that lock must fail, not fall back. passcodeNotSet is
+  /// LAError -5 in the LocalAuthentication error domain.
+  static func mayStoreUnprotected(errorDomain: String?, errorCode: Int?) -> Bool {
+    errorDomain == "com.apple.LocalAuthentication" && errorCode == -5
+  }
+
+  /// A different Mac is already trusted, so replacing it needs the user's say. The same Mac
+  /// (same mailbox id) refreshes silently.
+  static func needsReplaceConfirmation(savedID: String?, newID: String) -> Bool {
+    guard let savedID, !savedID.isEmpty else { return false }
+    return savedID != newID
+  }
+
   static func isKey(_ value: String) -> Bool {
     value.range(of: keyPattern, options: .regularExpression) != nil
   }

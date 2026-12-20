@@ -124,6 +124,7 @@ struct TrustTests {
     }
 
     deciders()
+    fixes()
 
     if failures > 0 {
       print("\(failures) failure(s)")

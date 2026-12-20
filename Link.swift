@@ -103,22 +103,54 @@ enum Vault {
     }
   }
 
-  /// Saves the trusted invite behind Face ID or the passcode. Only a phone with no passcode falls
-  /// back to a plain this-device-only item.
-  static func saveTrusted(_ invite: MenuInvite) throws {
-    let data = Data(invite.link.utf8)
+  /// The saved trusted Mac's mailbox id (sha256 of T, not the key), from the item's label.
+  /// Attributes only, so no Face ID prompt.
+  static func trustedID() -> String? {
+    let context = LAContext()
+    context.interactionNotAllowed = true
+    var q = query("menu-trusted")
+    q[kSecReturnAttributes as String] = true
+    q[kSecUseAuthenticationContext as String] = context
+    var result: CFTypeRef?
+    guard SecItemCopyMatching(q as CFDictionary, &result) == errSecSuccess,
+      let attributes = result as? [String: Any], let label = attributes[kSecAttrLabel as String] as? String,
+      label.hasPrefix("trusted:")
+    else { return nil }
+    return String(label.dropFirst(8))
+  }
+
+  /// Saves the trusted invite behind Face ID or the passcode. Only a phone with no passcode set
+  /// may fall back to a plain this-device-only item; any other failure throws and saves nothing.
+  /// The old item is replaced only after the new one is in, and put back if the add fails.
+  static func saveTrusted(_ invite: MenuInvite, replacing old: MenuInvite? = nil) throws {
+    let existing = old.map { Data($0.link.utf8) }
     SecItemDelete(query("menu-trusted") as CFDictionary)
-    var values: [String: Any] = [kSecValueData as String: data]
-    if LAContext().canEvaluatePolicy(.deviceOwnerAuthentication, error: nil) {
-      guard
-        let access = SecAccessControlCreateWithFlags(
-          nil, kSecAttrAccessibleWhenPasscodeSetThisDeviceOnly, .userPresence, nil)
-      else { throw CocoaError(.fileWriteNoPermission) }
-      values[kSecAttrAccessControl as String] = access
-    } else {
-      values[kSecAttrAccessible as String] = kSecAttrAccessibleWhenUnlockedThisDeviceOnly
+    do {
+      try addTrusted(Data(invite.link.utf8), id: invite.id)
+    } catch {
+      if let existing, let old { try? addTrusted(existing, id: old.id) }
+      throw error
     }
-    let status = SecItemAdd(query("menu-trusted").merging(values) { $1 } as CFDictionary, nil)
+  }
+
+  private static func addTrusted(_ data: Data, id: String) throws {
+    var values: [String: Any] = [kSecValueData as String: data, kSecAttrLabel as String: "trusted:" + id]
+    guard
+      let access = SecAccessControlCreateWithFlags(
+        nil, kSecAttrAccessibleWhenPasscodeSetThisDeviceOnly, .userPresence, nil)
+    else { throw CocoaError(.fileWriteNoPermission) }
+    values[kSecAttrAccessControl as String] = access
+    var status = SecItemAdd(query("menu-trusted").merging(values) { $1 } as CFDictionary, nil)
+    if status != errSecSuccess {
+      var error: NSError?
+      _ = LAContext().canEvaluatePolicy(.deviceOwnerAuthentication, error: &error)
+      guard MenuTrust.mayStoreUnprotected(errorDomain: error?.domain, errorCode: error?.code) else {
+        throw CocoaError(.fileWriteNoPermission)
+      }
+      values[kSecAttrAccessControl as String] = nil
+      values[kSecAttrAccessible as String] = kSecAttrAccessibleWhenUnlockedThisDeviceOnly
+      status = SecItemAdd(query("menu-trusted").merging(values) { $1 } as CFDictionary, nil)
+    }
     guard status == errSecSuccess else { throw CocoaError(.fileWriteNoPermission) }
   }
 
