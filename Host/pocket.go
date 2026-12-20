@@ -70,6 +70,7 @@ func runPocket(demo, local bool, displays string, viewOnly, syncVoice bool) erro
 	// The first handshake is still short-lived. After approval the parent
 	// pipe owns the lifetime, including while a phone tab is suspended.
 	var recovery *pocketRecovery
+	var holder trustHolder
 	started := false
 	defer func() {
 		if started {
@@ -83,6 +84,10 @@ func runPocket(demo, local bool, displays string, viewOnly, syncVoice bool) erro
 		if recovery != nil {
 			var err error
 			room, err = recovery.wait(ctx)
+			if errors.Is(err, errTrustRevoked) {
+				revokeFlush(emit)("trust", "revoked")
+				return nil
+			}
 			if err != nil {
 				return nil
 			}
@@ -92,7 +97,7 @@ func runPocket(demo, local bool, displays string, viewOnly, syncVoice bool) erro
 		onReady := func(ctx context.Context) error {
 			if started {
 				emit("recovering", "0")
-				recovery = &pocketRecovery{room: next, previous: recovery.room, last: recovery.last, trust: recovery.trust}
+				recovery = nextRecovery(recovery, next)
 				recovery.connected()
 				return nil
 			}
@@ -117,9 +122,17 @@ func runPocket(demo, local bool, displays string, viewOnly, syncVoice bool) erro
 			emit("trust", "stored")
 			if recovery != nil {
 				attachTrust(recovery, pocketOrigin(local), trustNow())
+				recovery.onSeen = func(digest string) { emit("trust", "seen "+digest) }
+				holder.room.Store(recovery.trust)
 			}
 		}
-		err := connectPocket(ctx, room, qr, secret, approvals, onReady, confirmed, demo, viewOnly, ids, voice, trustNow, stored)
+		err := withTrustWatch(ctx, holder.room.Load, trustWatchEvery, func(sctx context.Context) error {
+			return connectPocket(sctx, room, qr, secret, approvals, onReady, confirmed, demo, viewOnly, ids, voice, trustNow, stored)
+		})
+		if errors.Is(err, errTrustRevoked) {
+			revokeFlush(emit)("trust", "revoked")
+			return nil
+		}
 		if ctx.Err() != nil {
 			return nil
 		}

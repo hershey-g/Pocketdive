@@ -14,6 +14,7 @@ import (
 	"regexp"
 	"strconv"
 	"strings"
+	"sync/atomic"
 	"time"
 )
 
@@ -86,6 +87,56 @@ func trustedRecovery(origin, trust string) *pocketRecovery {
 	return &pocketRecovery{room: room, trust: room}
 }
 
+// While a phone is connected nothing waits on the mailboxes, yet the phone's
+// Forget is sealed into the T mailbox and lives there for five minutes. A slow
+// poll (5 a minute, far under the resume limit) catches it during a session.
+const trustWatchEvery = 12 * time.Second
+
+// watchTrustMailbox polls the T mailbox until ctx ends. It only looks for the
+// phone's close=end: it never accepts a wake and never writes anything.
+func watchTrustMailbox(ctx context.Context, room func() *pocketRoom, every time.Duration, onRevoke func()) {
+	for {
+		select {
+		case <-ctx.Done():
+			return
+		case <-time.After(every):
+		}
+		mailbox := room()
+		if mailbox == nil {
+			continue
+		}
+		reply, err := mailbox.api(ctx, "resume", "", "")
+		if err != nil || reply.Closed == "" {
+			continue
+		}
+		var value string
+		if mailbox.open("close", reply.Closed, &value) == nil && value == "end" {
+			onRevoke()
+			return
+		}
+	}
+}
+
+// withTrustWatch runs one live connection and ends it with errTrustRevoked if
+// the phone forgets this Mac meanwhile.
+func withTrustWatch(ctx context.Context, room func() *pocketRoom, every time.Duration, run func(context.Context) error) error {
+	sctx, cancel := context.WithCancel(ctx)
+	defer cancel()
+	var revoked atomic.Bool
+	done := make(chan struct{})
+	go func() {
+		defer close(done)
+		watchTrustMailbox(sctx, room, every, func() { revoked.Store(true); cancel() })
+	}()
+	err := run(sctx)
+	cancel()
+	<-done
+	if revoked.Load() {
+		return errTrustRevoked
+	}
+	return err
+}
+
 // attachTrust keeps the trust mailbox live for a helper that started from a
 // code pairing. Ending still never writes to it (see end).
 func attachTrust(rec *pocketRecovery, origin, trust string) {
@@ -96,6 +147,15 @@ func attachTrust(rec *pocketRecovery, origin, trust string) {
 		rec.trust = again.trust
 	}
 }
+
+// nextRecovery is the recovery after a reconnect: the rotating key moves on,
+// and everything about T (mailbox, last wake digest, reporter) carries over.
+func nextRecovery(old *pocketRecovery, next *pocketRoom) *pocketRecovery {
+	return &pocketRecovery{room: next, previous: old.room, last: old.last, trust: old.trust, seen: old.seen, onSeen: old.onSeen}
+}
+
+// trustHolder hands the goroutine that watches for Forget the current T mailbox.
+type trustHolder struct{ room atomic.Pointer[pocketRoom] }
 
 // isTrustedMessage is the phone's one-time confirmation that it saved T in its
 // Keychain. Anything else, including extra fields, does not count.
@@ -153,6 +213,10 @@ func trustedLoop(ctx context.Context, rec *pocketRecovery, attempt trustedAttemp
 			return nil
 		}
 		err = attempt(ctx, rec, room)
+		if errors.Is(err, errTrustRevoked) {
+			out("trust", "revoked")
+			return nil
+		}
 		if err == nil || ctx.Err() != nil || errors.Is(err, errPhoneClosed) {
 			return nil
 		}
@@ -238,7 +302,12 @@ func runPocketTrusted(demo, local bool, displays string, viewOnly, syncVoice boo
 			return pairingFailed
 		}
 		confirmed := func() { rec.previous = nil }
-		err := connectPocket(ctx, room, "", secret, approvals, onReady, confirmed, demo, viewOnly, ids, voice, nil, nil)
+		err := withTrustWatch(ctx, func() *pocketRoom { return rec.trust }, trustWatchEvery, func(sctx context.Context) error {
+			return connectPocket(sctx, room, "", secret, approvals, onReady, confirmed, demo, viewOnly, ids, voice, nil, nil)
+		})
+		if errors.Is(err, errTrustRevoked) {
+			return err
+		}
 		if ctx.Err() != nil {
 			return nil
 		}

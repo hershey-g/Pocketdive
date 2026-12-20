@@ -40,10 +40,12 @@ enum RemotePair {
   @MainActor static func handle(_ command: String, _ model: Model) {
     if command == "start" {
       guard !model.connected, !model.running, !model.browser else { return }
+      // Judge readiness with nothing of the idle listener left over (its view-only fallback).
+      model.releaseIdleListener()
       if model.pocket { model.stop() }
       model.ended = false
       model.remote = true
-      model.refresh()
+      if !model.testMode { model.refresh() }
       // Voice needs Skydive running. Nobody is at the Mac to open it, so
       // launch it and give it a few seconds before falling back to view only.
       if !model.readyForQR && model.screenOK && !model.skydiveOK && model.driver && !model.testMode,
@@ -66,16 +68,22 @@ enum RemotePair {
       approve(String(command.dropFirst(8)), model)
     } else if command == "stop", model.remote, !model.connected {
       model.stop()
+      model.startTrustedListener()
     }
   }
 
   @MainActor private static func begin(_ model: Model) {
-    guard model.remote, !model.connected, !model.running, !model.browser else { return }
+    guard model.remote, !model.connected, !model.running, !model.browser else {
+      model.startTrustedListener()
+      return
+    }
     // Nobody is at the Mac to finish voice setup, so fall back to the screen alone.
     if !model.readyForQR && model.screenOK { model.viewOnly = true }
     let status = "screen=\(model.screenOK) skydive=\(model.skydiveOK) mic=\(model.driver) accessibility=\(model.accessOK) viewOnly=\(model.viewOnly)\n"
-    try? FileManager.default.createDirectory(at: file.deletingLastPathComponent(), withIntermediateDirectories: true)
-    try? Data(status.utf8).write(to: file.deletingLastPathComponent().appendingPathComponent("remote-status"))
+    if !model.testMode {
+      try? FileManager.default.createDirectory(at: file.deletingLastPathComponent(), withIntermediateDirectories: true)
+      try? Data(status.utf8).write(to: file.deletingLastPathComponent().appendingPathComponent("remote-status"))
+    }
     model.startPocket()
     if model.child == nil { model.remote = false }
   }
