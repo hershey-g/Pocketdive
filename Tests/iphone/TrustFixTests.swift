@@ -27,6 +27,18 @@ extension TrustTests {
     check("fix5: same Mac refreshes silently", !MenuTrust.needsReplaceConfirmation(savedID: "aa", newID: "aa"))
     check("fix5: different Mac asks", MenuTrust.needsReplaceConfirmation(savedID: "aa", newID: "bb"))
 
+    // Replace is only valid on the original, live, code-approved connection.
+    check("replace: same generation, live, first connection",
+      MenuTrust.replaceStillValid(pendingGeneration: 2, currentGeneration: 2, closed: false, resumed: false))
+    check("replace: invalid after a reconnect (generation moved)",
+      !MenuTrust.replaceStillValid(pendingGeneration: 2, currentGeneration: 3, closed: false, resumed: false))
+    check("replace: invalid once closed",
+      !MenuTrust.replaceStillValid(pendingGeneration: 2, currentGeneration: 2, closed: true, resumed: false))
+    check("replace: invalid on a resumed connection",
+      !MenuTrust.replaceStillValid(pendingGeneration: 2, currentGeneration: 2, closed: false, resumed: true))
+    check("replace copy: same Mac hint",
+      MenuTrust.replaceMessage.hasPrefix("If this is the same Mac, tap Replace."))
+
     // Findings 4 and 6 copy.
     check("fix6: unsent copy",
       MenuTrust.forgetUnsentMessage == "Forgot it here. Your Mac didn't get the message, use Forget on the Mac too.")
