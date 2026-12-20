@@ -76,6 +76,11 @@ final class MenuViewer: NSObject, ObservableObject, WKNavigationDelegate {
   private var trustedLink: String?
   private var everApproved = false
   private var trustedConfirmed = false
+  /// True once the current connection is a resume. The trusted confirmation is first-connection only.
+  private var connectionResumed = false
+  /// Bumped whenever the connection changes (suspend, reconnect, interruption, close).
+  private var connectionGeneration = 0
+  private var pendingGeneration = 0
   /// A trusted Mac is saved, so ending this session still lets the phone reconnect with one tap.
   @Published private(set) var canReconnect = false
   /// A different Mac is already trusted. The screen asks before replacing it.
@@ -166,6 +171,7 @@ final class MenuViewer: NSObject, ObservableObject, WKNavigationDelegate {
     guard active, !closed else { return }
     guard let document else { return fail("The viewer is missing from this build.") }
     self.invite = invite
+    connectionResumed = resuming
     phase = resuming ? .reconnecting : .connecting
     let config = WKWebViewConfiguration()
     config.websiteDataStore = .nonPersistent()
@@ -228,9 +234,11 @@ final class MenuViewer: NSObject, ObservableObject, WKNavigationDelegate {
   private func mailboxEnded(_ mailbox: MenuInvite) {
     if let trustedLink, mailbox.link == trustedLink {
       Vault.clearTrusted()
-      self.trustedLink = nil
       canReconnect = false
-      return fail(MenuTrust.forgottenMessage)
+      // Fail first: close() compares against T and must never revoke the T mailbox.
+      fail(MenuTrust.forgottenMessage)
+      self.trustedLink = nil
+      return
     }
     fail(macEndedMessage)
   }
@@ -255,52 +263,65 @@ final class MenuViewer: NSObject, ObservableObject, WKNavigationDelegate {
         canReconnect = true
         confirmTrusted(saved: true)
       } else {
+        // Valid only while this code-approved connection stays live (see stopAttempt).
+        pendingGeneration = connectionGeneration
         pendingTrust = trusted
       }
       return
     }
-    persistTrust(trusted, replacing: nil)
+    persistTrust(trusted)
   }
 
   /// One `{"type":"trusted"}` on this session, only after the key is held on the phone.
   private func confirmTrusted(saved: Bool) {
-    guard MenuTrust.shouldSendTrusted(welcomeCarriedTrust: true, resumed: beganTrusted, saved: saved),
+    guard MenuTrust.shouldSendTrusted(welcomeCarriedTrust: true, resumed: connectionResumed, saved: saved),
       !closed, !trustedConfirmed
     else { return }
     trustedConfirmed = true
     webView?.evaluateJavaScript("confirmTrusted()", completionHandler: nil)
   }
 
-  private func persistTrust(_ trusted: MenuInvite, replacing old: MenuInvite?) {
+  @discardableResult
+  private func persistTrust(_ trusted: MenuInvite) -> Bool {
     do {
-      try Vault.saveTrusted(trusted, replacing: old)
+      try Vault.saveTrusted(trusted)
       trustedLink = trusted.link
       canReconnect = true
       confirmTrusted(saved: true)
+      return true
     } catch {
       trustNotice = MenuTrust.saveFailedMessage
       #if DEBUG
         menuTrace("could not save the trusted Mac")
       #endif
+      return false
     }
   }
 
-  /// The user agreed to replace the trusted Mac. Tell the old one to forget this phone first,
-  /// best effort. Cancelling Face ID keeps the old one.
+  /// The user agreed to replace the trusted Mac. Order: save the new key, confirm it to the Mac,
+  /// and only then tell the old Mac to forget this phone (best effort). It only goes ahead while
+  /// the original code-approved connection is still live; otherwise the old key stays untouched.
   func replaceTrust() {
     guard let trusted = pendingTrust else { return }
     pendingTrust = nil
+    let generation = pendingGeneration
+    func stillValid(_ viewer: MenuViewer) -> Bool {
+      MenuTrust.replaceStillValid(
+        pendingGeneration: generation, currentGeneration: viewer.connectionGeneration,
+        closed: viewer.closed, resumed: viewer.connectionResumed)
+    }
     Task { @MainActor [weak self] in
       let result = await Task.detached { Vault.readTrusted(reason: "Replace your trusted Mac") }.value
       var old: MenuInvite?
       switch result {
       case .cancelled: return
-      case .found(let invite):
-        old = invite
-        await MenuSignaling(invite: invite).revoke()
+      case .found(let invite): old = invite
       case .missing, .failed: break
       }
-      self?.persistTrust(trusted, replacing: old)
+      // Face ID can take a while. Check again that nothing changed under us.
+      guard let self, stillValid(self) else { return }
+      guard self.persistTrust(trusted) else { return }
+      if let old, old.id != trusted.id { await MenuSignaling(invite: old).revoke() }
     }
   }
 
@@ -479,6 +500,9 @@ final class MenuViewer: NSObject, ObservableObject, WKNavigationDelegate {
     #if DEBUG
       menuTrace("stopAttempt leaving=\(leaving)")
     #endif
+    // A new connection or a stop cancels any pending Replace: it can no longer be confirmed.
+    connectionGeneration += 1
+    pendingTrust = nil
     endVoice()
     endCamera(notice: nil, tellMac: true)
     if case .notice = talk {} else { talk = .off }

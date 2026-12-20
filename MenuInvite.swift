@@ -133,7 +133,16 @@ enum MenuTrust {
     "Couldn't save this Mac for one tap connect. Scan a QR to pair next time."
   static let replaceTitle = "Replace your trusted Mac?"
   static let replaceMessage =
-    "This iPhone already trusts another Mac. Replacing it makes that Mac forget this iPhone."
+    "If this is the same Mac, tap Replace. Another Mac you trusted before will forget this iPhone."
+
+  /// A pending Replace may only be carried out on the original code-approved connection (the one
+  /// whose welcome carried the key), still live. Any suspend, reconnect, interruption or close
+  /// changes the generation or the state and cancels it, leaving the old trusted Mac untouched.
+  static func replaceStillValid(
+    pendingGeneration: Int, currentGeneration: Int, closed: Bool, resumed: Bool
+  ) -> Bool {
+    !closed && !resumed && pendingGeneration == currentGeneration
+  }
 
   /// Only a phone with no passcode may keep the trusted key without the Face ID / passcode lock.
   /// Any other failure to save under that lock must fail, not fall back. passcodeNotSet is
