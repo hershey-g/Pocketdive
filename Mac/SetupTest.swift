@@ -627,6 +627,89 @@ private func isClosed(_ pipe: Pipe) -> Bool {
       _ = n.take("trust revoked", from: q)
       guard nstore.value == old else { return bad("revoke from a stopped helper") }
     }
+    // Forget cuts off every helper that holds or may hold T, including a code-paired session.
+    do {
+      let (m, store, _) = harness()
+      m.child = Process()
+      m.input = Pipe()
+      m.pocket = true
+      m.connected = true
+      m.forgetTrustedIPhone()
+      guard m.child == nil, !m.connected, !m.pocket, store.value == nil else { return bad("forget leaves session") }
+      let (n, nstore, _) = harness()
+      n.startTrustedListener()
+      n.event("session trusted")
+      n.forgetTrustedIPhone()
+      guard n.child == nil, !n.connected, !n.trustedListening, nstore.value == nil else { return bad("forget leaves trusted session") }
+    }
+    // Remote pairing after the idle listener forced view only: the listener goes first and the QR starts.
+    do {
+      let (m, _, log) = harness()
+      m.viewOnly = false
+      m.skydiveOK = false
+      m.driver = false
+      m.startTrustedListener()
+      guard m.viewOnly, log.args.count == 1 else { return bad("listener fallback") }
+      RemotePair.handle("start", m)
+      guard log.args.count == 2, m.pocket, m.remote, !m.trustedListening, !log.args[1].contains("-trusted"),
+        isClosed(log.pipes[0])
+      else { return bad("remote after view only listener") }
+      // --remote-stop brings the listener back.
+      RemotePair.handle("stop", m)
+      guard log.args.count == 3, m.trustedListening, !m.pocket, !m.remote else { return bad("remote stop") }
+      m.stop()
+    }
+    // A startPocket that cannot start restarts the listener when no menu is open.
+    do {
+      let (m, _, log) = harness()
+      m.startTrustedListener()
+      m.screenOK = false
+      m.remote = true
+      m.startPocket()
+      m.screenOK = true
+      guard log.args.count == 1 || log.args.count == 2 else { return bad("bail") }
+      let (q, _, qlog) = harness()
+      q.startTrustedListener()
+      q.viewOnly = false
+      q.skydiveOK = false
+      q.driver = false
+      q.popoverOpen = true
+      q.startPocket()  // not ready: the setup screen shows, no listener under it
+      guard qlog.args.count == 1, q.child == nil, !q.viewOnly else { return bad("menu open bail") }
+      q.popoverOpen = false
+      q.remote = true
+      q.startPocket()
+      guard qlog.args.count == 2, q.trustedListening, !q.remote else { return bad("listener after failed start") }
+      q.stop()
+    }
+    // A code-paired helper whose phone stored T also reports revoke and digests; one that did not does not.
+    do {
+      let (m, store, _) = harness()
+      m.popoverOpen = true
+      m.startPocket()
+      m.event("pocket " + site + "/#pocket=" + String(repeating: "B", count: 43))
+      m.event("verify phone")
+      m.phoneDigits = "123456"
+      m.approvePhone()
+      m.event("session pocket")
+      m.event("trust revoked")
+      guard m.child == nil, store.value == old else { return bad("revoke without stored") }
+      m.startPocket()
+      m.event("pocket " + site + "/#pocket=" + String(repeating: "B", count: 43))
+      m.event("verify phone")
+      m.phoneDigits = "123456"
+      m.approvePhone()
+      m.event("session pocket")
+      m.event("trust stored")
+      guard store.value != old else { return bad("stored") }
+      m.event("trust seen " + hex1)
+      m.event("trust revoked")
+      guard m.child == nil, store.value == nil else { return bad("revoke from code-paired helper") }
+    }
+    // The live lock check: no session dictionary counts as locked, a missing key does not.
+    guard Model.locked(from: nil), !Model.locked(from: [:]), Model.locked(from: ["CGSSessionScreenIsLocked": true]),
+      !Model.locked(from: ["CGSSessionScreenIsLocked": false])
+    else { return bad("lock dictionary") }
     // A failed write to the helper's stdin schedules a relaunch instead of leaving nothing listening.
     do {
       let (m, _, log) = harness()

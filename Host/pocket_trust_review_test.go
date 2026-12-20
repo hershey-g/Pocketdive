@@ -162,3 +162,109 @@ func TestRevokeIsFlushedBeforeExit(t *testing.T) {
 		t.Fatalf("revoke not held: %v %v", time.Since(start), lines)
 	}
 }
+
+// A connected session must still notice the phone's Forget.
+func TestForgetEndsALiveSession(t *testing.T) {
+	key := trustKeyBytes()
+	srv, mailbox := newTrustMailbox(t, key)
+	phone := roomForKey(srv.URL, key)
+	trust := trustedRecovery(srv.URL, b64.EncodeToString(key)).trust
+	forget, _ := phone.seal("close", "end")
+	var got error
+	go func() {
+		time.Sleep(120 * time.Millisecond)
+		mailbox.set(pocketReply{Closed: forget})
+	}()
+	start := time.Now()
+	got = withTrustWatch(context.Background(), func() *pocketRoom { return trust }, 40*time.Millisecond, func(ctx context.Context) error {
+		select {
+		case <-ctx.Done(): // the session is cut off
+			return transportLost
+		case <-time.After(5 * time.Second):
+			t.Error("session was not ended")
+			return nil
+		}
+	})
+	if !errors.Is(got, errTrustRevoked) || time.Since(start) > 3*time.Second {
+		t.Fatalf("live session survived Forget: %v", got)
+	}
+	if mailbox.closeWrites(mailboxID(key)) != 0 {
+		t.Fatal("the watcher wrote to the T mailbox")
+	}
+	// Without Forget the session's own result passes through; wakes are left alone.
+	mailbox.set(pocketReply{Box: sealWake(phone, keyFrom(5))})
+	err := withTrustWatch(context.Background(), func() *pocketRoom { return trust }, 20*time.Millisecond, func(ctx context.Context) error {
+		time.Sleep(100 * time.Millisecond)
+		return transportLost
+	})
+	if !errors.Is(err, transportLost) {
+		t.Fatalf("got %v", err)
+	}
+	// No T yet (a code pairing before trust stored): nothing is polled.
+	before := mailbox.polls(mailboxID(key))
+	_ = withTrustWatch(context.Background(), func() *pocketRoom { return nil }, 10*time.Millisecond, func(ctx context.Context) error {
+		time.Sleep(60 * time.Millisecond)
+		return nil
+	})
+	if mailbox.polls(mailboxID(key)) != before {
+		t.Fatal("polled without a T")
+	}
+}
+
+// The helper loop turns a Forget found during a session into one `trust revoked`.
+func TestRunTrustedForgetDuringSession(t *testing.T) {
+	key := trustKeyBytes()
+	srv, mailbox := newTrustMailbox(t, key)
+	phone := roomForKey(srv.URL, key)
+	mailbox.set(pocketReply{Box: sealWake(phone, keyFrom(60))})
+	forget, _ := phone.seal("close", "end")
+	trusts := make(chan string, 1)
+	trusts <- b64.EncodeToString(key)
+	var log lineLog
+	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
+	defer cancel()
+	err := runTrusted(ctx, srv.URL, trusts, make(chan string), 5*time.Second, log.add,
+		func(ctx context.Context, rec *pocketRecovery, room *pocketRoom) error {
+			go func() { time.Sleep(80 * time.Millisecond); mailbox.set(pocketReply{Closed: forget}) }()
+			return withTrustWatch(ctx, func() *pocketRoom { return rec.trust }, 30*time.Millisecond, func(c context.Context) error {
+				<-c.Done()
+				return transportLost
+			})
+		})
+	if err != nil || log.count("trust revoked") != 1 {
+		t.Fatalf("err=%v lines=%v", err, log.all())
+	}
+}
+
+func TestReconnectKeepsTrustStateInCodePairedHelper(t *testing.T) {
+	key := trustKeyBytes()
+	srv, mailbox := newTrustMailbox(t, key)
+	phone := roomForKey(srv.URL, key)
+	var seen []string
+	old := &pocketRecovery{room: roomForKey(srv.URL, keyFrom(1)), last: "x", onSeen: func(h string) { seen = append(seen, h) }}
+	attachTrust(old, srv.URL, b64.EncodeToString(key))
+	wake := sealWake(phone, keyFrom(70))
+	mailbox.set(pocketReply{Box: wake})
+	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+	defer cancel()
+	if next, err := old.wait(ctx); err != nil || next == nil {
+		t.Fatalf("wake: %v", err)
+	}
+	rebuilt := nextRecovery(old, roomForKey(srv.URL, keyFrom(2)))
+	if rebuilt.trust == nil || rebuilt.seen != wakeDigest(wake) || rebuilt.onSeen == nil || rebuilt.previous != old.room {
+		t.Fatal("trust state lost across a reconnect")
+	}
+	// The same wake is not taken again, and a new one is still reported.
+	short, stop := context.WithTimeout(context.Background(), 250*time.Millisecond)
+	if next, _ := rebuilt.wait(short); next != nil {
+		t.Fatal("replayed wake accepted after a reconnect")
+	}
+	stop()
+	mailbox.set(pocketReply{Box: sealWake(phone, keyFrom(71))})
+	if next, err := rebuilt.wait(ctx); err != nil || next == nil {
+		t.Fatalf("new wake: %v", err)
+	}
+	if len(seen) != 2 {
+		t.Fatalf("seen reported %d times", len(seen))
+	}
+}

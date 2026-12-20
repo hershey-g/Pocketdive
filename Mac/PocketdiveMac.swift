@@ -182,12 +182,19 @@ func makeCode(_ invitation: String) -> NSImage? {
   var isLockedNow: Bool {
     screenLocked || (lockProbe ?? (testMode ? { false } : Model.systemSessionLocked))()
   }
-  static func systemSessionLocked() -> Bool {
-    (CGSessionCopyCurrentDictionary() as? [String: Any])?["CGSSessionScreenIsLocked"] as? Bool ?? false
+  static func systemSessionLocked() -> Bool { locked(from: CGSessionCopyCurrentDictionary() as? [String: Any]) }
+  /// No session dictionary at all (login window, no console session) counts as locked.
+  /// A dictionary without the lock key means unlocked.
+  static func locked(from session: [String: Any]?) -> Bool {
+    guard let session else { return true }
+    return session["CGSSessionScreenIsLocked"] as? Bool ?? false
   }
   @Published var trustRevision = 0
   /// The trusted helper that just exited. A `trust revoked` it printed first may still be in the pipe.
   private weak var exitedTrusted: Process?
+  /// This code-paired helper's phone confirmed it stored T. The helper now also
+  /// watches the T mailbox, so its `trust revoked` and `trust seen` count.
+  private var pairedHoldsTrust = false
   /// How many delayed relaunches were scheduled. Tests watch it.
   private(set) var trustedRestarts = 0
   /// Digest of the last wake the helper accepted. Memory only. Handed back after a relaunch.
@@ -284,7 +291,13 @@ func makeCode(_ invitation: String) -> NSImage? {
     // A pairing code needs the helper slot. An idle trusted listener goes first.
     if pocket || (trustedListening && !connected) { stop() }
     remote = keepRemote
-    guard readyForQR, child == nil else { remote = false; return }
+    guard readyForQR, child == nil else {
+      remote = false
+      // Nothing started, so nothing may be left without a listener. With the
+      // menu open the setup screen is showing: leave the fallback out of it.
+      if !popoverOpen { startTrustedListener() }
+      return
+    }
     cancelPermissionWait()
     notice = ""
     ended = false
@@ -351,8 +364,14 @@ func makeCode(_ invitation: String) -> NSImage? {
     trustStore.clear()
     lastSeen = nil
     candidateTrust = nil
-    if trustedListening { stop() }
+    // Any helper that holds or may hold T goes: the listener, a trusted
+    // session, and a code-paired session whose phone may still resume with T.
+    if trustedListening || pocket { stop() }
     trustRevision += 1
+  }
+  /// An idle listener makes way for a pairing flow that runs its own checks (remote pairing).
+  func releaseIdleListener() {
+    if trustedListening && !connected { stop() }
   }
   /// End session: only the session ends. The listener comes back.
   func endSession() {
@@ -590,6 +609,7 @@ func makeCode(_ invitation: String) -> NSImage? {
     let graceful = (pocket || trustedListening) && connected
     pocket = false
     trustedListening = false
+    pairedHoldsTrust = false
     candidateTrust = nil
     if trustedForcedViewOnly { viewOnly = false; trustedForcedViewOnly = false }
     let p = child
@@ -819,17 +839,18 @@ func makeCode(_ invitation: String) -> NSImage? {
   private func handleTrust(_ value: String) {
     if value == "revoked" {
       // The phone forgot this Mac. Only a trusted helper may delete T.
-      if trustedListening { revokeTrust() } else { stop() }
+      if trustedListening || pairedHoldsTrust { revokeTrust() } else { stop() }
     } else if value == "stored" {
       // The iPhone app confirmed it saved T on this code-approved session. Only
       // then does the candidate become the trusted key. A browser never confirms.
       guard pocket, connected, !trustedListening, let candidate = candidateTrust else { return }
       trustStore.save(candidate)
+      pairedHoldsTrust = true
       candidateTrust = nil
       lastSeen = nil
       trustRevision += 1
       if trustStore.load() != candidate { notice = "Couldn’t save your trusted iPhone to the Keychain." }
-    } else if trustedListening, let digest = value.hasPrefix("seen ") ? String(value.dropFirst(5)) : nil,
+    } else if trustedListening || pairedHoldsTrust, let digest = value.hasPrefix("seen ") ? String(value.dropFirst(5)) : nil,
       Model.validDigest(digest)
     {
       lastSeen = digest
