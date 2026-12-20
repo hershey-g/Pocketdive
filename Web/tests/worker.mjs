@@ -57,16 +57,14 @@ let log = ""
 wrangler.stdout.on("data", (d) => (log += d))
 wrangler.stderr.on("data", (d) => (log += d))
 const stop = () => {
-  if (wrangler.exitCode === null) {
-    try {
-      process.kill(-wrangler.pid, "SIGTERM")
-    } catch {
-      wrangler.kill("SIGTERM")
-    }
-  }
+  // The group can outlive npx, so signal it even after npx exited.
+  try {
+    process.kill(-wrangler.pid, "SIGTERM")
+  } catch {}
   rmSync(state, { recursive: true, force: true })
 }
 process.on("exit", stop)
+for (const signal of ["SIGINT", "SIGTERM"]) process.on(signal, () => process.exit(130))
 
 const post = (body, headers = {}) =>
   fetch(origin + "/api/pair", {
@@ -311,6 +309,6 @@ try {
   process.exitCode = 1
 } finally {
   stop()
-  // Leftover pipes from a child must never keep CI waiting.
-  process.exit(process.exitCode ?? 0)
+  // Leftover pipes from a child must never keep CI waiting; the short wait lets logs flush.
+  setTimeout(() => process.exit(process.exitCode ?? 0), 500).unref()
 }
