@@ -12,11 +12,6 @@ import os
   }
 #endif
 
-struct MenuDescription: Codable {
-  let type: String
-  let sdp: String
-}
-
 struct MenuOffer: Decodable {
   let nonce: String
   let offer: MenuDescription
@@ -73,11 +68,6 @@ struct MenuSignaling {
     let closed: String?
   }
 
-  private struct Answer: Encodable {
-    let nonce: String
-    let answer: MenuDescription
-  }
-
   let invite: MenuInvite
 
   private func openSession() -> URLSession {
@@ -102,11 +92,18 @@ struct MenuSignaling {
     return next
   }
 
-  func revoke() async {
+  /// Seals close=end into this mailbox. True when the server took it.
+  @discardableResult
+  func revoke() async -> Bool {
     let session = openSession()
     defer { session.invalidateAndCancel() }
-    guard let box = try? invite.seal("close", "end") else { return }
-    _ = try? await post(Request(action: "resume", id: invite.id, slot: "close", box: box), using: session)
+    guard let box = try? invite.seal("close", "end") else { return false }
+    do {
+      _ = try await post(Request(action: "resume", id: invite.id, slot: "close", box: box), using: session)
+      return true
+    } catch {
+      return false
+    }
   }
 
   func join(resuming: Bool = false, answer: (MenuOffer) async throws -> MenuDescription) async throws {
@@ -139,7 +136,8 @@ struct MenuSignaling {
         guard offer.nonce == nonce, offer.offer.type == "offer" else { throw MenuPairError.invalid }
         let description = try await answer(offer)
         guard description.type == "answer", !description.sdp.isEmpty else { throw MenuPairError.invalid }
-        let sealed = try invite.seal("answer", Answer(nonce: nonce, answer: description))
+        let sealed = try invite.seal(
+          "answer", MenuAnswer(nonce: nonce, answer: description, native: MenuTrust.nativeFlag(resuming: resuming)))
         // Resending the identical answer is idempotent on the server.
         let send = Request(action: "send", id: invite.id, slot: "answer", box: sealed)
         for attempt in 0... {

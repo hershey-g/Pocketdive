@@ -30,6 +30,17 @@ type pocketRoom struct {
 	origin, id, owner string
 	box               cipher.AEAD
 	client            *http.Client
+	// The phone declared itself the native app in its sealed answer. Set by
+	// negotiate, read once by the single goroutine that owns this attempt.
+	native bool
+}
+
+// The phone's sealed answer. "native" is the Pocketdive iPhone app declaring
+// itself. Older helpers and the browser client ignore or never send it.
+type pocketAnswer struct {
+	Nonce  string
+	Answer webrtc.SessionDescription
+	Native bool `json:"native"`
 }
 type pocketReply struct {
 	Box        string
@@ -42,11 +53,14 @@ var errTurnWait = errors.New("TURN request throttled")
 var pairingFailed = errors.New("phone pairing unavailable")
 var signalUnavailable = errors.New("pairing service temporarily unavailable")
 
-func newPocketRoom(local bool) (*pocketRoom, string) {
-	origin := webOrigin
+func pocketOrigin(local bool) string {
 	if local {
-		origin = "http://127.0.0.1:5173"
+		return "http://127.0.0.1:5173"
 	}
+	return webOrigin
+}
+func newPocketRoom(local bool) (*pocketRoom, string) {
+	origin := pocketOrigin(local)
 	key := make([]byte, 32)
 	rand.Read(key)
 	return roomForKey(origin, key), origin + "/#pocket=" + b64.EncodeToString(key)
@@ -58,7 +72,7 @@ func roomForKey(origin string, key []byte) *pocketRoom {
 	block, _ := aes.NewCipher(key)
 	box, _ := cipher.NewGCM(block)
 	client := &http.Client{Timeout: 9 * time.Second, CheckRedirect: func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse }}
-	return &pocketRoom{origin, hex.EncodeToString(digest[:]), hex.EncodeToString(owner), box, client}
+	return &pocketRoom{origin: origin, id: hex.EncodeToString(digest[:]), owner: hex.EncodeToString(owner), box: box, client: client}
 }
 func (r *pocketRoom) api(ctx context.Context, action, slot, box string) (pocketReply, error) {
 	var result pocketReply
@@ -280,16 +294,14 @@ func (r *pocketRoom) negotiate(ctx context.Context, qr string, bind func(*webrtc
 	if e = r.offer(ctx, nonce, pc.LocalDescription(), extra); e != nil {
 		return nil, e
 	}
-	var answer struct {
-		Nonce  string
-		Answer webrtc.SessionDescription
-	}
+	var answer pocketAnswer
 	if r.read(ctx, "answer", &answer) != nil || answer.Nonce != nonce || answer.Answer.Type != webrtc.SDPTypeAnswer {
 		return nil, pairingFailed
 	}
 	if e = pc.SetRemoteDescription(answer.Answer); e != nil {
 		return nil, e
 	}
+	r.native = answer.Native
 	success = true
 	return pc, nil
 }

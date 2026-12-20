@@ -51,6 +51,14 @@ function send(value) {
   }
 }
 
+// Tell the Mac the trusted key is saved on this phone. Once, first connection only.
+let trustedSent = false
+function confirmTrusted() {
+  if (closed || !approved || resuming || trustedSent || channels.pocketdive?.readyState !== "open") return
+  trustedSent = true
+  send(JSON.stringify({ type: "trusted" }))
+}
+
 function announceReady() {
   if (!closed && ready && channels.pocketdive?.readyState === "open" &&
       channels.pictures?.readyState === "open") {
@@ -101,6 +109,8 @@ function controlMessage({ data }) {
       sync: voice && message.sync === true,
     }))
     report("approved", typeof message.resume === "string" ? message.resume : null)
+    // Only the first, code-approved connection carries a trust key. Swift validates it.
+    if (!resuming && typeof message.trust === "string") report("trust", message.trust)
   } else if (approved && voice && message?.type === "skydive" &&
       ["listening", "stopped", "unknown"].includes(message.state) &&
       (message.id === undefined || message.id === "" || /^[1-9][0-9]{0,9}$/.test(message.id))) {

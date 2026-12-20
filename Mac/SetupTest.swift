@@ -2,10 +2,49 @@
 import AppKit
 import SwiftUI
 
+private final class MemoryTrustStore: TrustStore {
+  var value: String?
+  var saves = 0
+  func load() -> String? { value }
+  func save(_ trust: String) { value = trust; saves += 1 }
+  func clear() { value = nil }
+}
+
+private final class LaunchLog {
+  var args: [[String]] = []
+  var pipes: [Pipe] = []
+}
+
+/// Everything currently readable on a pipe, without ever blocking. "" also means EOF or nothing written.
+private func drained(_ pipe: Pipe) -> String {
+  let fd = pipe.fileHandleForReading.fileDescriptor
+  _ = fcntl(fd, F_SETFL, O_NONBLOCK)
+  var out = [UInt8]()
+  var buffer = [UInt8](repeating: 0, count: 256)
+  while true {
+    let n = read(fd, &buffer, buffer.count)
+    if n <= 0 { break }
+    out += buffer[..<n]
+  }
+  return String(decoding: out, as: UTF8.self)
+}
+
+/// True once the writer side is closed, i.e. the helper was stopped. Unread data is discarded first.
+private func isClosed(_ pipe: Pipe) -> Bool {
+  let fd = pipe.fileHandleForReading.fileDescriptor
+  _ = fcntl(fd, F_SETFL, O_NONBLOCK)
+  var buffer = [UInt8](repeating: 0, count: 256)
+  while true {
+    let n = read(fd, &buffer, buffer.count)
+    if n < 0 { return false }
+    if n == 0 { return true }
+  }
+}
+
 @MainActor extension Model {
   // Exercise the QR gate without asking macOS for a permission or making a room.
   func testSetup() -> Bool {
-    guard testMode, child == nil, testStopListening(), testRemotePair() else { return false }
+    guard testMode, child == nil, testStopListening(), testRemotePair(), testTrust(), testTrustLifecycle() else { return false }
     let sample = Model()
     sample.testMode = true
     sample.continueWithoutVoice()
@@ -93,6 +132,597 @@ import SwiftUI
           guard result.maxY == area.maxY - 6 else { return false }
         }
       }
+    }
+    return true
+  }
+
+  // Trusted iPhone logic. Uses an in-memory store, never the real Keychain, and never launches the helper.
+  //
+  // APIs assumed on Model / at file scope (Mac/):
+  //   protocol TrustStore { func load() -> String?; func save(_ trust: String); func clear() }
+  //   var trustStore: TrustStore            (default: Keychain store, local.pocketdive.mac.trust / iphone)
+  //   var trustedListening: Bool            (internal, settable)
+  //   var candidateTrust: String?           (internal, settable; the T written to the helper on a QR launch)
+  //   var screenLocked: Bool                (internal, settable; true while the screen is locked or the Mac sleeps)
+  //   var hasTrustedIPhone: Bool            (trustStore.load() != nil)
+  //   var shouldListenTrusted: Bool         (all gating except testMode)
+  //   event("session trusted") writes "visible\n" to `input` synchronously, before event() returns
+  //   func startTrustedListener()           (guards on shouldListenTrusted and !testMode, so a no-op here)
+  //   func forgetTrustedIPhone()
+  //   func trustedArguments(displays: [UInt32]) -> [String]
+  //   static func makeTrustKey() -> String
+  //   static func trustLine(_ trust: String) -> Data
+  private func testTrust() -> Bool {
+    let first = String(repeating: "A", count: 43)
+    let second = String(repeating: "B", count: 43)
+    let old = String(repeating: "C", count: 43)
+    let site = pocketdiveSite.absoluteString
+    let sample = Model()
+    sample.testMode = true
+    let store = MemoryTrustStore()
+    sample.trustStore = store
+
+    // Fresh keys look like pocket keys and are never repeated.
+    let k1 = Model.makeTrustKey(), k2 = Model.makeTrustKey()
+    for k in [k1, k2] {
+      guard k.range(of: "^[A-Za-z0-9_-]{43}$", options: .regularExpression) != nil else { return false }
+    }
+    guard k1 != k2 else { return false }
+    guard Model.trustLine(first) == Data(("trust " + first + "\n").utf8) else { return false }
+
+    // Listener gating: only when idle with a stored T.
+    guard !sample.hasTrustedIPhone, !sample.shouldListenTrusted else { return false }
+    store.value = old
+    guard sample.hasTrustedIPhone, sample.shouldListenTrusted, !sample.trustedListening else { return false }
+    sample.privateMode = true
+    guard !sample.shouldListenTrusted else { return false }
+    sample.privateMode = false
+    guard sample.shouldListenTrusted else { return false }
+    sample.connected = true
+    guard !sample.shouldListenTrusted else { return false }
+    sample.connected = false
+    sample.pocket = true
+    sample.event("pocket " + site + "/#pocket=" + first)
+    guard sample.qr != nil, !sample.shouldListenTrusted else { return false }
+    sample.stop()
+    guard sample.shouldListenTrusted else { return false }
+    sample.screenLocked = true
+    guard !sample.shouldListenTrusted else { return false }
+    sample.screenLocked = false
+    sample.browser = true
+    guard !sample.shouldListenTrusted else { return false }
+    sample.browser = false
+    sample.child = Process()
+    guard !sample.shouldListenTrusted else { return false }
+    sample.child = nil
+    guard sample.shouldListenTrusted else { return false }
+    store.value = nil
+    guard !sample.shouldListenTrusted else { return false }
+    store.value = old
+    // Test mode never launches a helper.
+    sample.startTrustedListener()
+    guard sample.child == nil, !sample.trustedListening, !sample.pocket else { return false }
+
+    // The trusted launch is a headless -pocket -trusted helper with the same voice fallback as a QR session.
+    sample.viewOnly = true
+    let view = sample.trustedArguments(displays: [7, 9])
+    guard view.contains("-panel"), view.contains("-pocket"), view.contains("-trusted"),
+      view.contains("-no-voice"), !view.contains("-sync-voice"),
+      let at = view.firstIndex(of: "-displays"), view.indices.contains(at + 1), view[at + 1] == "7,9",
+      !view.contains(old), !view.contains(where: { $0.contains(old) })
+    else { return false }
+    sample.viewOnly = false
+    let voiceArgs = sample.trustedArguments(displays: [1])
+    guard !voiceArgs.contains("-no-voice"), voiceArgs.contains("-sync-voice") == sample.autoListen,
+      voiceArgs.contains("-trusted")
+    else { return false }
+
+    // session trusted: accepted only while the trusted listener runs.
+    func fakeSession(listening: Bool) -> Pipe {
+      sample.stop()
+      let pipe = Pipe()
+      sample.child = Process()
+      sample.input = pipe
+      sample.trustedListening = listening
+      return pipe
+    }
+    let trustedPipe = fakeSession(listening: true)
+    let reader = trustedPipe.fileHandleForReading
+    _ = fcntl(reader.fileDescriptor, F_SETFL, O_NONBLOCK)
+    sample.event("session trusted")
+    guard sample.connected, sample.peer == "Your iPhone", sample.trustedListening, !sample.pocket, sample.qr == nil,
+      sample.child != nil
+    else { return false }
+    // The Mac acknowledges visibility itself, synchronously: no menu to close, no digits.
+    var buffer = [UInt8](repeating: 0, count: 64)
+    let got = read(reader.fileDescriptor, &buffer, buffer.count)
+    guard got > 0, String(decoding: buffer[..<got], as: UTF8.self) == "visible\n" else { return false }
+    guard !sample.shouldListenTrusted else { return false }
+    sample.stop()
+    guard !sample.trustedListening, !sample.connected, sample.child == nil else { return false }
+    guard store.value == old else { return false }
+    // Fail closed everywhere else.
+    let idlePipe = fakeSession(listening: false)
+    sample.event("session trusted")
+    guard !sample.connected, sample.child == nil, sample.input == nil, !sample.trustedListening,
+      drained(idlePipe).isEmpty
+    else { return false }
+    let pocketPipe = fakeSession(listening: false)
+    sample.pocket = true
+    sample.event("session trusted")
+    guard !sample.connected, sample.child == nil, !sample.pocket, drained(pocketPipe).isEmpty else { return false }
+    // A code pairing session must not appear while only listening.
+    let mixedPipe = fakeSession(listening: true)
+    sample.event("session pocket")
+    guard !sample.connected, sample.child == nil, !sample.trustedListening, store.value == old,
+      drained(mixedPipe).isEmpty
+    else { return false }
+    // A QR on screen means fail closed: never capture with a code showing.
+    let qrPipe = fakeSession(listening: true)
+    sample.qr = NSImage(size: NSSize(width: 1, height: 1))
+    sample.event("session trusted")
+    guard !sample.connected, sample.child == nil, !sample.trustedListening, drained(qrPipe).isEmpty else { return false }
+    // With the menu open, the popover closes before anything says visible.
+    let menuPipe = fakeSession(listening: true)
+    sample.popoverOpen = true
+    var popoverClosed = false
+    var wroteBeforeClose = false
+    sample.closePopover = {
+      popoverClosed = true
+      wroteBeforeClose = !drained(menuPipe).isEmpty
+    }
+    sample.event("session trusted")
+    guard sample.connected, popoverClosed, !wroteBeforeClose, drained(menuPipe) == "visible\n" else { return false }
+    sample.closePopover = nil
+    sample.popoverOpen = false
+    sample.stop()
+    // session trusted never saves a candidate.
+    _ = fakeSession(listening: true)
+    sample.candidateTrust = first
+    sample.event("session trusted")
+    guard store.value == old, store.saves == 0 else { return false }
+    sample.stop()
+    store.saves = 0
+
+    // Candidate T is saved only after a code-approved session pocket.
+    func startPairing(candidate: String?) {
+      sample.stop()
+      sample.input = Pipe()
+      sample.child = Process()
+      sample.pocket = true
+      sample.popoverOpen = true
+      sample.candidateTrust = candidate
+      sample.event("pocket " + site + "/#pocket=" + second)
+    }
+    // 1. Pairing abandoned before the digits: stored T survives.
+    startPairing(candidate: first)
+    sample.stop()
+    guard store.value == old, store.saves == 0 else { return false }
+    // 2. session pocket without submitted digits: no save, fail closed.
+    startPairing(candidate: first)
+    sample.event("verify phone")
+    sample.event("session pocket")
+    guard !sample.connected, store.value == old, store.saves == 0 else { return false }
+    // 3. Digits typed and approved, then session pocket: still not saved (a browser pairing looks the same).
+    //    Only the iPhone app's confirmation (trust stored) replaces the old T.
+    startPairing(candidate: first)
+    sample.event("trust stored")
+    guard store.value == old, store.saves == 0 else { return false }  // before the session is connected
+    sample.event("verify phone")
+    sample.phoneDigits = "123456"
+    guard sample.canApprove else { return false }
+    sample.approvePhone()
+    guard store.value == old else { return false }
+    sample.event("session pocket")
+    guard sample.connected, store.value == old, store.saves == 0, sample.candidateTrust == first else { return false }
+    sample.event("trust stored")
+    guard sample.connected, store.value == first, store.saves == 1, sample.candidateTrust == nil,
+      sample.hasTrustedIPhone
+    else { return false }
+    sample.event("trust stored")  // repeated: nothing more to save
+    guard store.saves == 1 else { return false }
+    sample.stop()
+    guard store.value == first else { return false }
+    // 3b. A browser pairing never sends the confirmation: the stored T stays.
+    startPairing(candidate: second)
+    sample.event("verify phone")
+    sample.phoneDigits = "123456"
+    sample.approvePhone()
+    sample.event("session pocket")
+    guard sample.connected, store.value == first, store.saves == 1 else { return false }
+    sample.stop()
+    guard store.value == first, store.saves == 1 else { return false }
+    // 3c. trust stored is ignored from a trusted listener and outside a connected pairing.
+    _ = fakeSession(listening: true)
+    sample.candidateTrust = second
+    sample.event("trust stored")
+    guard store.saves == 1, store.value == first, sample.child != nil else { return false }
+    sample.stop()
+    // 4. No candidate (helper without T): an approved session leaves the stored T alone.
+    startPairing(candidate: nil)
+    sample.event("verify phone")
+    sample.phoneDigits = "123456"
+    sample.approvePhone()
+    sample.event("session pocket")
+    guard sample.connected, store.value == first, store.saves == 1 else { return false }
+    sample.stop()
+    // 5. A failed helper after the digits never deletes or replaces T.
+    startPairing(candidate: second)
+    sample.event("verify phone")
+    sample.phoneDigits = "123456"
+    sample.approvePhone()
+    sample.stop()
+    guard store.value == first, store.saves == 1 else { return false }
+
+    // trust revoked clears T and stops the listener, also during a trusted session.
+    _ = fakeSession(listening: true)
+    sample.event("trust revoked")
+    guard store.value == nil, !sample.hasTrustedIPhone, sample.child == nil, !sample.trustedListening,
+      !sample.shouldListenTrusted
+    else { return false }
+    store.value = first
+    _ = fakeSession(listening: true)
+    sample.event("session trusted")
+    guard sample.connected else { return false }
+    sample.event("trust revoked")
+    guard store.value == nil, !sample.connected, sample.child == nil, !sample.trustedListening else { return false }
+
+    // trust revoked only counts from a trusted helper. Anywhere else it stops and keeps T.
+    store.value = first
+    let revokePipe = fakeSession(listening: false)
+    sample.pocket = true
+    sample.event("trust revoked")
+    guard store.value == first, sample.child == nil, !sample.pocket, drained(revokePipe).isEmpty else { return false }
+    sample.stop()
+    sample.event("trust revoked")
+    guard store.value == first else { return false }
+
+    // Forget deletes T and stops the listener.
+    store.value = first
+    _ = fakeSession(listening: true)
+    sample.forgetTrustedIPhone()
+    guard store.value == nil, !sample.hasTrustedIPhone, sample.child == nil, !sample.trustedListening,
+      !sample.shouldListenTrusted
+    else { return false }
+    // Forget with nothing running still clears T.
+    store.value = first
+    sample.stop()
+    sample.forgetTrustedIPhone()
+    guard store.value == nil else { return false }
+    return true
+  }
+
+  // Listener lifecycle (decision 7). A fake launcher stands in for the helper process, so nothing real starts.
+  //
+  // More APIs assumed on Model:
+  //   var launcher: (@MainActor ([String]) -> Void)?   nil = real launch (and nothing at all in testMode).
+  //     The launcher must start a helper, i.e. set `child` and `input`. After it returns, Model writes
+  //     "trust <T>\n" (and "seen <hex>\n" if a digest is known, listener launches only) to `input`,
+  //     synchronously. Every helper launch goes through it: the trusted listener AND startPocket's QR launch.
+  //   startPocket() stops an idle trusted listener first, sets candidateTrust and writes "trust <candidate>\n".
+  //   func helperExited(_ process: Process)    (terminationHandler body; ignored unless process === child)
+  //   func endSession()                        (End session button: stop(), then restart the listener)
+  //   func screenDidLock()                     (lock or sleep: sets screenLocked, stops the listener and any session)
+  //   func screenDidUnlock()                   (unlock or wake: clears screenLocked, restarts the listener)
+  //   event("trust seen <64 lowercase hex>")   (kept in memory only, while trustedListening or a trusted session)
+  //   event("session -") during a trusted session ends it and relaunches the listener.
+  //   privateSharing(false), dismissed() (menu closed without a pairing) and helperExited relaunch it too.
+  private func testTrustLifecycle() -> Bool {
+    let old = String(repeating: "C", count: 43)
+    let site = pocketdiveSite.absoluteString
+    let hex1 = String(repeating: "ab", count: 32)
+    let hex2 = String(repeating: "0f", count: 32)
+    func bad(_ label: String) -> Bool { print("FAIL trust lifecycle: " + label); return false }
+    func harness(stored: String? = old) -> (Model, MemoryTrustStore, LaunchLog) {
+      let m = Model()
+      m.testMode = true
+      let store = MemoryTrustStore()
+      store.value = stored
+      m.trustStore = store
+      m.screenOK = true
+      m.viewOnly = true
+      let log = LaunchLog()
+      m.launcher = { @MainActor args in
+        let pipe = Pipe()
+        _ = fcntl(pipe.fileHandleForReading.fileDescriptor, F_SETFL, O_NONBLOCK)
+        log.args.append(args)
+        log.pipes.append(pipe)
+        m.child = Process()
+        m.input = pipe
+      }
+      return (m, store, log)
+    }
+
+    // App launch: one listener, trust key written right after launch, no second listener.
+    do {
+      let (m, _, log) = harness()
+      m.startTrustedListener()
+      guard log.args.count == 1, let args = log.args.first, args.contains("-panel"), args.contains("-pocket"),
+        args.contains("-trusted"), m.trustedListening, m.child != nil, !m.pocket, m.qr == nil, !m.connected,
+        drained(log.pipes[0]) == "trust \(old)\n"
+      else { return bad("launch") }
+      m.startTrustedListener()
+      guard log.args.count == 1 else { return bad("second launch") }
+      m.stop()
+    }
+    // Nothing to listen for: no T, private mode.
+    do {
+      let (m, _, log) = harness(stored: nil)
+      m.startTrustedListener()
+      guard log.args.isEmpty, !m.trustedListening else { return bad("no T") }
+      let (p, _, plog) = harness()
+      p.privateMode = true
+      p.startTrustedListener()
+      guard plog.args.isEmpty, !p.trustedListening else { return bad("private") }
+    }
+    // A session ends: listener comes back, carrying the last seen digest, and the old helper is gone.
+    do {
+      let (m, store, log) = harness()
+      m.startTrustedListener()
+      m.event("session trusted")
+      guard m.connected, drained(log.pipes[0]) == "trust \(old)\nvisible\n" else { return bad("trusted session") }
+      m.event("trust seen " + hex1)
+      guard m.connected, m.trustedListening, log.args.count == 1 else { return bad("seen kept session") }
+      m.event("session -")
+      guard log.args.count == 2, !m.connected, m.trustedListening, m.child != nil, log.args[1].contains("-trusted"),
+        isClosed(log.pipes[0]), drained(log.pipes[1]) == "trust \(old)\nseen \(hex1)\n", store.value == old
+      else { return bad("relaunch after session end") }
+      // The helper process exits: relaunch with the newest digest, and a stale exit does nothing.
+      m.event("trust seen " + hex2)
+      let first = m.child!
+      m.helperExited(first)
+      guard log.args.count == 3, m.trustedListening, m.child !== first,
+        drained(log.pipes[2]) == "trust \(old)\nseen \(hex2)\n"
+      else { return bad("relaunch after helper exit") }
+      m.helperExited(first)
+      guard log.args.count == 3 else { return bad("stale exit relaunched") }
+      m.stop()
+    }
+    // End session from the Mac: only the session ends, listener restarts after.
+    do {
+      let (m, _, log) = harness()
+      m.startTrustedListener()
+      m.event("session trusted")
+      guard m.connected else { return bad("end: connect") }
+      m.endSession()
+      guard !m.connected, log.args.count == 2, m.trustedListening, isClosed(log.pipes[0])
+      else { return bad("endSession") }
+      m.stop()
+    }
+    // Helper exits while nothing may listen: trustedListening resets and nothing relaunches.
+    do {
+      let (m, _, log) = harness()
+      m.startTrustedListener()
+      m.privateMode = true
+      m.helperExited(m.child!)
+      guard !m.trustedListening, m.child == nil, log.args.count == 1 else { return bad("exit while private") }
+    }
+    // Private sharing on stops the listener, off brings it back.
+    do {
+      let (m, _, log) = harness()
+      m.startTrustedListener()
+      m.privateSharing(true)
+      guard !m.trustedListening, m.child == nil, log.args.count == 1, isClosed(log.pipes[0]) else { return bad("private on") }
+      m.privateSharing(false)
+      guard log.args.count == 2, m.trustedListening, m.child != nil else { return bad("private off") }
+      m.stop()
+    }
+    // Menu closes without a pairing: listener returns. With a pairing pending it does not.
+    do {
+      let (m, _, log) = harness()
+      m.popoverOpen = true
+      m.dismissed()
+      guard !m.popoverOpen, log.args.count == 1, m.trustedListening else { return bad("menu closed") }
+      m.stop()
+      let (q, _, qlog) = harness()
+      q.pocket = true
+      q.popoverOpen = true
+      q.event("pocket " + site + "/#pocket=" + String(repeating: "B", count: 43))
+      q.dismissed()
+      guard qlog.args.isEmpty, !q.trustedListening, q.pocket else { return bad("menu closed mid pairing") }
+      q.stop()
+    }
+    // Lock and sleep stop everything. Unlock and wake bring the listener back.
+    do {
+      let (m, _, log) = harness()
+      m.startTrustedListener()
+      m.screenDidLock()
+      guard m.screenLocked, !m.trustedListening, m.child == nil, isClosed(log.pipes[0]) else { return bad("lock") }
+      m.startTrustedListener()
+      guard log.args.count == 1 else { return bad("listened while locked") }
+      m.screenDidUnlock()
+      guard !m.screenLocked, log.args.count == 2, m.trustedListening else { return bad("unlock") }
+      m.event("session trusted")
+      guard m.connected else { return bad("lock: connect") }
+      m.screenDidLock()
+      guard !m.connected, m.child == nil, !m.trustedListening, log.args.count == 2 else { return bad("lock ends session") }
+    }
+    // The QR flow takes over: the idle listener goes first, and the QR helper gets its own candidate T.
+    do {
+      let (m, store, log) = harness()
+      m.startTrustedListener()
+      m.popoverOpen = true
+      m.startPocket()
+      guard log.args.count == 2, isClosed(log.pipes[0]), !log.args[1].contains("-trusted"), log.args[1].contains("-pocket"),
+        m.pocket, !m.trustedListening, let candidate = m.candidateTrust, candidate != old,
+        candidate.range(of: "^[A-Za-z0-9_-]{43}$", options: .regularExpression) != nil,
+        drained(log.pipes[1]) == "trust \(candidate)\n", store.value == old, store.saves == 0
+      else { return bad("startPocket") }
+      m.stop()
+      guard store.value == old else { return bad("abandoned pairing") }
+    }
+    // No voice ready: fall back to view only, like the remote pairing path.
+    do {
+      let (m, _, log) = harness()
+      m.viewOnly = false
+      m.skydiveOK = false
+      m.driver = false
+      m.startTrustedListener()
+      guard log.args.count == 1, log.args[0].contains("-no-voice"), !log.args[0].contains("-sync-voice"), m.viewOnly
+      else { return bad("view only fallback") }
+      m.stop()
+    }
+    // Forget stops the listener and it stays off.
+    do {
+      let (m, store, log) = harness()
+      m.startTrustedListener()
+      let p = m.child!
+      m.forgetTrustedIPhone()
+      m.helperExited(p)
+      guard store.value == nil, log.args.count == 1, isClosed(log.pipes[0]), m.child == nil, !m.trustedListening
+      else { return bad("forget") }
+    }
+    // Digests are only trusted from a trusted helper, and only when well formed.
+    do {
+      let (m, _, log) = harness()
+      m.startTrustedListener()
+      for junk in ["trust seen zzz", "trust seen " + hex1.uppercased(), "trust seen " + String(hex1.dropLast()),
+        "trust seen " + hex1 + "0", "trust seen", "trust seen  " + hex1] {
+        m.event(junk)
+      }
+      guard m.trustedListening, m.child != nil, log.args.count == 1 else { return bad("junk digest stopped helper") }
+      m.helperExited(m.child!)
+      guard log.args.count == 2, drained(log.pipes[1]) == "trust \(old)\n" else { return bad("junk digest stored") }
+      m.stop()
+      let (q, _, qlog) = harness()
+      q.pocket = true
+      q.event("trust seen " + hex1)
+      q.stop()
+      q.startTrustedListener()
+      guard qlog.args.count == 1, drained(qlog.pipes[0]) == "trust \(old)\n" else { return bad("digest from QR helper") }
+      q.stop()
+    }
+    // Live lock check: a stale "unlocked" flag cannot start or accept anything.
+    do {
+      let (m, _, log) = harness()
+      m.lockProbe = { true }
+      m.startTrustedListener()
+      guard log.args.isEmpty, !m.trustedListening else { return bad("listened while the system says locked") }
+      m.lockProbe = { false }
+      m.startTrustedListener()
+      guard log.args.count == 1, m.trustedListening else { return bad("probe unlocked") }
+      m.lockProbe = { true }
+      m.event("session trusted")
+      guard !m.connected, m.child == nil, !m.trustedListening, drained(log.pipes[0]) == "trust \(old)\n"
+      else { return bad("accepted a session while the system says locked") }
+    }
+    // trust revoked then exit: the exit may be handled before the line.
+    do {
+      let (m, store, log) = harness()
+      m.startTrustedListener()
+      let p = m.child!
+      m.helperExited(p)
+      guard log.args.count == 2, m.trustedListening else { return bad("relaunch after exit") }
+      _ = m.take("trust revoked", from: p)
+      guard store.value == nil, m.child == nil, !m.trustedListening, log.args.count == 2, isClosed(log.pipes[1])
+      else { return bad("late revoke") }
+      // A stranger's line or a second copy does nothing.
+      store.value = old
+      _ = m.take("trust revoked", from: p)
+      guard store.value == old else { return bad("late revoke twice") }
+      let (n, nstore, _) = harness()
+      n.startTrustedListener()
+      let q = n.child!
+      n.stop()
+      _ = n.take("trust revoked", from: q)
+      guard nstore.value == old else { return bad("revoke from a stopped helper") }
+    }
+    // Forget cuts off every helper that holds or may hold T, including a code-paired session.
+    do {
+      let (m, store, _) = harness()
+      m.child = Process()
+      m.input = Pipe()
+      m.pocket = true
+      m.connected = true
+      m.forgetTrustedIPhone()
+      guard m.child == nil, !m.connected, !m.pocket, store.value == nil else { return bad("forget leaves session") }
+      let (n, nstore, _) = harness()
+      n.startTrustedListener()
+      n.event("session trusted")
+      n.forgetTrustedIPhone()
+      guard n.child == nil, !n.connected, !n.trustedListening, nstore.value == nil else { return bad("forget leaves trusted session") }
+    }
+    // Remote pairing after the idle listener forced view only: the listener goes first and the QR starts.
+    do {
+      let (m, _, log) = harness()
+      m.viewOnly = false
+      m.skydiveOK = false
+      m.driver = false
+      m.startTrustedListener()
+      guard m.viewOnly, log.args.count == 1 else { return bad("listener fallback") }
+      RemotePair.handle("start", m)
+      guard log.args.count == 2, m.pocket, m.remote, !m.trustedListening, !log.args[1].contains("-trusted"),
+        isClosed(log.pipes[0])
+      else { return bad("remote after view only listener") }
+      // --remote-stop brings the listener back.
+      RemotePair.handle("stop", m)
+      guard log.args.count == 3, m.trustedListening, !m.pocket, !m.remote else { return bad("remote stop") }
+      m.stop()
+    }
+    // A startPocket that cannot start restarts the listener when no menu is open.
+    do {
+      let (m, _, log) = harness()
+      m.startTrustedListener()
+      m.screenOK = false
+      m.remote = true
+      m.startPocket()
+      m.screenOK = true
+      guard log.args.count == 1 || log.args.count == 2 else { return bad("bail") }
+      let (q, _, qlog) = harness()
+      q.startTrustedListener()
+      q.viewOnly = false
+      q.skydiveOK = false
+      q.driver = false
+      q.popoverOpen = true
+      q.startPocket()  // not ready: the setup screen shows, no listener under it
+      guard qlog.args.count == 1, q.child == nil, !q.viewOnly else { return bad("menu open bail") }
+      q.popoverOpen = false
+      q.remote = true
+      q.startPocket()
+      guard qlog.args.count == 2, q.trustedListening, !q.remote else { return bad("listener after failed start") }
+      q.stop()
+    }
+    // A code-paired helper whose phone stored T also reports revoke and digests; one that did not does not.
+    do {
+      let (m, store, _) = harness()
+      m.popoverOpen = true
+      m.startPocket()
+      m.event("pocket " + site + "/#pocket=" + String(repeating: "B", count: 43))
+      m.event("verify phone")
+      m.phoneDigits = "123456"
+      m.approvePhone()
+      m.event("session pocket")
+      m.event("trust revoked")
+      guard m.child == nil, store.value == old else { return bad("revoke without stored") }
+      m.startPocket()
+      m.event("pocket " + site + "/#pocket=" + String(repeating: "B", count: 43))
+      m.event("verify phone")
+      m.phoneDigits = "123456"
+      m.approvePhone()
+      m.event("session pocket")
+      m.event("trust stored")
+      guard store.value != old else { return bad("stored") }
+      m.event("trust seen " + hex1)
+      m.event("trust revoked")
+      guard m.child == nil, store.value == nil else { return bad("revoke from code-paired helper") }
+    }
+    // The live lock check: no session dictionary counts as locked, a missing key does not.
+    guard Model.locked(from: nil), !Model.locked(from: [:]), Model.locked(from: ["CGSSessionScreenIsLocked": true]),
+      !Model.locked(from: ["CGSSessionScreenIsLocked": false])
+    else { return bad("lock dictionary") }
+    // A failed write to the helper's stdin schedules a relaunch instead of leaving nothing listening.
+    do {
+      let (m, _, log) = harness()
+      m.launcher = { @MainActor args in
+        let pipe = Pipe()
+        log.args.append(args)
+        log.pipes.append(pipe)
+        try? pipe.fileHandleForWriting.close()
+        m.child = Process()
+        m.input = pipe
+      }
+      m.startTrustedListener()
+      guard m.child == nil, !m.trustedListening, m.trustedRestarts == 1 else { return bad("failed write") }
     }
     return true
   }

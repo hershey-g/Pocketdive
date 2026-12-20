@@ -64,7 +64,7 @@ struct MenuInvite {
   }()
 
   private static func decodeKey(_ value: String) -> Data? {
-    guard value.range(of: "^[A-Za-z0-9_-]{43}$", options: .regularExpression) != nil,
+    guard value.range(of: MenuTrust.keyPattern, options: .regularExpression) != nil,
       let bytes = Data(base64Encoded: value.replacingOccurrences(of: "-", with: "+")
         .replacingOccurrences(of: "_", with: "/") + "="),
       bytes.count == 32
@@ -98,5 +98,110 @@ enum MenuPairError: LocalizedError {
     case .unavailable: "Pairing is unavailable. Check your connection and try again."
     case .invalid: "Could not verify the Mac. Open the Pocketdive menu and scan a fresh QR."
     }
+  }
+}
+
+struct MenuDescription: Codable {
+  let type: String
+  let sdp: String
+}
+
+/// The sealed `answer` the phone writes. `native` is only present (true) on the first join from a
+/// QR, so the Mac knows it may send a trust key. Never on a resume.
+struct MenuAnswer: Encodable {
+  let nonce: String
+  let answer: MenuDescription
+  var native: Bool?
+}
+
+enum MenuHome: Equatable { case connect, pair, session }
+
+/// Pure deciders for the trusted iPhone flow. The long-lived trust key T works like a recovery
+/// key: its invite is origin + "/#pocket=" + T. Nothing here logs or stores a key.
+enum MenuTrust {
+  /// \z is a true end of string. ICU's $ also matches before a trailing newline.
+  static let keyPattern = "^[A-Za-z0-9_-]{43}\\z"
+
+  static let unreachableMessage =
+    "Your Mac isn't reachable. Make sure Pocketdive is running and the Mac is awake and unlocked."
+  static let forgottenMessage = "This Mac forgot your iPhone. Scan a fresh QR to pair again."
+  static let connectLabel = "Connect to your Mac"
+
+  static let forgetUnsentMessage =
+    "Forgot it here. Your Mac didn't get the message, use Forget on the Mac too."
+  static let saveFailedMessage =
+    "Couldn't save this Mac for one tap connect. Scan a QR to pair next time."
+  static let replaceTitle = "Replace your trusted Mac?"
+  static let replaceMessage =
+    "If this is the same Mac, tap Replace. Another Mac you trusted before will forget this iPhone."
+
+  /// A pending Replace may only be carried out on the original code-approved connection (the one
+  /// whose welcome carried the key), still live. Any suspend, reconnect, interruption or close
+  /// changes the generation or the state and cancels it, leaving the old trusted Mac untouched.
+  static func replaceStillValid(
+    pendingGeneration: Int, currentGeneration: Int, closed: Bool, resumed: Bool
+  ) -> Bool {
+    !closed && !resumed && pendingGeneration == currentGeneration
+  }
+
+  /// Only a phone with no passcode may keep the trusted key without the Face ID / passcode lock.
+  /// Any other failure to save under that lock must fail, not fall back. passcodeNotSet is
+  /// LAError -5 in the LocalAuthentication error domain.
+  static func mayStoreUnprotected(errorDomain: String?, errorCode: Int?) -> Bool {
+    errorDomain == "com.apple.LocalAuthentication" && errorCode == -5
+  }
+
+  /// A different Mac is already trusted, so replacing it needs the user's say. The same Mac
+  /// (same mailbox id) refreshes silently.
+  static func needsReplaceConfirmation(savedID: String?, newID: String) -> Bool {
+    guard let savedID, !savedID.isEmpty else { return false }
+    return savedID != newID
+  }
+
+  /// `"native": true` goes into the answer only on the first join, never on a resume.
+  static func nativeFlag(resuming: Bool) -> Bool? { resuming ? nil : true }
+
+  /// Confirm to the Mac with `{"type":"trusted"}` only when this welcome carried a trust key, the
+  /// connection is not a resume, and the phone now holds that key (saved, or the same Mac was
+  /// already saved). Never after a failed save or a declined Replace.
+  static func shouldSendTrusted(welcomeCarriedTrust: Bool, resumed: Bool, saved: Bool) -> Bool {
+    welcomeCarriedTrust && !resumed && saved
+  }
+
+  static func isKey(_ value: String) -> Bool {
+    value.range(of: keyPattern, options: .regularExpression) != nil
+  }
+
+  /// The trusted invite for a key the Mac sent, on the pairing invite's own origin. Nil unless
+  /// the key is well formed and the origin is allowed exactly as given.
+  static func invite(trust: String, origin: String) -> MenuInvite? {
+    guard isKey(trust), let invite = MenuInvite(origin + "/#pocket=" + trust), invite.origin == origin
+    else { return nil }
+    return invite
+  }
+
+  /// Save a welcome's trust key only if it is well formed and nothing is saved yet this session.
+  static func shouldStore(welcomeTrust: String?, alreadySaved: Bool) -> Bool {
+    guard !alreadySaved, let welcomeTrust else { return false }
+    return isKey(welcomeTrust)
+  }
+
+  /// Whether End or Close should seal close=end into the current recovery mailbox. Never for the
+  /// trusted mailbox itself (only Forget this Mac revokes it). Links and bare keys both compare.
+  static func revokeOnEnd(current: String, trusted: String?) -> Bool {
+    guard let trusted else { return true }
+    let a = bareKey(current)
+    return a.isEmpty || a != bareKey(trusted)
+  }
+
+  static func home(hasTrusted: Bool, hasSession: Bool) -> MenuHome {
+    if hasSession { return .session }
+    return hasTrusted ? .connect : .pair
+  }
+
+  private static func bareKey(_ text: String) -> String {
+    let trimmed = text.trimmingCharacters(in: .whitespacesAndNewlines)
+    guard let marker = trimmed.range(of: "#pocket=") else { return trimmed }
+    return String(trimmed[marker.upperBound...])
   }
 }
