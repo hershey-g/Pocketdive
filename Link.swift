@@ -28,30 +28,60 @@ struct Peer: Codable, Identifiable, Equatable {
   }
 }
 enum Vault {
-  static let query: [String: Any] = [
-    kSecClass as String: kSecClassGenericPassword, kSecAttrService as String: "local.pocketdive.peers",
-    kSecAttrAccount as String: "devices",
-  ]
+  private static func query(_ account: String) -> [String: Any] {
+    [
+      kSecClass as String: kSecClassGenericPassword,
+      kSecAttrService as String: "local.pocketdive.peers",
+      kSecAttrAccount as String: account,
+    ]
+  }
+
   static func read() throws -> [Peer] {
-    var q = query
+    guard let data = try readData("devices") else { return [] }
+    return try JSONDecoder().decode([Peer].self, from: data)
+  }
+
+  static func save(_ list: [Peer]) throws {
+    try saveData(JSONEncoder().encode(list), account: "devices")
+  }
+
+  static func recovery() -> MenuInvite? {
+    guard let data = try? readData("menu-recovery"), let link = String(data: data, encoding: .utf8)
+    else { return nil }
+    return MenuInvite(link)
+  }
+
+  static func saveRecovery(_ invite: MenuInvite) throws {
+    try saveData(Data(invite.link.utf8), account: "menu-recovery")
+  }
+
+  static func clearRecovery() {
+    SecItemDelete(query("menu-recovery") as CFDictionary)
+  }
+
+  private static func readData(_ account: String) throws -> Data? {
+    var q = query(account)
     q[kSecReturnData as String] = true
     var result: CFTypeRef?
-    let s = SecItemCopyMatching(q as CFDictionary, &result)
-    if s == errSecItemNotFound { return [] }
-    guard s == errSecSuccess, let d = result as? Data else {
+    let status = SecItemCopyMatching(q as CFDictionary, &result)
+    if status == errSecItemNotFound { return nil }
+    guard status == errSecSuccess, let data = result as? Data else {
       throw CocoaError(.fileReadNoPermission)
     }
-    return try JSONDecoder().decode([Peer].self, from: d)
+    return data
   }
-  static func save(_ list: [Peer]) throws {
-    let values =
-      [
-        kSecValueData as String: try JSONEncoder().encode(list),
-        kSecAttrAccessible as String: kSecAttrAccessibleWhenUnlockedThisDeviceOnly,
-      ] as [String: Any]
-    var s = SecItemUpdate(query as CFDictionary, values as CFDictionary)
-    if s == errSecItemNotFound { s = SecItemAdd(query.merging(values) { $1 } as CFDictionary, nil) }
-    guard s == errSecSuccess else { throw CocoaError(.fileWriteNoPermission) }
+
+  private static func saveData(_ data: Data, account: String) throws {
+    let q = query(account)
+    let values: [String: Any] = [
+      kSecValueData as String: data,
+      kSecAttrAccessible as String: kSecAttrAccessibleWhenUnlockedThisDeviceOnly,
+    ]
+    var status = SecItemUpdate(q as CFDictionary, values as CFDictionary)
+    if status == errSecItemNotFound {
+      status = SecItemAdd(q.merging(values) { $1 } as CFDictionary, nil)
+    }
+    guard status == errSecSuccess else { throw CocoaError(.fileWriteNoPermission) }
   }
 }
 final class Pin: NSObject, URLSessionTaskDelegate, @unchecked Sendable {
@@ -81,6 +111,11 @@ final class Voice {
   let engine = AVAudioEngine()
   let limit = DispatchSemaphore(value: 4)
   func start(_ socket: URLSessionWebSocketTask) throws {
+    try start { data, done in socket.send(.data(data)) { _ in done() } }
+  }
+  // Delivers 24 kHz mono 16-bit PCM. With `frameBytes` the stream is cut into
+  // fixed packets, as the menu helper requires 960-byte (20 ms) frames.
+  func start(frameBytes: Int? = nil, _ sink: @escaping (Data, @escaping () -> Void) -> Void) throws {
     let a = AVAudioSession.sharedInstance()
     // The iOS 18 SDK calls the same hands-free microphone option allowBluetooth.
     #if compiler(>=6.2)
@@ -97,6 +132,7 @@ final class Voice {
       let converter = AVAudioConverter(from: f, to: dest)
     else { throw CocoaError(.featureUnsupported) }
     let gate = limit
+    var pending = Data()
     source.installTap(onBus: 0, bufferSize: 960, format: f) { buf, _ in
       guard let out = AVAudioPCMBuffer(pcmFormat: dest, frameCapacity: 4096) else { return }
       var supplied = false
@@ -109,10 +145,22 @@ final class Voice {
         state.pointee = .haveData
         return buf
       }
-      guard status != .error, out.frameLength > 0, let p = out.int16ChannelData,
-        gate.wait(timeout: .now()) == .success
-      else { return }
-      socket.send(.data(Data(bytes: p[0], count: Int(out.frameLength) * 2))) { _ in gate.signal() }
+      guard status != .error, out.frameLength > 0, let p = out.int16ChannelData else { return }
+      let pcm = Data(bytes: p[0], count: Int(out.frameLength) * 2)
+      guard let size = frameBytes else {
+        guard gate.wait(timeout: .now()) == .success else { return }
+        sink(pcm) { gate.signal() }
+        return
+      }
+      pending.append(pcm)
+      // Keep at most a quarter second if the receiver falls behind.
+      if pending.count > size * 12 { pending.removeFirst(pending.count - size * 12) }
+      while pending.count >= size {
+        let frame = Data(pending.prefix(size))
+        pending.removeFirst(size)
+        guard gate.wait(timeout: .now()) == .success else { continue }
+        sink(frame) { gate.signal() }
+      }
     }
     try engine.start()
   }
@@ -261,7 +309,7 @@ struct Scan: UIViewControllerRepresentable {
       allItems: [RecognizedItem]
     ) {
       for item in addedItems {
-        if !consumed, case .barcode(let b) = item, let s = b.payloadStringValue, s.hasPrefix("R1:")
+        if !consumed, case .barcode(let b) = item, let s = b.payloadStringValue, (s.hasPrefix("R1:") || MenuInvite(s) != nil)
         {
           consumed = true
           dataScanner.stopScanning()

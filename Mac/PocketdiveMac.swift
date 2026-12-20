@@ -62,8 +62,17 @@ func makeCode(_ invitation: String) -> NSImage? {
   @Published var ended = false
   @Published var viewOnly = false
   private var rotate: Task<Void, Never>?
+  // Pairing outlives a closed menu for a short time, so the phone can finish
+  // connecting while the person looks away. The digits are still entered only
+  // in the open menu.
+  private var idleStop: Task<Void, Never>?
+  var openPopover: (() -> Void)?
   let preview = PhoneCamera()
   var popoverOpen = false
+  // Remote pairing stands in for an open menu, for a Mac the person reaches
+  // over Tailscale. See RemotePair.swift.
+  var remote = false
+  var attending: Bool { popoverOpen || remote }
   @Published var menuHeight: CGFloat = 650
   var closePopover: (() -> Void)?
   var readyForQR: Bool { screenOK && (viewOnly || (skydiveOK && driver && (!autoListen || accessOK))) }
@@ -125,7 +134,11 @@ func makeCode(_ invitation: String) -> NSImage? {
     if !running && !browser { address = privateAddress() ?? "No private network" }
   }
   func openSkydiveSetup() {
-    if let chat = NSWorkspace.shared.urlForApplication(withBundleIdentifier: "com.openai.codex")
+    // Skydive is its own app. Launch it directly when it is installed; opening
+    // ChatGPT does nothing visible when ChatGPT is already open.
+    if let skydive = NSWorkspace.shared.urlForApplication(withBundleIdentifier: "com.openai.sky.dive") {
+      NSWorkspace.shared.openApplication(at: skydive, configuration: NSWorkspace.OpenConfiguration())
+    } else if let chat = NSWorkspace.shared.urlForApplication(withBundleIdentifier: "com.openai.codex")
       ?? NSWorkspace.shared.urlForApplication(withBundleIdentifier: "com.openai.chat") {
       NSWorkspace.shared.open(chat)
     } else {
@@ -134,6 +147,8 @@ func makeCode(_ invitation: String) -> NSImage? {
   }
   func opened() {
     popoverOpen = true
+    idleStop?.cancel()
+    idleStop = nil
     cancelPermissionWait()
     refresh()
     if skydiveOK && driver && (accessOK || !autoListen) { viewOnly = false }
@@ -143,7 +158,7 @@ func makeCode(_ invitation: String) -> NSImage? {
     }
   }
   var canApprove: Bool {
-    pocket && popoverOpen && verifyingPhone && !connected && !submitted
+    pocket && attending && verifyingPhone && !connected && !submitted
       && phoneDigits.utf8.count == 6 && phoneDigits.utf8.allSatisfy { (48...57).contains($0) }
   }
   func approvePhone() {
@@ -157,7 +172,17 @@ func makeCode(_ invitation: String) -> NSImage? {
   }
   func dismissed() {
     popoverOpen = false
-    if pocket && !connected { stop() }
+    phoneDigits = ""
+    guard pocket && !connected else { return }
+    idleStop?.cancel()
+    let owner = child
+    idleStop = Task { [weak self] in
+      try? await Task.sleep(for: .seconds(150))
+      guard !Task.isCancelled, let self, !self.attending, self.child === owner,
+        self.pocket, !self.connected
+      else { return }
+      self.stop()
+    }
   }
   func continueWithoutVoice() {
     guard child == nil, !installingMic else { return }
@@ -165,9 +190,11 @@ func makeCode(_ invitation: String) -> NSImage? {
     if screenOK { startPocket() }
   }
   func startPocket() {
-    guard popoverOpen, !privateMode, !running, !browser, !connected, !installingMic else { return }
+    guard attending, !privateMode, !running, !browser, !connected, !installingMic else { return }
+    let keepRemote = remote
     if pocket { stop() }
-    guard readyForQR, child == nil else { return }
+    remote = keepRemote
+    guard readyForQR, child == nil else { remote = false; return }
     cancelPermissionWait()
     notice = ""
     ended = false
@@ -301,8 +328,11 @@ func makeCode(_ invitation: String) -> NSImage? {
     updateIcon?()
   }
   func stop() {
+    if remote { remote = false; RemotePair.clear() }
     rotate?.cancel()
     rotate = nil
+    idleStop?.cancel()
+    idleStop = nil
     pairing = false
     verifyingPhone = false
     phoneDigits = ""
@@ -410,7 +440,7 @@ func makeCode(_ invitation: String) -> NSImage? {
     let value = String(parts[1])
     switch parts[0] {
     case "pocket":
-      guard pocket, popoverOpen else { return }
+      guard pocket else { return }
       // A mismatched helper must never send the phone to a different website.
       guard value.hasPrefix(pocketdiveSite.absoluteString + "/#pocket="), let code = makeCode(value) else {
         stop()
@@ -418,17 +448,24 @@ func makeCode(_ invitation: String) -> NSImage? {
         return
       }
       qr = code
+      if remote { RemotePair.save(value) }
       rotate = Task { [weak self] in
-        try? await Task.sleep(for: .seconds(105))
+        // A remote link travels to a phone that isn't here, so it lives close to
+        // the signaling room's five-minute limit.
+        try? await Task.sleep(for: .seconds(self?.remote == true ? 280 : 105))
         guard !Task.isCancelled, let self, self.pocket, !self.connected, !self.pairing else { return }
-        self.startPocket()
+        // A closed menu gets a fresh code when it next opens.
+        if self.attending { self.startPocket() } else { self.stop() }
       }
     case "verify":
-      guard pocket, popoverOpen, !connected, !submitted, !verifyingPhone, value == "phone"
+      guard pocket, !connected, !submitted, !verifyingPhone, value == "phone"
       else { stop(); return }
       qr = nil
       pairing = true
       verifyingPhone = true
+      if remote { RemotePair.clear() }
+      // Bring the code field back if the menu was closed while the phone joined.
+      if !attending { openPopover?() }
     case "recovering":
       guard pocket, connected else { return }
       recovering = value == "1"
@@ -468,7 +505,7 @@ func makeCode(_ invitation: String) -> NSImage? {
         clearSession()
       } else {
         if pocket {
-          guard popoverOpen, submitted, value == "pocket" else { stop(); return }
+          guard submitted, value == "pocket" else { stop(); return }
           connected = true
           qr = nil
           pairing = false
@@ -547,6 +584,9 @@ func makeCode(_ invitation: String) -> NSImage? {
     let key = access ? "Accessibility" : "ScreenCapture"
     NSWorkspace.shared.open(
       URL(string: "x-apple.systempreferences:com.apple.settings.PrivacySecurity.extension?Privacy_" + key)!)
+    DragHint.show(access ? "Accessibility" : "Screen & System Audio Recording") {
+      access ? AXIsProcessTrusted() : CGPreflightScreenCaptureAccess()
+    }
     guard fromSetup else { return }
     permissionWait = Task { @MainActor [weak self] in
       for _ in 0..<120 {
@@ -651,6 +691,9 @@ func makeCode(_ invitation: String) -> NSImage? {
     icon()
     pop.delegate = self
     model.closePopover = { [weak self] in self?.pop.performClose(nil) }
+    model.openPopover = { [weak self] in
+      if let self, !self.pop.isShown { self.toggle() }
+    }
     model.showSetup = { [weak self] in
       if let self, !self.pop.isShown { self.toggle() }
     }
@@ -663,6 +706,7 @@ func makeCode(_ invitation: String) -> NSImage? {
     }
     DistributedNotificationCenter.default().addObserver(
       self, selector: #selector(stopBrowser), name: Notification.Name("com.apple.screenIsLocked"), object: nil)
+    RemotePair.listen(model)
 
     // Open at login never starts an unattended private listener.
     if !model.browser {
@@ -739,6 +783,7 @@ func makeCode(_ invitation: String) -> NSImage? {
       print(TurnAccess.enrollmentID())
       return
     }
+    if RemotePair.command(CommandLine.arguments) { return }
     let app = NSApplication.shared
     let delegate = AppDelegate()
     app.delegate = delegate

@@ -42,6 +42,8 @@ struct Monitor: View {
 }
 struct Home: View {
   @StateObject var link = Link()
+  @State private var menu: MenuViewer?
+  @State private var cameraHelp = false
   @State var pair = false
   @State var scan = false
   @State var code = ""
@@ -51,21 +53,43 @@ struct Home: View {
   var body: some View {
     ZStack {
       ink.ignoresSafeArea()
-      if let p = link.selected { session(p) } else { devices }
+      if let menu {
+        MenuScreen(viewer: menu, close: closeMenu)
+      } else if let p = link.selected {
+        session(p)
+      } else {
+        devices
+      }
       if privacy { ink.ignoresSafeArea() }
     }.buttonStyle(.plain).tint(ocean)
       .onChange(of: phase) {
+        #if DEBUG
+          print("[menu] scene", phase)
+        #endif
         privacy = phase != .active
-        if phase != .active { link.mute() }
-        if phase == .background { link.close() }
+        if phase != .active {
+          link.mute()
+          menu?.stopTalking()
+        }
+        if phase == .background {
+          link.close()
+          menu?.suspend()
+        } else if phase == .active {
+          restoreMenu()
+          menu?.resume()
+        }
       }
       .onReceive(NotificationCenter.default.publisher(for: AVAudioSession.interruptionNotification))
-    { _ in link.mute() }
+    { _ in
+      link.mute()
+      menu?.stopTalking()
+    }
       .sheet(
         isPresented: $pair,
         onDismiss: {
           code = ""
           scan = false
+          cameraHelp = false
         }
       ) { pairing }
       .alert(
@@ -85,11 +109,40 @@ struct Home: View {
         }
       }
       .task {
+        if phase == .active {
+          restoreMenu()
+          menu?.resume()
+        }
         #if targetEnvironment(simulator)
           if let s = args.last, let p = Peer(s), p.ip == "127.0.0.1" { link.connect(p) }
         #endif
+        #if DEBUG
+          // A menu QR link passed at launch by Xcode or devicectl, for testing without a camera.
+          if let s = args.last, let invite = MenuInvite(s) {
+            connectMenu(invite)
+          }
+        #endif
       }
   }
+  private func restoreMenu() {
+    guard menu == nil, link.selected == nil, let grant = Vault.recovery() else { return }
+    menu = MenuViewer(grant, restoring: true)
+  }
+
+  private func closeMenu() {
+    menu?.close()
+    menu = nil
+  }
+
+  private func connectMenu(_ invite: MenuInvite) {
+    link.close()
+    closeMenu()
+    pair = false
+    let viewer = MenuViewer(invite)
+    menu = viewer
+    if phase == .active { viewer.resume() }
+  }
+
   var pairing: some View {
     VStack(alignment: .leading, spacing: 18) {
       HStack {
@@ -99,13 +152,17 @@ struct Home: View {
       }
       if scan {
         Scan {
-          code = $0
+          if let invite = MenuInvite($0) {
+            connectMenu(invite)
+          } else {
+            code = $0
+          }
           scan = false
         }.clipShape(.rect(cornerRadius: 22))
         Button("Enter manually") { scan = false }
       } else {
         Text(
-          "On your Mac, choose iPhone app in Pocketdive, enable Private sharing, then choose Pair iPhone app. Use the same Wi-Fi or a private VPN."
+          "Open Pocketdive in your Mac menu bar and scan its QR. For a private Wi-Fi or VPN connection, you can also scan or paste an R1 invitation."
         )
         .foregroundStyle(.secondary)
         if DataScannerViewController.isSupported {
@@ -116,8 +173,7 @@ struct Home: View {
               {
                 scan = true
               } else {
-                pair = false
-                link.alert = "Camera unavailable. Paste the invitation instead."
+                cameraHelp = true
               }
             }
           } label: {
@@ -125,10 +181,19 @@ struct Home: View {
               .padding().background(panel, in: .capsule)
           }
         }
-        SecureField("Paste R1 invitation", text: $code).autocorrectionDisabled()
+        if cameraHelp {
+          Text("Camera unavailable. Paste a pairing link instead.").foregroundStyle(.orange)
+        }
+        SecureField("Paste QR link or R1 invitation", text: $code).autocorrectionDisabled()
           .textInputAutocapitalization(.never).padding().background(
             panel, in: .rect(cornerRadius: 14))
-        if let p = Peer(code) {
+        if let invite = MenuInvite(code) {
+          Button { connectMenu(invite) } label: {
+            Text("Connect to Mac").bold().frame(maxWidth: .infinity).padding().background(
+              ocean, in: .capsule
+            ).foregroundStyle(ink)
+          }
+        } else if let p = Peer(code) {
           Text(p.name + " · " + p.ip).font(.headline)
           Text("Only pair a computer you trust.").foregroundStyle(.secondary)
           Button {
@@ -140,7 +205,7 @@ struct Home: View {
             ).foregroundStyle(ink)
           }
         } else if !code.isEmpty {
-          Text("Use a private R1 invitation here. For a browser QR, scan it with your iPhone camera and open Safari.").foregroundStyle(.orange)
+          Text("Use the link from your Mac menu QR or a private R1 invitation.").foregroundStyle(.orange)
         }
         Spacer()
       }

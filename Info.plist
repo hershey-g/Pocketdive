@@ -12,4 +12,5 @@
 <key>NSMicrophoneUsageDescription</key><string>Forward voice to your selected computer when you unmute.</string>
 <key>NSAppTransportSecurity</key><dict><key>NSAllowsLocalNetworking</key><true/></dict>
 <key>UILaunchScreen</key><dict/>
+<key>ITSAppUsesNonExemptEncryption</key><false/>
 </dict></plist>

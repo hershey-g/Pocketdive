@@ -1,0 +1,234 @@
+<!doctype html>
+<!-- SPDX-License-Identifier: GPL-3.0-only -->
+<meta charset="utf-8">
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'unsafe-inline'">
+<script>
+"use strict"
+
+const report = (kind, value) => window.webkit.messageHandlers.menuViewer.postMessage({ kind, value })
+const channels = {}
+let peer, heartbeat, closeTimer
+let ready = false, verified = false, approved = false, closed = false, resuming = false
+let parts = [], length = 0, lastPong = 0, lastFrame = 0
+let displays = 1, selected = 0, voice = false, turn = ""
+
+function close() {
+  if (closed) return
+  closed = true
+  clearInterval(heartbeat)
+  clearTimeout(closeTimer)
+  parts = []
+  peer?.close()
+}
+
+function stop(reason) {
+  if (closed) return
+  close()
+  report("ended", reason)
+}
+
+function leave() {
+  if (closed) return
+  const control = channels.pocketdive
+  if (approved && control?.readyState === "open") {
+    try {
+      control.send("bye")
+      closeTimer = setTimeout(close, 400)
+      clearInterval(heartbeat)
+      return
+    } catch { /* The channel closed before bye could be sent. */ }
+  }
+  close()
+}
+
+function send(value) {
+  try {
+    if (channels.pocketdive?.readyState !== "open") throw Error()
+    channels.pocketdive.send(value)
+  } catch {
+    stop("connection")
+  }
+}
+
+function announceReady() {
+  if (!closed && ready && channels.pocketdive?.readyState === "open" &&
+      channels.pictures?.readyState === "open") {
+    ready = false
+    send("ready")
+  }
+}
+
+function answerSent() {
+  ready = true
+  announceReady()
+}
+
+function controlMessage({ data }) {
+  if (closed) return
+  if (data === "ended") return stop("host")
+  if (data === "screen-error") return stop("screen")
+  if (data === "pong" && approved) {
+    lastPong = Date.now()
+    return
+  }
+  if (approved && voice) {
+    if (data === "muted") return report("muted", null)
+    if (data === "audio-error") return stop("audio")
+    if (typeof data === "string" && data.startsWith("level ")) {
+      const match = /^level ([1-9][0-9]{0,9}) ([0-9]{1,5})$/.exec(data)
+      if (match && match[1] === turn && +match[2] <= 32768) report("level", match[2])
+      return
+    }
+  }
+  let message
+  try { message = JSON.parse(data) }
+  catch { return stop("protocol") }
+  if (!resuming && !verified && message?.type === "verify" && typeof message.code === "string" &&
+      /^[0-9]{6}$/.test(message.code)) {
+    verified = true
+    report("verify", message.code)
+  } else if ((verified || resuming) && !approved && message?.type === "welcome" &&
+      Number.isInteger(message.count) && message.count >= 1 && message.count <= 16) {
+    approved = true
+    lastPong = lastFrame = Date.now()
+    displays = message.count
+    voice = message.voice === true
+    report("capabilities", JSON.stringify({
+      count: displays, voice,
+      meter: voice && message.micMeter === true,
+      sync: voice && message.sync === true,
+    }))
+    report("approved", typeof message.resume === "string" ? message.resume : null)
+  } else if (approved && voice && message?.type === "skydive" &&
+      ["listening", "stopped", "unknown"].includes(message.state) &&
+      (message.id === undefined || message.id === "" || /^[1-9][0-9]{0,9}$/.test(message.id))) {
+    report("skydive", message.state + " " + (message.id || ""))
+  } else {
+    stop("protocol")
+  }
+}
+
+function beginViewing() {
+  if (closed || !approved || heartbeat) return
+  send("ping")
+  send("frame " + selected)
+  if (closed) return
+  heartbeat = setInterval(() => {
+    const now = Date.now()
+    if (now - lastPong > 15000 || now - lastFrame > 20000) return stop("connection")
+    send("ping")
+  }, 4000)
+}
+
+function pictureMessage({ data }) {
+  if (closed) return
+  if (!approved || !(data instanceof ArrayBuffer) || data.byteLength < 3 ||
+      data.byteLength > 12290) return stop("protocol")
+  const bytes = new Uint8Array(data)
+  if (bytes[0] >= displays || bytes[1] > 1) return stop("protocol")
+  if (bytes[0] !== selected) {
+    // A frame for the previous display can still arrive after a switch.
+    parts = []
+    length = 0
+    return
+  }
+  length += bytes.length - 2
+  if (length > 2097152) return stop("protocol")
+  parts.push(bytes.subarray(2))
+  if (bytes[1] !== 1) return
+  const reader = new FileReader()
+  reader.onload = () => {
+    if (!closed) report("frame", reader.result.slice(reader.result.indexOf(",") + 1))
+  }
+  reader.onerror = () => stop("protocol")
+  reader.readAsDataURL(new Blob(parts, { type: "image/jpeg" }))
+  parts = []
+  length = 0
+  lastFrame = Date.now()
+}
+
+function frameDisplayed() {
+  if (approved && !closed) send("frame " + selected)
+}
+
+function selectDisplay(index) {
+  if (!approved || closed || !Number.isInteger(index) || index < 0 || index >= displays) return
+  selected = index
+  parts = []
+  length = 0
+  lastFrame = Date.now()
+  send("frame " + selected)
+}
+
+// The phone app captures the microphone and hands over 20 ms PCM packets.
+function startMic(id) {
+  if (!approved || closed || !voice) return false
+  turn = typeof id === "string" && /^[1-9][0-9]{0,9}$/.test(id) ? id : ""
+  if (turn) send("mic " + turn)
+  return !closed
+}
+
+function sendAudio(base64) {
+  const control = channels.pocketdive
+  if (!approved || closed || !voice || control?.readyState !== "open") return false
+  if (control.bufferedAmount >= 10000) return true
+  const raw = atob(base64)
+  if (raw.length !== 960) return false
+  const bytes = new Uint8Array(960)
+  for (let i = 0; i < 960; i++) bytes[i] = raw.charCodeAt(i)
+  try {
+    control.send(bytes)
+  } catch {
+    stop("connection")
+    return false
+  }
+  return true
+}
+
+function stopMic(stopId) {
+  turn = ""
+  if (!approved || closed || !voice) return
+  if (typeof stopId === "string" && /^[1-9][0-9]{0,9}$/.test(stopId)) send("stop-listening " + stopId)
+  else send("mute")
+}
+
+function bind(channel) {
+  if (closed || !["pocketdive", "pictures"].includes(channel.label) || channels[channel.label]) {
+    channel.close()
+    return
+  }
+  channels[channel.label] = channel
+  channel.binaryType = "arraybuffer"
+  channel.onmessage = channel.label === "pocketdive" ? controlMessage : pictureMessage
+  channel.onerror = channel.onclose = () => stop("connection")
+  channel.onopen = announceReady
+  announceReady()
+}
+
+async function answerOffer(offer, iceServers, recover = false) {
+  if (closed || peer) throw Error()
+  resuming = recover
+  peer = new RTCPeerConnection({ iceServers, bundlePolicy: "max-bundle" })
+  peer.ondatachannel = ({ channel }) => bind(channel)
+  peer.onconnectionstatechange = () => {
+    if (peer.connectionState === "failed") stop("connection")
+  }
+  await peer.setRemoteDescription(offer)
+  await peer.setLocalDescription(await peer.createAnswer())
+  if (peer.iceGatheringState !== "complete") {
+    await new Promise(resolve => {
+      const done = () => {
+        clearTimeout(timer)
+        peer.removeEventListener("icegatheringstatechange", changed)
+        resolve()
+      }
+      const changed = () => { if (peer.iceGatheringState === "complete") done() }
+      const timer = setTimeout(done, 5000)
+      peer.addEventListener("icegatheringstatechange", changed)
+      changed()
+    })
+  }
+  if (closed || !peer.localDescription) throw Error()
+  return peer.localDescription.toJSON()
+}
+</script>

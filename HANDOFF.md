@@ -59,6 +59,25 @@ Open `Pocketdive.xcodeproj` in Xcode. Add your Apple Account under Xcode Setting
 
 Pair the iPhone in Xcode Device Hub. On iOS 27 with Xcode 27, try Pair Nearby Device on the same Wi-Fi. A cable also works. Enable Developer Mode, confirm trust on the phone, select the physical phone as the run destination, and press Command-R. If iOS requests developer trust, verify the identity under Settings → General → VPN & Device Management. Personal-team installs may need periodic re-signing.
 
+### Mac menu QR prototype
+
+Build and run the iPhone target from Xcode. Leave the Mac menu on its default sharing path. On iPhone, open **Pair a computer**, choose **Scan QR code**, then scan the Mac menu QR. You can also paste the QR link into the pairing sheet. Enter the six digits shown in the app on the Mac and select **Connect my phone**. The main display should appear after approval. The iPhone saves the approved session’s rotating recovery key in its device-only Keychain. Switch Wi-Fi or reopen the app to reconnect to the same Mac session without a fresh QR. Verify that **Close** on the iPhone or **End session** on the Mac requires a fresh scan. Mac lock, sleep, and quitting Pocketdive also revoke the session.
+
+Run `node --test scripts/test_menu_transport.mjs` for the simulated channel checks. For a simulator session with the synthetic Go host, run Vite on `127.0.0.1:5173` as described in the [web guide](Web/README.md#develop-and-verify), then launch the helper with `-panel -demo -pocket -no-voice -local-pair`. Paste the helper’s private `pocket` link in a Debug build, or pass it as the last launch argument (`xcrun simctl launch booted local.pocketdive.client "<link>"`). Once the app shows the code, send `allow <six digits>` through the helper’s stdin. When it emits `session pocket`, send `visible` to acknowledge that the menu has closed. In a separate session, try an incorrect code and confirm that no frame appears. Check the camera scanner and actual Mac menu approval on a physical iPhone.
+
+The viewer turns the Mac screen sideways in portrait. When the Mac shares more than one display, **Display N of M** cycles to the next one. When voice is allowed, the mic button sends 20 ms PCM packets over the control channel, shows the Mac's level as a ring and shows Skydive's state. Mute asks the Mac to confirm that Skydive stopped. To exercise this in the simulator, launch the helper with `-panel -demo -pocket -sync-voice -displays 1,5` (production signaling, no Vite needed). Grant the microphone first with `xcrun simctl privacy booted grant microphone local.pocketdive.client`, because granting it quits the app. Send `listening` and then `stopped <id>` (the id from the helper's `stop-listening` line) through stdin.
+
+Simulator results on 18 Dec 2026: pairing, approval, first frame, relaunch recovery (10 to 14 s), background and resume, a 30 s helper freeze, Close, a wrong code, display switching, mic packets and levels, the listening state, a confirmed stop, an unconfirmed stop notice and mic shutoff on backgrounding all passed.
+
+Check on a physical iPhone:
+
+- Scanning the real Mac menu QR with the camera, and the local network permission prompt.
+- Approving in the real Mac menu popover, including the `visible` acknowledgement when it closes.
+- Real screen frames after macOS Screen Recording permission, Retina frame decode speed and the two real displays.
+- Wi-Fi to cellular and Wi-Fi to Wi-Fi switches, and paths that need TURN.
+- Auto-lock staying off while viewing, and Keychain recovery on the device.
+- The microphone prompt, speech reaching Skydive through BlackHole, the level ring, Listening and a confirmed Mute, and a phone call or Siri interrupting a turn.
+
 ## 5. Verify the optional native iPhone session
 
 | Check | Expected result |
@@ -128,3 +147,20 @@ Replace the placeholder with a listed private address. Windows voice requires VB
 ## Evidence and limits
 
 The original devices ran the v0.3 iPhone and Mac apps. A silent authenticated test session triggered Skydive Listening and mute and restored the previous input. On 0.4.2, a physical iPhone browser paired to the Mac, showed its camera on the Mac and delivered a spoken request that Skydive acted on. The first attempt had no observed response. On the successful retry, Skydive requested microphone access about three seconds after the input changed. This timing is an observation from one setup. The Mac helper self-test uses synthetic data. See [browser tests](Web/README.md) and [current limits](ARCHITECTURE.md). Recheck real speech, hardware shortcuts, login launch, permissions, and a fresh driver installation on the target Mac. Do not infer those results from the local build.
+
+### TestFlight (18 Dec)
+
+Build 0.4.0 (4) is in TestFlight as **Pocketdive by Hersheyg** (App Store Connect app 6849358408, bundle `com.hersheyg.pocketdive`, team 3L9KVW55SQ, internal group "Hershey"). The project still uses `local.pocketdive.client` for local builds. The release build overrides it on the command line:
+
+```sh
+xcodebuild -project Pocketdive.xcodeproj -scheme Pocketdive -configuration Release -destination generic/platform=iOS \
+  -archivePath <tmp>/Pocketdive.xcarchive archive DEVELOPMENT_TEAM=3L9KVW55SQ PRODUCT_BUNDLE_IDENTIFIER=com.hersheyg.pocketdive \
+  -allowProvisioningUpdates <App Store Connect API key flags>
+xcodebuild -exportArchive ... # method app-store-connect, destination upload
+```
+
+Bump `CURRENT_PROJECT_VERSION` (and `CFBundleVersion` in Info.plist) before each upload. The API key is the 1Password document in the Shared vault used by Meetspike's `ios/release-testflight.py`.
+
+Away from home: pocketdive.ai's TURN enrollment is the site owner's Vercel project, so this Mac is not enrolled. Use Tailscale on both the Mac and the iPhone instead. The helper offers its Tailscale 100.x address as a host candidate, so the phone reaches it through the tunnel on cellular.
+
+Mac menu (local build in /Applications): pairing now survives a closed menu for 150 s and the menu reopens itself for the six digits. "Open Skydive" launches Skydive directly. The app is signed with the Apple Development identity so privacy grants survive rebuilds.

@@ -5,7 +5,7 @@ import SwiftUI
 @MainActor extension Model {
   // Exercise the QR gate without asking macOS for a permission or making a room.
   func testSetup() -> Bool {
-    guard testMode, child == nil, testStopListening() else { return false }
+    guard testMode, child == nil, testStopListening(), testRemotePair() else { return false }
     let sample = Model()
     sample.testMode = true
     sample.continueWithoutVoice()
@@ -44,8 +44,11 @@ import SwiftUI
     }
     sample.phoneDigits = "001234"
     guard sample.canApprove else { return false }
+    // Closing the menu keeps the pending pairing (it reopens for the digits)
+    // but drops typed digits and refuses approval until it is open again.
     sample.dismissed()
-    guard !sample.canApprove, !sample.verifyingPhone, sample.phoneDigits.isEmpty else { return false }
+    guard !sample.canApprove, sample.verifyingPhone, sample.pocket, sample.phoneDigits.isEmpty else { return false }
+    sample.stop()
     let rects = [CGRect(x: 0, y: 0, width: 1512, height: 949),
                  CGRect(x: -1024, y: 40, width: 1024, height: 540),
                  CGRect(x: 80, y: -900, width: 1280, height: 800)]

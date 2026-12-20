@@ -110,7 +110,7 @@ struct Panel: View {
       Button(accessHelp ? "Hide help" : "Already allowed?") { accessHelp.toggle() }
         .buttonStyle(.plain).foregroundStyle(blue)
       if accessHelp {
-        detail("In Accessibility, remove Pocketdive with −. Click + and add this copy again, then turn it on.")
+        detail("In Accessibility, remove Pocketdive with −. Then drag this copy in from the card next to Settings and turn it on.")
         Button("Show this copy in Finder") {
           NSWorkspace.shared.activateFileViewerSelecting([Bundle.main.bundleURL])
         }
