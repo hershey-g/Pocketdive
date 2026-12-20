@@ -64,7 +64,7 @@ struct MenuInvite {
   }()
 
   private static func decodeKey(_ value: String) -> Data? {
-    guard value.range(of: "^[A-Za-z0-9_-]{43}$", options: .regularExpression) != nil,
+    guard value.range(of: MenuTrust.keyPattern, options: .regularExpression) != nil,
       let bytes = Data(base64Encoded: value.replacingOccurrences(of: "-", with: "+")
         .replacingOccurrences(of: "_", with: "/") + "="),
       bytes.count == 32
@@ -98,5 +98,56 @@ enum MenuPairError: LocalizedError {
     case .unavailable: "Pairing is unavailable. Check your connection and try again."
     case .invalid: "Could not verify the Mac. Open the Pocketdive menu and scan a fresh QR."
     }
+  }
+}
+
+enum MenuHome: Equatable { case connect, pair, session }
+
+/// Pure deciders for the trusted iPhone flow. The long-lived trust key T works like a recovery
+/// key: its invite is origin + "/#pocket=" + T. Nothing here logs or stores a key.
+enum MenuTrust {
+  /// \z is a true end of string. ICU's $ also matches before a trailing newline.
+  static let keyPattern = "^[A-Za-z0-9_-]{43}\\z"
+
+  static let unreachableMessage =
+    "Your Mac isn't reachable. Make sure Pocketdive is running and the Mac is awake and unlocked."
+  static let forgottenMessage = "This Mac forgot your iPhone. Scan a fresh QR to pair again."
+  static let connectLabel = "Connect to your Mac"
+
+  static func isKey(_ value: String) -> Bool {
+    value.range(of: keyPattern, options: .regularExpression) != nil
+  }
+
+  /// The trusted invite for a key the Mac sent, on the pairing invite's own origin. Nil unless
+  /// the key is well formed and the origin is allowed exactly as given.
+  static func invite(trust: String, origin: String) -> MenuInvite? {
+    guard isKey(trust), let invite = MenuInvite(origin + "/#pocket=" + trust), invite.origin == origin
+    else { return nil }
+    return invite
+  }
+
+  /// Save a welcome's trust key only if it is well formed and nothing is saved yet this session.
+  static func shouldStore(welcomeTrust: String?, alreadySaved: Bool) -> Bool {
+    guard !alreadySaved, let welcomeTrust else { return false }
+    return isKey(welcomeTrust)
+  }
+
+  /// Whether End or Close should seal close=end into the current recovery mailbox. Never for the
+  /// trusted mailbox itself (only Forget this Mac revokes it). Links and bare keys both compare.
+  static func revokeOnEnd(current: String, trusted: String?) -> Bool {
+    guard let trusted else { return true }
+    let a = bareKey(current)
+    return a.isEmpty || a != bareKey(trusted)
+  }
+
+  static func home(hasTrusted: Bool, hasSession: Bool) -> MenuHome {
+    if hasSession { return .session }
+    return hasTrusted ? .connect : .pair
+  }
+
+  private static func bareKey(_ text: String) -> String {
+    let trimmed = text.trimmingCharacters(in: .whitespacesAndNewlines)
+    guard let marker = trimmed.range(of: "#pocket=") else { return trimmed }
+    return String(trimmed[marker.upperBound...])
   }
 }
