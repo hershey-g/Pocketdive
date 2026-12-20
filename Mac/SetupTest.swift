@@ -34,6 +34,8 @@ import SwiftUI
     let site = pocketdiveSite.absoluteString
     sample.event("pocket " + site + "/#pocket=" + testKey)
     guard sample.qr != nil, sample.pocketLink == site + "/#pocket=" + testKey else { return false }
+    // A visible code means closing the menu pops it out instead of dropping the phone.
+    guard sample.pairingPending else { return false }
     let fallback = URL(string: "https://pocketdive.ai")!
     guard configuredSite(nil) == fallback, configuredSite("http://a.example") == fallback,
       configuredSite("https://a.example/x") == fallback, configuredSite("https://a.example:444") == fallback,
@@ -46,6 +48,7 @@ import SwiftUI
     sample.pocket = true
     sample.event("verify phone")
     guard sample.verifyingPhone, !sample.canApprove else { return false }
+    guard sample.pairingPending else { return false }
     for invalid in ["1", "00000", "a12345", "1234567", "１２３４５６"] {
       sample.phoneDigits = invalid
       guard !sample.canApprove else { return false }
