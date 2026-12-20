@@ -56,6 +56,12 @@ The menu harness launches a synthetic Go helper, decodes a QR in memory and chec
 
 The desktop website harness decodes its QR in memory. It checks pre-approval isolation, displays, camera, local gestures, audio analysis, mute and cleanup. HELPER swaps only the OS launch for an auto-approved synthetic Go process with audio output disabled. TAB captures a dedicated sample tab using Chrome. Run one voice test at a time. The optional POCKET_URL points to the deployed origin, without a trailing slash. Never log a QR or invitation.
 
+## Cloudflare Worker
+
+`wrangler.jsonc` deploys the same `dist/` plus the pairing API as the `pocketdive` Worker. Static files are served directly with the headers in `public/_headers` (keep them equal to `vercel.json`; `npm run test:worker` checks). `/api/pair` runs `worker/index.ts`: request checks and per-IP limits happen in the front Worker, then each room id goes to its own Durable Object, so requests for one room are serialized and always see earlier writes. Both deploys share `api/_pair-core.ts`.
+
+Set `TURN_KEY_ID`, `TURN_KEY_API_TOKEN` and `TURN_HOST_HASHES` with `npx wrangler secret put`, never as vars. `npm run cf:dev` runs it locally, `npm run cf:deploy` deploys. `npm run test:worker` builds, starts `wrangler dev --local` on a free port with fake TURN settings and checks the API. Add `SLOW=1` to wait out the 60 second wake expiry.
+
 ## Check the download
 
 Run `npm run test:download` after installing the Playwright browsers. The test builds temporary sites with and without sample ZIPs, downloads the archives and checksums from localhost, compares the received bytes, checks the phone layout and rejects a damaged package. Pass a [signed staging folder](../RELEASING.md#apple-signing-and-notarization) as `npm run test:download -- /path/to/signed/Web` to test the real downloads. The test only modifies temporary copies.

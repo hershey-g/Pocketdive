@@ -16,7 +16,11 @@
     "test": "node tests/browser.mjs",
     "test:voice": "node tests/voice.mjs",
     "test:download": "node tests/download.mjs",
-    "test:menu": "node tests/menu.mjs"
+    "test:menu": "node tests/menu.mjs",
+    "cf:check": "tsc --noEmit -p worker",
+    "cf:dev": "npm run build && npm run cf:check && wrangler dev",
+    "cf:deploy": "npm run build && npm run cf:check && wrangler deploy",
+    "test:worker": "npm run build && npm run cf:check && node tests/worker.mjs"
   },
   "dependencies": {
     "@fontsource-variable/dm-sans": "^5.3.1",
@@ -27,6 +31,7 @@
     "react-dom": "^19.3.1"
   },
   "devDependencies": {
+    "@cloudflare/workers-types": "5.20261217.1",
     "@types/node": "^26.6.12",
     "@types/qrcode": "^1.5.6",
     "@types/react": "^19.3.4",
@@ -38,6 +43,7 @@
     "prettier": "^3.10.3",
     "typescript": "^7.0.2",
     "vite": "^8.4.3",
+    "wrangler": "4.176.0",
     "ws": "^8.23.2"
   }
 }
