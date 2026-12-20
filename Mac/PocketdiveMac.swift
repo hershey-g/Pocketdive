@@ -176,7 +176,20 @@ func makeCode(_ invitation: String) -> NSImage? {
   var screenLocked = false
   /// Replaces the real helper launch. It must set `child` and `input`. Tests use it.
   var launcher: (@MainActor ([String]) -> Void)?
+  /// Asks the system, live, whether the screen is locked. Tests replace it.
+  var lockProbe: (() -> Bool)?
+  /// The flag from notifications or the live check, whichever says locked.
+  var isLockedNow: Bool {
+    screenLocked || (lockProbe ?? (testMode ? { false } : Model.systemSessionLocked))()
+  }
+  static func systemSessionLocked() -> Bool {
+    (CGSessionCopyCurrentDictionary() as? [String: Any])?["CGSSessionScreenIsLocked"] as? Bool ?? false
+  }
   @Published var trustRevision = 0
+  /// The trusted helper that just exited. A `trust revoked` it printed first may still be in the pipe.
+  private weak var exitedTrusted: Process?
+  /// How many delayed relaunches were scheduled. Tests watch it.
+  private(set) var trustedRestarts = 0
   /// Digest of the last wake the helper accepted. Memory only. Handed back after a relaunch.
   private var lastSeen: String?
   private var trustedForcedViewOnly = false
@@ -315,6 +328,8 @@ func makeCode(_ invitation: String) -> NSImage? {
   func startTrustedListener() {
     if testMode && launcher == nil { return }
     guard shouldListenTrusted, let trust = trustStore.load() else { return }
+    // The notification flag can lag: ask the system too, and fail closed.
+    guard !isLockedNow else { return }
     if !testMode { refresh() }
     guard screenOK else { return }
     // Nobody is at the Mac to finish voice setup: fall back to the screen alone.
@@ -328,8 +343,9 @@ func makeCode(_ invitation: String) -> NSImage? {
     launch(trustedArguments(displays: displayList()))
     guard child != nil, input != nil else { return }
     trustedListening = true
-    guard send(Model.trustLine(trust)) else { return }
-    if let seen = lastSeen { send(Data(("seen " + seen + "\n").utf8)) }
+    // A failed write stops the helper. Without a retry nothing would listen.
+    guard send(Model.trustLine(trust)) else { scheduleTrustedRestart(); return }
+    if let seen = lastSeen, !send(Data(("seen " + seen + "\n").utf8)) { scheduleTrustedRestart() }
   }
   func forgetTrustedIPhone() {
     trustStore.clear()
@@ -353,8 +369,9 @@ func makeCode(_ invitation: String) -> NSImage? {
     startTrustedListener()
   }
   /// A helper that dies at once, again and again, is not relaunched in a tight loop.
-  private func scheduleTrustedRestart() {
+  func scheduleTrustedRestart() {
     trustedQuickExits += 1
+    trustedRestarts += 1
     let wait = min(300, 5 << min(trustedQuickExits, 6))
     trustedRetry?.cancel()
     trustedRetry = Task { [weak self] in
@@ -366,6 +383,7 @@ func makeCode(_ invitation: String) -> NSImage? {
   func helperExited(_ task: Process) {
     guard child === task else { return }
     if trustedListening {
+      exitedTrusted = task
       let quick = Date().timeIntervalSince(trustedLaunchedAt) < 5
       stop()
       if quick && !testMode { scheduleTrustedRestart() } else {
@@ -653,8 +671,16 @@ func makeCode(_ invitation: String) -> NSImage? {
       }
     } catch { stop(); notice = "The host helper couldn’t start. Reinstall Pocketdive." }
   }
-  private func take(_ line: String, from process: Process) -> Bool {
-    guard child === process else { return false }
+  func take(_ line: String, from process: Process) -> Bool {
+    guard child === process else {
+      // The helper printed `trust revoked` and exited. If its exit was handled
+      // first, the line still counts: only a trusted helper we launched gets here.
+      if line == "trust revoked", exitedTrusted === process {
+        exitedTrusted = nil
+        revokeTrust()
+      }
+      return false
+    }
     event(line)
     return true
   }
@@ -729,13 +755,14 @@ func makeCode(_ invitation: String) -> NSImage? {
       handleTrust(value)
     case "session":
       if value == "-" {
-        let trusted = trustedListening
-        if pocket { ended = true }
-        clearSession()
-        // A trusted session ended: only the session. The listener comes back.
-        if trusted {
+        if trustedListening {
+          // A trusted session ended: only the session. stop() sees it was
+          // connected, so the helper gets time to seal its close notice.
           stop()
           startTrustedListener()
+        } else {
+          if pocket { ended = true }
+          clearSession()
         }
       } else if value == "trusted" {
         acceptTrustedSession()
@@ -744,14 +771,6 @@ func makeCode(_ invitation: String) -> NSImage? {
         if trustedListening { stop(); return }
         if pocket {
           guard submitted, value == "pocket" else { stop(); return }
-          // The phone proved the six digits: this pairing's key becomes the trusted one.
-          if let candidate = candidateTrust {
-            trustStore.save(candidate)
-            candidateTrust = nil
-            lastSeen = nil
-            trustRevision += 1
-            if trustStore.load() != candidate { notice = "Couldn’t save your trusted iPhone to the Keychain." }
-          }
           connected = true
           qr = nil
           pairing = false
@@ -800,29 +819,44 @@ func makeCode(_ invitation: String) -> NSImage? {
   private func handleTrust(_ value: String) {
     if value == "revoked" {
       // The phone forgot this Mac. Only a trusted helper may delete T.
-      let trusted = trustedListening
-      stop()
-      if trusted {
-        trustStore.clear()
-        lastSeen = nil
-        trustRevision += 1
-      }
+      if trustedListening { revokeTrust() } else { stop() }
+    } else if value == "stored" {
+      // The iPhone app confirmed it saved T on this code-approved session. Only
+      // then does the candidate become the trusted key. A browser never confirms.
+      guard pocket, connected, !trustedListening, let candidate = candidateTrust else { return }
+      trustStore.save(candidate)
+      candidateTrust = nil
+      lastSeen = nil
+      trustRevision += 1
+      if trustStore.load() != candidate { notice = "Couldn’t save your trusted iPhone to the Keychain." }
     } else if trustedListening, let digest = value.hasPrefix("seen ") ? String(value.dropFirst(5)) : nil,
       Model.validDigest(digest)
     {
       lastSeen = digest
     }
   }
+  private func revokeTrust() {
+    stop()
+    trustedRetry?.cancel()
+    trustedRetry = nil
+    trustStore.clear()
+    lastSeen = nil
+    trustRevision += 1
+  }
   /// The paired iPhone connected with no code. Fail closed unless the headless
   /// listener is running and nothing else is on screen.
   private func acceptTrustedSession() {
-    guard trustedListening, !connected, !pocket, !browser, !privateMode, !screenLocked, qr == nil else {
+    guard trustedListening, !connected, !pocket, !browser, !privateMode, !isLockedNow, qr == nil else {
       stop()
       return
     }
     // Never start capture with the menu open.
     if popoverOpen { closePopover?() }
-    guard child != nil, send(Data("visible\n".utf8)) else { stop(); return }
+    guard child != nil, send(Data("visible\n".utf8)) else {
+      stop()
+      scheduleTrustedRestart()
+      return
+    }
     trustedQuickExits = 0
     peer = "Your iPhone"
     connected = true
@@ -1089,9 +1123,7 @@ func makeCode(_ invitation: String) -> NSImage? {
     pop.performClose(nil)
     pairWindow?.close()
   }
-  static func sessionLocked() -> Bool {
-    (CGSessionCopyCurrentDictionary() as? [String: Any])?["CGSSessionScreenIsLocked"] as? Bool ?? false
-  }
+  static func sessionLocked() -> Bool { Model.systemSessionLocked() }
   /// Unlock, wake and switching back. Waking can leave the lock screen up, so ask the session.
   @objc func maybeUnlocked() {
     DispatchQueue.main.asyncAfter(deadline: .now() + 1.5) { [weak self] in

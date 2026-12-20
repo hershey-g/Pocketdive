@@ -54,15 +54,21 @@ final class KeychainTrustStore: TrustStore {
   func save(_ trust: String) {
     lock.lock()
     defer { lock.unlock() }
-    SecItemDelete(match as CFDictionary)
-    var item = match
-    item[kSecValueData as String] = Data(trust.utf8)
-    item[kSecAttrAccessible as String] = kSecAttrAccessibleWhenUnlockedThisDeviceOnly
-    if SecItemAdd(item as CFDictionary, nil) == errSecSuccess {
+    // Update in place, or add when nothing is there. Never delete first: a
+    // failed write must not lose the key that already works.
+    let fields: [String: Any] = [
+      kSecValueData as String: Data(trust.utf8),
+      kSecAttrAccessible as String: kSecAttrAccessibleWhenUnlockedThisDeviceOnly,
+    ]
+    var status = SecItemUpdate(match as CFDictionary, fields as CFDictionary)
+    if status == errSecItemNotFound {
+      status = SecItemAdd(match.merging(fields) { $1 } as CFDictionary, nil)
+    }
+    if status == errSecSuccess {
       cached = trust
       loaded = true
     } else {
-      cached = nil
+      // The old key, if any, is still stored. Read it again next time.
       loaded = false
     }
   }

@@ -303,19 +303,41 @@ private func isClosed(_ pipe: Pipe) -> Bool {
     sample.event("verify phone")
     sample.event("session pocket")
     guard !sample.connected, store.value == old, store.saves == 0 else { return false }
-    // 3. Digits typed and approved, then session pocket: candidate replaces the old T.
+    // 3. Digits typed and approved, then session pocket: still not saved (a browser pairing looks the same).
+    //    Only the iPhone app's confirmation (trust stored) replaces the old T.
     startPairing(candidate: first)
+    sample.event("trust stored")
+    guard store.value == old, store.saves == 0 else { return false }  // before the session is connected
     sample.event("verify phone")
     sample.phoneDigits = "123456"
     guard sample.canApprove else { return false }
     sample.approvePhone()
     guard store.value == old else { return false }
     sample.event("session pocket")
+    guard sample.connected, store.value == old, store.saves == 0, sample.candidateTrust == first else { return false }
+    sample.event("trust stored")
     guard sample.connected, store.value == first, store.saves == 1, sample.candidateTrust == nil,
       sample.hasTrustedIPhone
     else { return false }
+    sample.event("trust stored")  // repeated: nothing more to save
+    guard store.saves == 1 else { return false }
     sample.stop()
     guard store.value == first else { return false }
+    // 3b. A browser pairing never sends the confirmation: the stored T stays.
+    startPairing(candidate: second)
+    sample.event("verify phone")
+    sample.phoneDigits = "123456"
+    sample.approvePhone()
+    sample.event("session pocket")
+    guard sample.connected, store.value == first, store.saves == 1 else { return false }
+    sample.stop()
+    guard store.value == first, store.saves == 1 else { return false }
+    // 3c. trust stored is ignored from a trusted listener and outside a connected pairing.
+    _ = fakeSession(listening: true)
+    sample.candidateTrust = second
+    sample.event("trust stored")
+    guard store.saves == 1, store.value == first, sample.child != nil else { return false }
+    sample.stop()
     // 4. No candidate (helper without T): an approved session leaves the stored T alone.
     startPairing(candidate: nil)
     sample.event("verify phone")
@@ -569,6 +591,55 @@ private func isClosed(_ pipe: Pipe) -> Bool {
       q.startTrustedListener()
       guard qlog.args.count == 1, drained(qlog.pipes[0]) == "trust \(old)\n" else { return bad("digest from QR helper") }
       q.stop()
+    }
+    // Live lock check: a stale "unlocked" flag cannot start or accept anything.
+    do {
+      let (m, _, log) = harness()
+      m.lockProbe = { true }
+      m.startTrustedListener()
+      guard log.args.isEmpty, !m.trustedListening else { return bad("listened while the system says locked") }
+      m.lockProbe = { false }
+      m.startTrustedListener()
+      guard log.args.count == 1, m.trustedListening else { return bad("probe unlocked") }
+      m.lockProbe = { true }
+      m.event("session trusted")
+      guard !m.connected, m.child == nil, !m.trustedListening, drained(log.pipes[0]) == "trust \(old)\n"
+      else { return bad("accepted a session while the system says locked") }
+    }
+    // trust revoked then exit: the exit may be handled before the line.
+    do {
+      let (m, store, log) = harness()
+      m.startTrustedListener()
+      let p = m.child!
+      m.helperExited(p)
+      guard log.args.count == 2, m.trustedListening else { return bad("relaunch after exit") }
+      _ = m.take("trust revoked", from: p)
+      guard store.value == nil, m.child == nil, !m.trustedListening, log.args.count == 2, isClosed(log.pipes[1])
+      else { return bad("late revoke") }
+      // A stranger's line or a second copy does nothing.
+      store.value = old
+      _ = m.take("trust revoked", from: p)
+      guard store.value == old else { return bad("late revoke twice") }
+      let (n, nstore, _) = harness()
+      n.startTrustedListener()
+      let q = n.child!
+      n.stop()
+      _ = n.take("trust revoked", from: q)
+      guard nstore.value == old else { return bad("revoke from a stopped helper") }
+    }
+    // A failed write to the helper's stdin schedules a relaunch instead of leaving nothing listening.
+    do {
+      let (m, _, log) = harness()
+      m.launcher = { @MainActor args in
+        let pipe = Pipe()
+        log.args.append(args)
+        log.pipes.append(pipe)
+        try? pipe.fileHandleForWriting.close()
+        m.child = Process()
+        m.input = pipe
+      }
+      m.startTrustedListener()
+      guard m.child == nil, !m.trustedListening, m.trustedRestarts == 1 else { return bad("failed write") }
     }
     return true
   }
