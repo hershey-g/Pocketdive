@@ -3,13 +3,11 @@
 package main
 
 import (
-	"bufio"
 	"bytes"
 	"context"
 	"crypto/rand"
 	"crypto/subtle"
 	"encoding/base64"
-	"encoding/json"
 	"errors"
 	"fmt"
 	"image/jpeg"
@@ -47,21 +45,27 @@ func runPocket(demo, local bool, displays string, viewOnly, syncVoice bool) erro
 	if !panel || local && !demo {
 		return pairingFailed
 	}
-	ids := []uint32{}
-	for _, raw := range strings.Split(displays, ",") {
-		id, e := strconv.ParseUint(raw, 10, 32)
-		if e != nil || len(ids) >= 16 {
-			return pairingFailed
-		}
-		ids = append(ids, uint32(id))
-	}
-	if demo {
-		ids = []uint32{1, 2}
+	ids, ok := parseDisplays(displays, demo)
+	if !ok {
+		return pairingFailed
 	}
 	voice := &pocketVoice{enabled: syncVoice && !viewOnly, updates: make(chan string, 8)}
 	approvals := make(chan string)
-	ctx, cancel, armed := watchPanel(os.Stdin, voice, approvals)
+	// The Mac sends "trust <T>" right after launch. It is handed to the phone
+	// only in the welcome of the connection approved with the six digits.
+	trusts := make(chan string, 1)
+	ctx, cancel, armed := watchPanelTrust(os.Stdin, voice, approvals, trusts)
 	defer cancel()
+	var trust string
+	trustNow := func() string {
+		if trust == "" {
+			select {
+			case trust = <-trusts:
+			default:
+			}
+		}
+		return trust
+	}
 	room, qr := newPocketRoom(local)
 	// The first handshake is still short-lived. After approval the parent
 	// pipe owns the lifetime, including while a phone tab is suspended.
@@ -106,7 +110,7 @@ func runPocket(demo, local bool, displays string, viewOnly, syncVoice bool) erro
 		// Until the first control packet acknowledges the new welcome, a
 		// disconnect may leave the phone holding the previous recovery key.
 		confirmed := func() { recovery.previous = nil }
-		err := connectPocket(ctx, room, qr, secret, approvals, onReady, confirmed, demo, viewOnly, ids, voice)
+		err := connectPocket(ctx, room, qr, secret, approvals, onReady, confirmed, demo, viewOnly, ids, voice, trustNow)
 		if ctx.Err() != nil {
 			return nil
 		}
@@ -127,41 +131,13 @@ func runPocket(demo, local bool, displays string, viewOnly, syncVoice bool) erro
 // The lifetime belongs to the parent process. The visible acknowledgment
 // must still come from that process before the first frame can be requested.
 func watchPanel(parent io.Reader, voice *pocketVoice, approvals chan<- string) (context.Context, context.CancelFunc, <-chan struct{}) {
-	ctx, cancel := context.WithCancel(context.Background())
-	armed := make(chan struct{}, 1)
-	go func() {
-		in := bufio.NewScanner(parent)
-		for in.Scan() {
-			if digits, ok := strings.CutPrefix(in.Text(), "allow "); ok {
-				// Never retain an approval for a future attempt.
-				select {
-				case approvals <- digits:
-					continue
-				default:
-					cancel()
-					return
-				}
-			}
-			if in.Text() != "visible" {
-				if voice.accept(in.Text()) {
-					continue
-				}
-				break
-			}
-			select {
-			case armed <- struct{}{}:
-			default:
-			}
-		}
-		cancel()
-	}()
-	return ctx, cancel, armed
+	return watchPanelTrusted(parent, voice, approvals, nil, nil)
 }
 
 var transportLost = errors.New("connection interrupted")
 var errRejoin = errors.New("rejoin interrupted")
 
-func connectPocket(parent context.Context, room *pocketRoom, qr, secret string, approvals <-chan string, onReady func(context.Context) error, confirmed func(), demo, viewOnly bool, ids []uint32, voice *pocketVoice) error {
+func connectPocket(parent context.Context, room *pocketRoom, qr, secret string, approvals <-chan string, onReady func(context.Context) error, confirmed func(), demo, viewOnly bool, ids []uint32, voice *pocketVoice, trust func() string) error {
 	ctx, cancel := context.WithCancel(parent)
 	defer cancel()
 	var channel, pictures *webrtc.DataChannel
@@ -261,6 +237,10 @@ func connectPocket(parent context.Context, room *pocketRoom, qr, secret string, 
 	if err := onReady(ctx); err != nil {
 		return err
 	}
+	welcome := ""
+	if trust != nil {
+		welcome = welcomeTrust(qr, trust())
+	}
 	expire()
 	if demo {
 		if pair, e := pc.SCTP().Transport().ICETransport().GetSelectedCandidatePair(); e == nil && pair != nil {
@@ -271,7 +251,7 @@ func connectPocket(parent context.Context, room *pocketRoom, qr, secret string, 
 			}
 		}
 	}
-	err = servePocket(ctx, cancel, demo, viewOnly, ids, channel, pictures, packets, photos, secret, voice, confirmed)
+	err = servePocket(ctx, cancel, demo, viewOnly, ids, channel, pictures, packets, photos, secret, welcome, voice, confirmed)
 	cancel()
 	if !errors.Is(err, transportLost) || parent.Err() != nil {
 		// Tell Safari that an intentional stop must not start a recovery.
@@ -331,7 +311,7 @@ func sendPicture(dc *webrtc.DataChannel, id int, b []byte) error {
 	return nil
 }
 
-func servePocket(ctx context.Context, cancel context.CancelFunc, demo, viewOnly bool, ids []uint32, dc, images *webrtc.DataChannel, packets <-chan webrtc.DataChannelMessage, photos <-chan []byte, resume string, voice *pocketVoice, confirmed func()) error {
+func servePocket(ctx context.Context, cancel context.CancelFunc, demo, viewOnly bool, ids []uint32, dc, images *webrtc.DataChannel, packets <-chan webrtc.DataChannelMessage, photos <-chan []byte, resume, trust string, voice *pocketVoice, confirmed func()) error {
 	send := func(s string) {
 		if dc.SendText(s) != nil {
 			cancel()
@@ -339,8 +319,7 @@ func servePocket(ctx context.Context, cancel context.CancelFunc, demo, viewOnly 
 	}
 	driver := !viewOnly && (demo || cableAvailable())
 	canDetail := demo || runtime.GOOS == "darwin"
-	info, _ := json.Marshal(map[string]any{"type": "welcome", "count": len(ids), "voice": driver, "micMeter": driver, "resume": resume, "rejoin": true, "sync": driver && voice.enabled, "zoomDetail": canDetail})
-	send(string(info))
+	send(string(welcomeInfo(len(ids), driver, driver && voice.enabled, canDetail, resume, trust)))
 	// Limit capture to one outstanding frame. A slow phone cannot grow a queue.
 	requests := make(chan displayRequest, 1)
 	go func() {

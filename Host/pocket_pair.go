@@ -42,11 +42,14 @@ var errTurnWait = errors.New("TURN request throttled")
 var pairingFailed = errors.New("phone pairing unavailable")
 var signalUnavailable = errors.New("pairing service temporarily unavailable")
 
-func newPocketRoom(local bool) (*pocketRoom, string) {
-	origin := webOrigin
+func pocketOrigin(local bool) string {
 	if local {
-		origin = "http://127.0.0.1:5173"
+		return "http://127.0.0.1:5173"
 	}
+	return webOrigin
+}
+func newPocketRoom(local bool) (*pocketRoom, string) {
+	origin := pocketOrigin(local)
 	key := make([]byte, 32)
 	rand.Read(key)
 	return roomForKey(origin, key), origin + "/#pocket=" + b64.EncodeToString(key)

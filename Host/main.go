@@ -112,7 +112,20 @@ func main() {
 	pocket := flag.Bool("pocket", false, "One-time menu bar QR for Safari")
 	local := flag.Bool("local-pair", false, "Use the localhost signaling endpoint in demo mode only")
 	displays := flag.String("displays", "0", "Approved display IDs from the Mac menu")
+	trusted := flag.Bool("trusted", false, "With -pocket: wait for the trusted iPhone (key arrives on stdin)")
 	flag.Parse()
+	if !trustedFlagsOK(*pocket, *trusted) {
+		fmt.Fprintln(os.Stderr, "-trusted requires -pocket")
+		os.Exit(2)
+	}
+	if *pocket && *trusted {
+		// A missing or malformed key is fatal. Nothing else is printed.
+		if runPocketTrusted(*demo, *local, *displays, *viewOnly, *syncVoice) != nil {
+			emit("error", "trust")
+			os.Exit(1)
+		}
+		return
+	}
 	if *pocket {
 		if runPocket(*demo, *local, *displays, *viewOnly, *syncVoice) != nil {
 			emit("error", "pair")
