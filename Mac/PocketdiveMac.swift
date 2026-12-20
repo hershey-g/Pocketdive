@@ -319,6 +319,32 @@ func makeCode(_ invitation: String) -> NSImage? {
       }
     }
   }
+  private var quitting = false
+  /// Quit stops phone audio at once, then waits for Skydive to confirm it is
+  /// muted so the previous input can come back. If it never confirms, quit
+  /// leaves the input on the phone cable rather than expose the Mac mic.
+  /// Returns false when nothing needs waiting for.
+  func quit(_ done: @escaping () -> Void) -> Bool {
+    if quitting { return true }
+    stop()
+    guard !testMode, listening.stopping else { return false }
+    quitting = true
+    let deadline = Date().addingTimeInterval(5)
+    func poll() {
+      if !listening.stopping || Date() > deadline { done(); return }
+      DispatchQueue.main.asyncAfter(deadline: .now() + 0.1) { poll() }
+    }
+    poll()
+    return true
+  }
+  /// A quit that could not confirm Skydive muted leaves the cable selected.
+  /// Put the old input back on launch, but only while Skydive is not running.
+  static func recoverInput() {
+    guard UserDefaults.standard.string(forKey: Inputs.saved) != nil,
+      NSRunningApplication.runningApplications(withBundleIdentifier: "com.openai.sky.dive").isEmpty
+    else { return }
+    Inputs.restore()
+  }
   func clearSession() {
     stopRequest = nil
     if let activeSession { ProcessInfo.processInfo.endActivity(activeSession) }
@@ -665,6 +691,7 @@ func makeCode(_ invitation: String) -> NSImage? {
   private var fitting = false
   func applicationDidFinishLaunching(_ n: Notification) {
     model.testMode = CommandLine.arguments.contains("--self-test")
+    if !model.testMode { Model.recoverInput() }
     if model.testMode {
       model.share(true)
       DispatchQueue.main.asyncAfter(deadline: .now() + 3) {
@@ -801,6 +828,9 @@ func makeCode(_ invitation: String) -> NSImage? {
   func applicationShouldHandleReopen(_ s: NSApplication, hasVisibleWindows flag: Bool) -> Bool {
     if !pop.isShown { toggle() }
     return true
+  }
+  func applicationShouldTerminate(_ s: NSApplication) -> NSApplication.TerminateReply {
+    model.quit { NSApp.reply(toApplicationShouldTerminate: true) } ? .terminateLater : .terminateNow
   }
   func applicationWillTerminate(_ n: Notification) { model.stop() }
 }
