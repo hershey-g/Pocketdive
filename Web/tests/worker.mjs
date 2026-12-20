@@ -50,16 +50,21 @@ const wrangler = spawn(
     "--var",
     `TURN_HOST_HASHES:${hostHash}`,
   ],
-  { stdio: ["ignore", "pipe", "pipe"], env: { ...process.env, WRANGLER_SEND_METRICS: "false" } },
+  // Own process group, so stop() can end npx, wrangler and workerd together.
+  { stdio: ["ignore", "pipe", "pipe"], detached: true, env: { ...process.env, WRANGLER_SEND_METRICS: "false" } },
 )
 let log = ""
 wrangler.stdout.on("data", (d) => (log += d))
 wrangler.stderr.on("data", (d) => (log += d))
 const stop = () => {
-  if (wrangler.exitCode === null) wrangler.kill("SIGTERM")
+  // The group can outlive npx, so signal it even after npx exited.
+  try {
+    process.kill(-wrangler.pid, "SIGTERM")
+  } catch {}
   rmSync(state, { recursive: true, force: true })
 }
 process.on("exit", stop)
+for (const signal of ["SIGINT", "SIGTERM"]) process.on(signal, () => process.exit(130))
 
 const post = (body, headers = {}) =>
   fetch(origin + "/api/pair", {
@@ -304,4 +309,6 @@ try {
   process.exitCode = 1
 } finally {
   stop()
+  // Leftover pipes from a child must never keep CI waiting; the short wait lets logs flush.
+  setTimeout(() => process.exit(process.exitCode ?? 0), 500).unref()
 }
