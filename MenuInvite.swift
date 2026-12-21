@@ -185,11 +185,11 @@ enum MenuTrustedName {
   /// Missing or empty never overwrites a good name for the same Mac. A different trusted Mac with no
   /// name drops the old one, so it can never be shown for the new Mac.
   static func record(_ reported: String?, trustedID: String, in defaults: UserDefaults = .standard) {
+    // A different trusted Mac starts clean first: its name call must never leave the old Mac's time or route behind.
+    if defaults.string(forKey: idKey) != trustedID { clear(in: defaults) }
     if let name = MenuNames.clean(reported) {
       defaults.set(name, forKey: nameKey)
       defaults.set(trustedID, forKey: idKey)
-    } else if defaults.string(forKey: idKey) != trustedID {
-      clear(in: defaults)
     }
   }
 
@@ -205,13 +205,41 @@ enum MenuTrustedName {
   }
 
   /// When the trusted Mac was last connected and how it was reached. Display only, same rules as the name:
-  /// tied to the trusted id, a missing part never overwrites a known one for the same Mac, a different Mac
-  /// starts clean, Forget clears it.
-  static func recordConnection(at time: Date?, route: MenuRoute?, trustedID: String, in defaults: UserDefaults = .standard) {
+  /// tied to the trusted id, a different Mac starts clean, Forget clears it. `newConnection` is the first write
+  /// of a connection: its route is exactly what is known now, so an unknown route shows nothing and never the
+  /// previous connection's. Later writes in the same connection keep a route already learned when theirs is nil.
+  static func recordConnection(
+    at time: Date?, route: MenuRoute?, trustedID: String, newConnection: Bool,
+    in defaults: UserDefaults = .standard
+  ) {
     if defaults.string(forKey: idKey) != trustedID { clear(in: defaults) }
     defaults.set(trustedID, forKey: idKey)
     if let time { defaults.set(time.timeIntervalSince1970, forKey: timeKey) }
-    if let route { defaults.set(route.rawValue, forKey: routeKey) }
+    if let route {
+      defaults.set(route.rawValue, forKey: routeKey)
+    } else if newConnection {
+      defaults.removeObject(forKey: routeKey)
+    }
+  }
+
+  /// A write is allowed only while this trusted id is still the saved one and this session did not see the
+  /// trust deleted. Stops close() from writing details back after Forget or a forgotten close cleared them.
+  /// `savedID` is Vault.trustedID() (the saved item's id, nil when nothing is saved).
+  static func mayWrite(trustedID: String, savedID: String?, trustDeleted: Bool) -> Bool {
+    !trustDeleted && savedID == trustedID
+  }
+
+  /// What the viewer records, in its real call order: the name first, then the connection. Returns whether
+  /// anything was written.
+  @discardableResult
+  static func recordSession(
+    name: String?, time: Date?, route: MenuRoute?, trustedID: String, savedID: String?, trustDeleted: Bool,
+    newConnection: Bool, in defaults: UserDefaults = .standard
+  ) -> Bool {
+    guard mayWrite(trustedID: trustedID, savedID: savedID, trustDeleted: trustDeleted) else { return false }
+    record(name, trustedID: trustedID, in: defaults)
+    recordConnection(at: time, route: route, trustedID: trustedID, newConnection: newConnection, in: defaults)
+    return true
   }
 
   /// The quiet line under the Mac's name, or nil when nothing is known for this trusted Mac.

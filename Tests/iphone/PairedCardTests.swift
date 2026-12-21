@@ -189,18 +189,19 @@ extension TrustTests {
     d.removePersistentDomain(forName: suite)
     func shown(_ id: String?) -> String? { MenuTrustedName.detail(trustedID: id, now: now, calendar: cal, locale: en, in: d) }
     check("detail: nothing saved", shown("a") == nil)
-    MenuTrustedName.recordConnection(at: at(2026, 12, 21, 13, 45), route: .local, trustedID: "a", in: d)
+    MenuTrustedName.recordConnection(at: at(2026, 12, 21, 13, 45), route: .local, trustedID: "a", newConnection: true, in: d)
     check("detail: saved", shown("a") == "Last connected today 1:45 PM \u{00b7} Same network")
     check("detail: never for another Mac", shown("b") == nil && shown(nil) == nil)
-    MenuTrustedName.recordConnection(at: at(2026, 12, 21, 14, 10), route: nil, trustedID: "a", in: d)
-    check("detail: missing route keeps the old one", shown("a") == "Last connected today 2:10 PM \u{00b7} Same network")
-    MenuTrustedName.recordConnection(at: nil, route: .internet, trustedID: "a", in: d)
-    check("detail: route change keeps the time", shown("a") == "Last connected today 2:10 PM \u{00b7} Over the internet")
+    MenuTrustedName.recordConnection(at: at(2026, 12, 21, 14, 10), route: nil, trustedID: "a", newConnection: true, in: d)
+    check("detail: a new connection with an unknown route shows nothing, not the previous route",
+      shown("a") == "Last connected today 2:10 PM")
+    MenuTrustedName.recordConnection(at: nil, route: .internet, trustedID: "a", newConnection: false, in: d)
+    check("detail: a route learned in the same connection keeps the time", shown("a") == "Last connected today 2:10 PM \u{00b7} Over the internet")
     MenuTrustedName.record("Studio Mac", trustedID: "a", in: d)
     check("detail: a name does not touch it", shown("a") == "Last connected today 2:10 PM \u{00b7} Over the internet")
     MenuTrustedName.record(nil, trustedID: "a", in: d)
     check("detail: a missing name does not touch it", shown("a") != nil)
-    MenuTrustedName.recordConnection(at: at(2026, 12, 21, 14, 30), route: nil, trustedID: "b", in: d)
+    MenuTrustedName.recordConnection(at: at(2026, 12, 21, 14, 30), route: nil, trustedID: "b", newConnection: true, in: d)
     check("detail: a different Mac starts clean, no old route", shown("b") == "Last connected today 2:30 PM")
     check("detail: old Mac no longer shows", shown("a") == nil)
     check("detail: a different Mac drops the old name", MenuTrustedName.shown(trustedID: "a", in: d) == "Your Mac"
@@ -209,8 +210,66 @@ extension TrustTests {
     MenuTrustedName.clear(in: d)
     check("detail: Forget clears it", shown("b") == nil && MenuTrustedName.shown(trustedID: "b", in: d) == "Your Mac")
     check("detail: nothing left", d.dictionaryRepresentation().keys.filter { $0.hasPrefix("pocketdive.trusted") }.isEmpty)
-    MenuTrustedName.recordConnection(at: nil, route: nil, trustedID: "c", in: d)
+    MenuTrustedName.recordConnection(at: nil, route: nil, trustedID: "c", newConnection: true, in: d)
     check("detail: nothing known shows no line", shown("c") == nil)
     d.removePersistentDomain(forName: suite)
+
+    // QA fix 2: the viewer calls record (name) first and recordConnection second. A different trusted
+    // Mac must start clean at the name call, so Mac B never inherits Mac A's time or route after Replace.
+    let r = UserDefaults(suiteName: suite + ".replace")!
+    r.removePersistentDomain(forName: suite + ".replace")
+
+    // QA fix 3: a nil route within one connection never erases a route learned in that connection; a new
+    // connection starts without the old route.
+    let c = UserDefaults(suiteName: suite + ".conn")!
+    c.removePersistentDomain(forName: suite + ".conn")
+    func shownC() -> String? { MenuTrustedName.detail(trustedID: "a", now: now, calendar: cal, locale: en, in: c) }
+    MenuTrustedName.recordConnection(at: at(2026, 12, 21, 10, 0), route: nil, trustedID: "a", newConnection: true, in: c)
+    check("conn: approval with no route yet shows time only", shownC() == "Last connected today 10:00 AM")
+    MenuTrustedName.recordConnection(at: at(2026, 12, 21, 10, 0), route: .local, trustedID: "a", newConnection: false, in: c)
+    check("conn: route learned", shownC() == "Last connected today 10:00 AM \u{00b7} Same network")
+    MenuTrustedName.recordConnection(at: at(2026, 12, 21, 10, 5), route: nil, trustedID: "a", newConnection: false, in: c)
+    check("conn: a nil route in the same connection keeps what was learned", shownC() == "Last connected today 10:05 AM \u{00b7} Same network")
+    MenuTrustedName.recordConnection(at: at(2026, 12, 21, 11, 0), route: nil, trustedID: "a", newConnection: true, in: c)
+    check("conn: a new connection drops the old route", shownC() == "Last connected today 11:00 AM")
+    MenuTrustedName.recordConnection(at: at(2026, 12, 21, 11, 0), route: .internet, trustedID: "a", newConnection: true, in: c)
+    check("conn: a new connection with a route shows it", shownC() == "Last connected today 11:00 AM \u{00b7} Over the internet")
+    c.removePersistentDomain(forName: suite + ".conn")
+
+    // QA fix 1: close() runs after Forget or a forgotten close. Nothing may be written back unless that
+    // trusted id is still the saved one and the trust was not deleted. Uses the viewer's real call order.
+    check("write: still saved", MenuTrustedName.mayWrite(trustedID: "a", savedID: "a", trustDeleted: false))
+    check("write: nothing saved any more", !MenuTrustedName.mayWrite(trustedID: "a", savedID: nil, trustDeleted: false))
+    check("write: another Mac is saved", !MenuTrustedName.mayWrite(trustedID: "a", savedID: "b", trustDeleted: false))
+    check("write: trust deleted in this session", !MenuTrustedName.mayWrite(trustedID: "a", savedID: "a", trustDeleted: true))
+    let w = UserDefaults(suiteName: suite + ".write")!
+    w.removePersistentDomain(forName: suite + ".write")
+    func shownW(_ id: String) -> String? { MenuTrustedName.detail(trustedID: id, now: now, calendar: cal, locale: en, in: w) }
+    func session(_ saved: String?, deleted: Bool = false, newConnection: Bool = true, route: MenuRoute? = .local) -> Bool {
+      MenuTrustedName.recordSession(
+        name: "Mac A", time: at(2026, 12, 21, 12, 0), route: route, trustedID: "a", savedID: saved,
+        trustDeleted: deleted, newConnection: newConnection, in: w)
+    }
+    check("session: writes while saved", session("a") && MenuTrustedName.shown(trustedID: "a", in: w) == "Mac A"
+      && shownW("a") == "Last connected today 12:00 PM \u{00b7} Same network")
+    // The Mac forgot this phone: clearTrusted wipes the details, then close() records again.
+    MenuTrustedName.clear(in: w)
+    check("session: the close after a forgotten close writes nothing", !session(nil, deleted: true))
+    check("session: nothing came back", MenuTrustedName.shown(trustedID: "a", in: w) == "Your Mac" && shownW("a") == nil
+      && w.string(forKey: MenuTrustedName.idKey) == nil)
+    check("session: Forget on home during a starting session writes nothing", !session(nil))
+    check("session: nothing came back after Forget", MenuTrustedName.shown(trustedID: "a", in: w) == "Your Mac"
+      && shownW("a") == nil)
+    check("session: another saved Mac is never overwritten", !session("b"))
+    w.removePersistentDomain(forName: suite + ".write")
+    func shownR(_ id: String?) -> String? { MenuTrustedName.detail(trustedID: id, now: now, calendar: cal, locale: en, in: r) }
+    MenuTrustedName.record("Mac A", trustedID: "a", in: r)
+    MenuTrustedName.recordConnection(at: at(2026, 12, 21, 9, 0), route: .local, trustedID: "a", newConnection: true, in: r)
+    MenuTrustedName.record("Mac B", trustedID: "b", in: r)
+    check("replace: the name call alone drops A's time and route", shownR("b") == nil && shownR("a") == nil)
+    check("replace: B's name shows", MenuTrustedName.shown(trustedID: "b", in: r) == "Mac B")
+    MenuTrustedName.recordConnection(at: at(2026, 12, 21, 9, 30), route: nil, trustedID: "b", newConnection: true, in: r)
+    check("replace: B has its own time and no inherited route", shownR("b") == "Last connected today 9:30 AM")
+    r.removePersistentDomain(forName: suite + ".replace")
   }
 }
