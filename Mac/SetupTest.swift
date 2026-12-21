@@ -19,6 +19,14 @@ private final class MemoryTrustStore: TrustStore {
   }
 }
 
+/// A throwaway preferences suite, so a test never writes the real app's settings.
+private func testDefaults(_ name: String = UUID().uuidString) -> UserDefaults {
+  let suite = "local.pocketdive.mac.selftest." + name
+  let d = UserDefaults(suiteName: suite)!
+  d.removePersistentDomain(forName: suite)
+  return d
+}
+
 private final class LaunchLog {
   var args: [[String]] = []
   var pipes: [Pipe] = []
@@ -54,7 +62,7 @@ private func isClosed(_ pipe: Pipe) -> Bool {
   // Exercise the QR gate without asking macOS for a permission or making a room.
   func testSetup() -> Bool {
     guard testMode, child == nil, testStopListening(), testRemotePair(), testTrust(), testTrustLifecycle(), testFollowups() else { return false }
-    let sample = Model()
+    let sample = Model(defaults: testDefaults())
     sample.testMode = true
     sample.continueWithoutVoice()
     guard sample.viewOnly, !sample.readyForQR, sample.child == nil else { return false }
@@ -166,7 +174,7 @@ private func isClosed(_ pipe: Pipe) -> Bool {
     let second = String(repeating: "B", count: 43)
     let old = String(repeating: "C", count: 43)
     let site = pocketdiveSite.absoluteString
-    let sample = Model()
+    let sample = Model(defaults: testDefaults())
     sample.testMode = true
     let store = MemoryTrustStore()
     sample.trustStore = store
@@ -423,7 +431,7 @@ private func isClosed(_ pipe: Pipe) -> Bool {
     let hex2 = String(repeating: "0f", count: 32)
     func bad(_ label: String) -> Bool { print("FAIL trust lifecycle: " + label); return false }
     func harness(stored: String? = old) -> (Model, MemoryTrustStore, LaunchLog) {
-      let m = Model()
+      let m = Model(defaults: testDefaults())
       m.testMode = true
       let store = MemoryTrustStore()
       store.value = stored
@@ -809,8 +817,8 @@ private func displaysArg(_ args: [String]) -> String? {
 
 private let followupOld = String(repeating: "C", count: 43)
 
-@MainActor private func followupHarness(stored: String? = followupOld) -> (Model, MemoryTrustStore, LaunchLog) {
-  let m = Model()
+@MainActor private func followupHarness(stored: String? = followupOld, defaults: UserDefaults? = nil) -> (Model, MemoryTrustStore, LaunchLog) {
+  let m = Model(defaults: defaults ?? testDefaults())
   m.testMode = true
   let store = MemoryTrustStore()
   store.value = stored
@@ -890,7 +898,7 @@ private let followupOld = String(repeating: "C", count: 43)
       return true
     }
 
-    // Item 2: Forget seals forgot before it deletes, and deletes even if the write fails.
+    // Item 2: Forget deletes T first, then seals forgot with the captured T; a failed write changes nothing.
     run {
       let (m, store, log) = followupHarness()
       var sealed: [String] = []
@@ -900,10 +908,11 @@ private let followupOld = String(repeating: "C", count: 43)
         storedWhenSealed.append(store.value != nil)
         return true
       }
+      // T is deleted first, so a quit during the notice cannot bring it back.
       m.startTrustedListener()
       m.forgetTrustedIPhone()
       pump(0.3)
-      guard sealed == [old], storedWhenSealed == [true], store.value == nil, !m.hasTrustedIPhone, m.child == nil,
+      guard sealed == [old], storedWhenSealed == [false], store.value == nil, !m.hasTrustedIPhone, m.child == nil,
         !m.trustedListening, log.args.count == 1
       else { return bad("forget seals then deletes") }
 
@@ -1365,6 +1374,152 @@ private let followupOld = String(repeating: "C", count: 43)
       }
       // A phone that never reached the digits and a helper that dies: not a reason notice.
       for (_, m) in [a, b, c, d, e, f, g] { m.stop() }
+      return true
+    }
+    // Gate S2: Forget deletes T first. An app that quits while the notice is sealed has already forgotten.
+    run {
+      let (m, store, _) = followupHarness()
+      m.forgetSealer = { _ in
+        try? await Task.sleep(for: .seconds(3600))
+        return false
+      }
+      m.startTrustedListener()
+      m.forgetTrustedIPhone()
+      _ = m.quit {}
+      guard store.value == nil, !m.hasTrustedIPhone else { return bad("forget: T survived a quit during sealing") }
+      return true
+    }
+    // Gate S2: a slow Forget never deletes the key of an iPhone paired meanwhile.
+    run {
+      let (m, store, _) = followupHarness()
+      var sealed: [String] = []
+      var resume: CheckedContinuation<Bool, Never>?
+      m.forgetSealer = { trust in
+        sealed.append(trust)
+        return await withCheckedContinuation { resume = $0 }
+      }
+      m.startTrustedListener()
+      m.forgetTrustedIPhone()
+      pump(0.1)
+      guard resume != nil, sealed == [old], store.value == nil else { return bad("slow forget: setup") }
+      m.popoverOpen = true
+      m.startPocket()
+      guard m.pocket, let candidate = m.candidateTrust else { return bad("slow forget: no pairing") }
+      m.event("pocket " + site + "/#pocket=" + String(repeating: "B", count: 43))
+      m.event("verify phone")
+      m.phoneDigits = "123456"
+      m.approvePhone()
+      m.event("session pocket")
+      m.event("trust stored")
+      guard store.value == candidate else { return bad("slow forget: new trust not stored") }
+      resume?.resume(returning: true)
+      pump(0.2)
+      guard store.value == candidate, m.hasTrustedIPhone, !m.forgetPending else { return bad("slow forget deleted the new key") }
+      m.stop()
+      return true
+    }
+    // Gate S2: forgetPending survives a relaunch (same defaults), and a launch retries the delete.
+    run {
+      let d = testDefaults("pending")
+      let (m, store, _) = followupHarness(defaults: d)
+      store.failDelete = true
+      m.forgetTrustedIPhone()
+      guard m.forgetPending, store.value == old else { return bad("pending persist: not set") }
+      let (n, nstore, nlog) = followupHarness(defaults: d)
+      guard n.forgetPending, n.hasTrustedIPhone, !n.shouldListenTrusted else { return bad("pending persist: lost across a relaunch") }
+      n.startTrustedListener()
+      guard nlog.args.isEmpty, n.child == nil else { return bad("pending persist: listener started after a relaunch") }
+      // Control: a fresh preferences suite has no flag and listens.
+      let (c, _, _) = followupHarness()
+      guard c.shouldListenTrusted else { return bad("pending persist: control") }
+      // The launch retry: still failing keeps the flag and the notice; working clears both.
+      nstore.failDelete = true
+      n.resumePendingForget()
+      guard n.forgetPending, straight(n.notice) == forgetFailed else { return bad("pending persist: retry that fails") }
+      nstore.failDelete = false
+      n.resumePendingForget()
+      guard !n.forgetPending, nstore.value == nil, n.notice.isEmpty else { return bad("pending persist: retry that works") }
+      let (o, _, _) = followupHarness(defaults: d)
+      guard !o.forgetPending else { return bad("pending persist: not cleared in defaults") }
+      return true
+    }
+    // Gate S2: a new T stored clears the persisted flag.
+    run {
+      let d = testDefaults("pendingnew")
+      d.set(true, forKey: Model.forgetPendingKey)
+      let (m, store, _) = followupHarness(stored: nil, defaults: d)
+      m.popoverOpen = true
+      m.startPocket()
+      guard m.pocket, let candidate = m.candidateTrust else { return bad("pending new: no pairing") }
+      m.event("pocket " + site + "/#pocket=" + String(repeating: "B", count: 43))
+      m.event("verify phone")
+      m.phoneDigits = "123456"
+      m.approvePhone()
+      m.event("session pocket")
+      m.event("trust stored")
+      guard store.value == candidate, !m.forgetPending, !d.bool(forKey: Model.forgetPendingKey)
+      else { return bad("pending new: flag not cleared by a new trust") }
+      m.stop()
+      return true
+    }
+    // Gate S2: the helper's own timing lines pass the digit filter; a bare code does not.
+    run {
+      guard PairingTrace.helperLine("trace negotiate failed after 120001ms: pairing-failed")
+        == "helper negotiate failed after 120001ms: pairing-failed",
+        PairingTrace.helperLine("trace negotiated after 99000ms") != nil,
+        PairingTrace.helperLine("trace launch mode=trusted pid=1234567 displays=1") != nil,
+        PairingTrace.helperLine("trace code 123456") == nil,
+        PairingTrace.helperLine("trace 123456") == nil,
+        PairingTrace.helperLine("trace n=1234567ms") != nil,
+        PairingTrace.helperLine("trace after 1234567 ms") == nil,
+        PairingTrace.helperLine("trace after 120001ms code 654321") == nil,
+        PairingTrace.helperLine("trace after 120001ms pid=1 x 1234567ms 123456ms7") == nil
+      else { return bad("trace: duration lines") }
+      return true
+    }
+    // Gate S2: after a wake was accepted (`trust seen`) the listener is busy until the session or exit.
+    run {
+      let (m, _, log) = followupHarness()
+      var shown: [UInt32] = [1]
+      m.displayProvider = { shown }
+      m.displayDebounce = 0.05
+      m.startTrustedListener()
+      let live = m.child
+      m.event("trust seen " + String(repeating: "ab", count: 32))
+      shown = [1, 2]
+      m.displaysChanged()
+      pump(0.4)
+      guard m.child === live, log.args.count == 1, m.trustedListening else { return bad("busy: display change killed a handshake") }
+      // The connect finishes: still untouched.
+      m.event("session trusted")
+      pump(0.2)
+      guard m.child === live, log.args.count == 1, m.connected else { return bad("busy: connected session touched") }
+      m.stop()
+      // A mode re-check does not restart a listener in the middle of a handshake either.
+      let (v, _, vlog) = followupHarness()
+      v.viewOnly = false
+      v.skydiveOK = false
+      v.driver = false
+      v.startTrustedListener()
+      let vlive = v.child
+      v.event("trust seen " + String(repeating: "cd", count: 32))
+      v.skydiveOK = true
+      v.driver = true
+      v.accessOK = true
+      v.recheckTrustedMode()
+      guard v.child === vlive, vlog.args.count == 1 else { return bad("busy: mode re-check killed a handshake") }
+      // Control: with no wake the same change restarts the listener.
+      let (c, _, clog) = followupHarness()
+      var cshown: [UInt32] = [1]
+      c.displayProvider = { cshown }
+      c.displayDebounce = 0.05
+      c.startTrustedListener()
+      cshown = [1, 2]
+      c.displaysChanged()
+      pump(0.4)
+      guard clog.args.count == 2 else { return bad("busy: control did not restart") }
+      c.stop()
+      v.stop()
       return true
     }
     return passed

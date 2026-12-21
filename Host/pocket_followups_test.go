@@ -412,7 +412,7 @@ type fakePhone struct {
 
 // startFakePhone plays the native iPhone app: scans (writes hello), answers the offer, opens the
 // data channels, and sends "ready" no earlier than readyAt.
-func startFakePhone(t *testing.T, ctx context.Context, origin string, key []byte, readyAt time.Time) *fakePhone {
+func startFakePhone(t *testing.T, ctx context.Context, origin string, key []byte, readyAt time.Time, repeats ...bool) *fakePhone {
 	phone := &fakePhone{messages: make(chan string, 64)}
 	room := roomForKey(origin, key)
 	pc, err := webrtc.NewPeerConnection(webrtc.Configuration{})
@@ -464,7 +464,7 @@ func startFakePhone(t *testing.T, ctx context.Context, origin string, key []byte
 			return
 		}
 		<-gathered
-		sealed, _ := room.seal("answer", pocketAnswer{Nonce: hex.EncodeToString(nonce), Answer: *pc.LocalDescription(), Native: true})
+		sealed, _ := room.seal("answer", pocketAnswer{Nonce: hex.EncodeToString(nonce), Answer: *pc.LocalDescription(), Native: true, Repeats: len(repeats) > 0 && repeats[0]})
 		if _, err := room.api(ctx, "send", "answer", sealed); err != nil {
 			return
 		}
@@ -599,6 +599,7 @@ func TestTrustWelcomeResentUntilPhoneConfirms(t *testing.T) {
 		"confirmed on the first":  {1, 1, 1},
 		"confirmed on the second": {2, 2, 1},
 	} {
+		tc := tc
 		t.Run(name, func(t *testing.T) {
 			setDurations(t, 20*time.Second, 20*time.Second, 400*time.Millisecond)
 			sink := captureTrace(t)
@@ -608,7 +609,7 @@ func TestTrustWelcomeResentUntilPhoneConfirms(t *testing.T) {
 			room := roomForKey(srv.URL, key)
 			ctx, cancel := context.WithTimeout(context.Background(), 40*time.Second)
 			defer cancel()
-			phone := startFakePhone(t, ctx, srv.URL, key, time.Now())
+			phone := startFakePhone(t, ctx, srv.URL, key, time.Now(), true)
 			approvals := make(chan string)
 			var stored atomic.Int32
 			go func() {

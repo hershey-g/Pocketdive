@@ -227,11 +227,27 @@ func makeCode(_ invitation: String) -> NSImage? {
   var traceSink: ((String) -> Void)?
   private var launchedDisplays: [UInt32] = []
   private var displayTask: Task<Void, Never>?
-  private var forgetting = false
+  /// Where `forgetPending` is kept. Tests pass their own suite.
+  let defaults: UserDefaults
+  static let forgetPendingKey = "forgetPending"
   /// A Keychain delete failed. T is still stored, but the person (or the phone)
-  /// forgot it: no listener may start with it. Cleared only by a delete that
-  /// worked, or by a new T replacing it.
-  private(set) var forgetPending = false
+  /// forgot it: no listener may start with it. Kept in UserDefaults so a quit
+  /// and relaunch does not forget it. Cleared only by a delete that worked, or
+  /// by a new T replacing it. A launch retries the delete (`resumePendingForget`).
+  private(set) var forgetPending: Bool {
+    didSet { defaults.set(forgetPending, forKey: Self.forgetPendingKey) }
+  }
+  /// A wake was accepted (`trust seen`) and the handshake may still be under
+  /// way. Until then or until the trusted window (40 s on the phone, plus
+  /// slack) has passed, the listener is not idle and is never restarted.
+  private var trustedBusyUntil = Date.distantPast
+  static let trustedBusyWindow: TimeInterval = 45
+  /// The trusted listener is up and nothing is connecting to it.
+  var trustedIdle: Bool { trustedListening && !connected && Date() >= trustedBusyUntil }
+  init(defaults: UserDefaults = .standard) {
+    self.defaults = defaults
+    forgetPending = defaults.bool(forKey: Self.forgetPendingKey)
+  }
   /// How many empty-display looks the wait makes before it gives up. A later
   /// display change starts it again.
   var displayRetryCap = 600
@@ -256,7 +272,7 @@ func makeCode(_ invitation: String) -> NSImage? {
   /// Everything except permissions: nothing else runs and nobody is mid-pairing.
   var shouldListenTrusted: Bool {
     child == nil && !trustedListening && !pocket && !browser && !running && !connected && !privateMode
-      && !remote && !screenLocked && !installingMic && !quitting && !forgetting && !forgetPending && qr == nil && hasTrustedIPhone
+      && !remote && !screenLocked && !installingMic && !quitting && !forgetPending && qr == nil && hasTrustedIPhone
   }
   var webReady = false
   func refresh() {
@@ -425,27 +441,29 @@ func makeCode(_ invitation: String) -> NSImage? {
   }
   /// Forget this iPhone. Any helper that holds or may hold T goes first (the
   /// listener, a trusted session, a code-paired session whose phone may still
-  /// resume with T). Then the phone is told, best effort, and T is deleted
-  /// whatever the network said. A delete that fails keeps the row and says so.
+  /// resume with T). Then T is deleted at once, before anything slow: a quit or
+  /// crash during the notice cannot bring it back, and a new pairing that
+  /// finishes meanwhile is never touched, because nothing is deleted afterwards.
+  /// Last, the phone is told, best effort, with the T captured here. The notice
+  /// is sent even when the delete failed (the person did forget it); a delete
+  /// that fails keeps the row, says so and blocks every listener start.
   func forgetTrustedIPhone() {
-    guard !forgetting else { return }
     trace("forget requested")
     let trust = trustStore.load()
     if trustedListening || pocket { stop("forget") }
     candidateTrust = nil
-    let sealer = forgetSealer ?? (testMode ? nil : sealForgetWithHelper)
-    guard let sealer, let trust else {
-      finishForget()
-      return
-    }
-    forgetting = true
+    finishForget()
+    guard let trust, let sealer = forgetSealer ?? (testMode ? nil : sealForgetWithHelper) else { return }
     Task { @MainActor [weak self] in
       let sealed = await sealer(trust)
-      guard let self else { return }
-      self.trace("forget notice sealed=\(sealed)")
-      self.forgetting = false
-      self.finishForget()
+      self?.trace("forget notice sealed=\(sealed)")
     }
+  }
+  /// A forget that failed to delete is retried at launch.
+  func resumePendingForget() {
+    guard forgetPending else { return }
+    trace("forget pending at launch")
+    finishForget()
   }
   /// Deletes T. Only a delete that worked clears the row and the notice.
   private func finishForget() {
@@ -491,6 +509,8 @@ func makeCode(_ invitation: String) -> NSImage? {
         // below, one that is connected or gone is not touched.
         if self.trustedListening {
           if self.connected { return }
+          // A wake was accepted and the phone is still connecting: wait it out.
+          if !self.trustedIdle { continue }
           let now = self.displayList()
           // None right now: keep the listener we have and look again.
           if now.isEmpty {
@@ -520,7 +540,7 @@ func makeCode(_ invitation: String) -> NSImage? {
   /// goes back to full mode once voice is ready. Never touches a connected
   /// session or a view-only choice the person made.
   func recheckTrustedMode() {
-    guard trustedListening, !connected, trustedForcedViewOnly else { return }
+    guard trustedIdle, trustedForcedViewOnly else { return }
     if !testMode { refresh() }
     guard screenOK, skydiveOK, driver, !autoListen || accessOK else { return }
     trace("voice is ready, restarting the listener in full mode")
@@ -790,6 +810,7 @@ func makeCode(_ invitation: String) -> NSImage? {
     pocket = false
     trustedListening = false
     pairedHoldsTrust = false
+    trustedBusyUntil = .distantPast
     candidateTrust = nil
     if trustedForcedViewOnly { viewOnly = false; trustedForcedViewOnly = false }
     let p = child
@@ -1085,6 +1106,7 @@ func makeCode(_ invitation: String) -> NSImage? {
       Model.validDigest(digest)
     {
       lastSeen = digest
+      if trustedListening { trustedBusyUntil = Date().addingTimeInterval(Model.trustedBusyWindow) }
     }
   }
   private func revokeTrust() {
@@ -1306,6 +1328,7 @@ func makeCode(_ invitation: String) -> NSImage? {
     RemotePair.listen(model)
     // A paired iPhone can connect with nobody at the Mac, so wait for it from launch.
     model.screenLocked = Self.sessionLocked()
+    model.resumePendingForget()
     model.startTrustedListener()
 
     // Open at login never starts an unattended private listener.
