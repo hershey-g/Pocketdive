@@ -316,3 +316,96 @@ enum MenuTrust {
     return String(trimmed[marker.upperBound...])
   }
 }
+
+// MARK: - Pairing survives leaving the app
+
+/// Where a pairing stands, as far as the app lifecycle cares. No UIKit, so it compiles in tests.
+enum MenuPairingPhase: Equatable { case idle, connecting, verifying, approved, failed }
+
+enum MenuScene: Equatable { case active, inactive, background }
+
+/// What the scene handler does when the app changes scene.
+struct MenuScenePlan: Equatable {
+  /// The privacy cover (everything that is not active).
+  var coverScreen: Bool
+  /// Camera, mic and voice stop (everything that is not active).
+  var stopCapture: Bool
+  /// link.close()
+  var closeLink: Bool
+  /// menu?.suspend()
+  var suspendViewer: Bool
+  /// A UIApplication background task is held.
+  var holdBackgroundTask: Bool
+}
+
+enum MenuPairingLifecycle {
+  static let lostWhileAwayMessage =
+    "Pocketdive closed before the code was entered. Paste the link or scan the QR again."
+  static let verifyHint =
+    "Type this code on your Mac. You can switch apps, Pocketdive stays connected."
+
+  static func plan(scene: MenuScene, pairing: MenuPairingPhase) -> MenuScenePlan {
+    let away = scene != .active
+    let pairingInFlight = pairing == .connecting || pairing == .verifying
+    // Only a full background ends things, and only when no pairing is waiting for the code.
+    let end = scene == .background && !pairingInFlight
+    return MenuScenePlan(
+      coverScreen: away, stopCapture: away,
+      closeLink: end, suspendViewer: end,
+      holdBackgroundTask: scene == .background && pairingInFlight)
+  }
+
+  /// What the screen says when the pairing connection is lost. `wasAway`: the app left the
+  /// foreground at some point since the pairing started.
+  static func lossMessage(pairing: MenuPairingPhase, wasAway: Bool, error: MenuPairError?) -> String? {
+    if wasAway, pairing == .connecting || pairing == .verifying {
+      switch error {
+      case nil, .expired?, .unavailable?: return lostWhileAwayMessage
+      default: break
+      }
+    }
+    return error?.errorDescription
+  }
+}
+
+/// Holds one background task for the whole pairing, ends it exactly once.
+final class MenuBackgroundHold {
+  private let begin: (_ onExpiry: @escaping () -> Void) -> Int?
+  private let end: (Int) -> Void
+  private var token: Int?
+  /// Bumps with every begin so an expiry from an older task cannot end a newer one.
+  private var generation = 0
+  /// True while a pairing is in flight, so an ended or refused task is not retried on repeats.
+  private var inFlight = false
+  var isHolding: Bool { token != nil }
+
+  init(begin: @escaping (_ onExpiry: @escaping () -> Void) -> Int?, end: @escaping (Int) -> Void) {
+    self.begin = begin
+    self.end = end
+  }
+
+  func pairing(_ phase: MenuPairingPhase) {
+    switch phase {
+    case .connecting, .verifying:
+      guard !inFlight else { return }
+      inFlight = true
+      generation += 1
+      let mine = generation
+      token = begin { [weak self] in self?.expired(mine) }
+    case .approved, .failed, .idle:
+      inFlight = false
+      release()
+    }
+  }
+
+  private func expired(_ mine: Int) {
+    guard mine == generation else { return }
+    release()
+  }
+
+  private func release() {
+    guard let t = token else { return }
+    token = nil
+    end(t)
+  }
+}

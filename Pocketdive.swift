@@ -70,16 +70,19 @@ struct Home: View {
         #if DEBUG
           print("[menu] scene", phase)
         #endif
-        privacy = phase != .active
-        if phase != .active {
+        let scene: MenuScene = phase == .active ? .active : phase == .background ? .background : .inactive
+        let plan = MenuPairingLifecycle.plan(scene: scene, pairing: menu?.pairingPhase ?? .idle)
+        privacy = plan.coverScreen
+        if plan.stopCapture {
           link.mute()
           menu?.stopTalking()
           menu?.endCamera(notice: nil, tellMac: true)
         }
-        if phase == .background {
-          link.close()
-          menu?.suspend()
-        } else if phase == .active {
+        // A pairing waiting for its code stays connected (the viewer holds a background task).
+        if plan.holdBackgroundTask { menu?.noteAway() }
+        if plan.closeLink { link.close() }
+        if plan.suspendViewer { menu?.suspend() }
+        if phase == .active {
           trusted = Vault.hasTrusted()
           restoreMenu()
           menu?.resume()

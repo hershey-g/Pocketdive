@@ -24,7 +24,9 @@ final class MenuViewer: NSObject, ObservableObject, WKNavigationDelegate {
     case connecting, verify(String), approved, reconnecting, waiting, failed(String)
   }
 
-  @Published private(set) var phase = Phase.connecting
+  @Published private(set) var phase = Phase.connecting {
+    didSet { syncHold() }
+  }
   /// Paused: screen, mic and camera are off, but the Mac keeps the session
   /// and the reconnect key stays saved, so Resume needs no new scan.
   @Published private(set) var paused = UserDefaults.standard.bool(forKey: MenuViewer.pausedKey)
@@ -70,7 +72,18 @@ final class MenuViewer: NSObject, ObservableObject, WKNavigationDelegate {
   private var reconnectUntil: ContinuousClock.Instant?
   private var failures = 0
   private var active = false
-  private var closed = false
+  private var closed = false {
+    didSet { syncHold() }
+  }
+  /// The app left the foreground at some point while this pairing was in flight.
+  private var awayDuringPairing = false
+  /// One background task for the whole pairing (connecting until the Mac approves or it fails).
+  private let hold = MenuBackgroundHold(
+    begin: { onExpiry in
+      let id = UIApplication.shared.beginBackgroundTask(withName: "PocketdivePairing") { onExpiry() }
+      return id == .invalid ? nil : id.rawValue
+    },
+    end: { UIApplication.shared.endBackgroundTask(UIBackgroundTaskIdentifier(rawValue: $0)) })
   /// This session began from the saved trusted invite, so its first recovery key is T itself.
   private let beganTrusted: Bool
   /// The trusted invite's link, in memory only while this session needs it. Never logged.
@@ -121,6 +134,27 @@ final class MenuViewer: NSObject, ObservableObject, WKNavigationDelegate {
   /// How long a reconnect keeps trying. A trusted wake that never gets an answer gives up sooner
   /// and says the Mac isn't reachable.
   private var reconnectWindow: Int { beganTrusted && !everApproved ? 40 : 120 }
+
+  /// Where the pairing stands, for the scene handler and the background task. Only a first
+  /// pairing counts (connecting, digits on screen); a resume or an approved session is idle or approved.
+  var pairingPhase: MenuPairingPhase {
+    if closed { return .idle }
+    switch phase {
+    case .connecting: return active && recovery == nil ? .connecting : .idle
+    case .verify: return active ? .verifying : .idle
+    case .approved: return .approved
+    case .failed: return .failed
+    case .reconnecting, .waiting: return .idle
+    }
+  }
+
+  private func syncHold() { hold.pairing(pairingPhase) }
+
+  /// The app left the foreground. Remember it if a pairing was waiting for its code.
+  func noteAway() {
+    let p = pairingPhase
+    if p == .connecting || p == .verifying { awayDuringPairing = true }
+  }
 
   /// True once the Mac approved this phone, so it can reconnect without a scan.
   var canPause: Bool { recovery != nil && !closed }
@@ -389,8 +423,9 @@ final class MenuViewer: NSObject, ObservableObject, WKNavigationDelegate {
           menuTrace("join failed: \(String(describing: error))")
         #endif
         guard !Task.isCancelled else { return }
-        self?.interrupted((error as? MenuPairError)?.errorDescription ??
-          "Could not connect to the Mac. Scan a fresh QR.")
+        let known = error as? MenuPairError
+        self?.interrupted(known?.errorDescription ?? "Could not connect to the Mac. Scan a fresh QR.",
+          lost: true, error: known)
       }
     }
   }
@@ -418,7 +453,7 @@ final class MenuViewer: NSObject, ObservableObject, WKNavigationDelegate {
   }
 
   func webViewWebContentProcessDidTerminate(_ webView: WKWebView) {
-    if webView === self.webView { interrupted("The screen viewer closed. Scan a fresh QR.") }
+    if webView === self.webView { interrupted("The screen viewer closed. Scan a fresh QR.", lost: true) }
   }
 
   private func receive(_ kind: String, _ value: String?) {
@@ -509,19 +544,26 @@ final class MenuViewer: NSObject, ObservableObject, WKNavigationDelegate {
         if case .verify = phase {
           fail("The Mac didn’t approve this session. Scan a fresh QR and check the six digits.")
         } else {
-          interrupted("The connection ended before approval. Scan a fresh QR.")
+          interrupted("The connection ended before approval. Scan a fresh QR.", lost: true)
         }
       }
     default: break
     }
   }
 
-  private func interrupted(_ message: String) {
+  /// `lost`: the connection itself went away (not a deadline or a Mac decision). While the app was
+  /// away during pairing, that says so instead of blaming an expired code.
+  private func interrupted(_ message: String, lost: Bool = false, error: MenuPairError? = nil) {
     #if DEBUG
       menuTrace("interrupted: \(message) failures=\(self.failures)")
     #endif
     guard active, !closed else { return }
-    guard recovery != nil else { return fail(message) }
+    guard recovery != nil else {
+      guard lost else { return fail(message) }
+      let said = MenuPairingLifecycle.lossMessage(
+        pairing: pairingPhase, wasAway: awayDuringPairing, error: error)
+      return fail(said ?? message)
+    }
     if reconnectUntil == nil { reconnectUntil = .now + .seconds(reconnectWindow) }
     failures += 1
     reconnect()
@@ -1211,6 +1253,7 @@ struct MenuScreen: View {
         Text(code).font(.system(.largeTitle, design: .monospaced, weight: .bold))
           .accessibilityLabel(code.map(String.init).joined(separator: " "))
           .privacySensitive()
+        Text(MenuPairingLifecycle.verifyHint).font(.footnote).foregroundStyle(.secondary)
       case .approved:
         ProgressView("Waiting for the first screen…")
       case .reconnecting:
