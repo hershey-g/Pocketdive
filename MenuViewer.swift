@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: GPL-3.0-only
 import AVFAudio
 import AVFoundation
+import LocalAuthentication
 import SwiftUI
 import WebKit
 
@@ -75,7 +76,13 @@ final class MenuViewer: NSObject, ObservableObject, WKNavigationDelegate {
   /// The trusted invite's link, in memory only while this session needs it. Never logged.
   private var trustedLink: String?
   private var everApproved = false
-  private var trustedConfirmed = false
+  /// The trust key this session already holds (saved, or the same Mac's saved one). Nil if none or the save failed.
+  private var savedTrustKey: String?
+  /// The key whose Replace question was answered Keep on this session.
+  private var declinedTrust: String?
+  /// The key a confirmed Replace is saving right now (Face ID read, then the save). The Mac repeats
+  /// its welcome meanwhile, and that must not raise the question again.
+  private var replacingKey: String?
   /// True once the current connection is a resume. The trusted confirmation is first-connection only.
   private var connectionResumed = false
   /// Bumped whenever the connection changes (suspend, reconnect, interruption, close).
@@ -222,22 +229,27 @@ final class MenuViewer: NSObject, ObservableObject, WKNavigationDelegate {
         let invite = try await MenuSignaling(invite: recovery).wake()
         try Task.checkCancellation()
         self?.begin(invite, resuming: true)
-      } catch MenuPairError.ended {
-        if !Task.isCancelled { self?.mailboxEnded(recovery) }
+      } catch MenuPairError.ended(let close) {
+        if !Task.isCancelled { self?.mailboxEnded(recovery, close: close) }
       } catch {
         if !Task.isCancelled { self?.interrupted("Could not reconnect.") }
       }
     }
   }
 
-  /// The wake saw close=end. On the trusted mailbox that means the Mac forgot this phone.
-  private func mailboxEnded(_ mailbox: MenuInvite) {
-    if let trustedLink, mailbox.link == trustedLink {
+  /// The wake saw close=end or close=forgot. On the trusted mailbox that means the Mac forgot this phone.
+  private func mailboxEnded(_ mailbox: MenuInvite, close: String) {
+    let onTrusted = trustedLink.map { mailbox.link == $0 } ?? false
+    let handling = MenuTrust.handleClose(close, mailboxIsTrusted: onTrusted)
+    if handling.deleteTrusted {
       Vault.clearTrusted()
       canReconnect = false
+    }
+    if let message = handling.message {
       // Fail first: close() compares against T and must never revoke the T mailbox.
-      fail(MenuTrust.forgottenMessage)
-      self.trustedLink = nil
+      fail(message)
+      trustedLink = nil
+      savedTrustKey = nil
       return
     }
     fail(macEndedMessage)
@@ -250,16 +262,29 @@ final class MenuViewer: NSObject, ObservableObject, WKNavigationDelegate {
   }
 
   /// First, code-approved connection only: keep the Mac's trust key so the next connect is one tap.
+  /// The Mac may repeat the welcome, so a key already held is only acknowledged again.
   private func storeTrust(_ value: String?) {
-    guard !beganTrusted, let recovery,
-      MenuTrust.shouldStore(welcomeTrust: value, alreadySaved: trustedLink != nil),
-      let value, let trusted = MenuTrust.invite(trust: value, origin: recovery.origin)
+    guard !beganTrusted, let recovery else { return }
+    switch MenuTrust.onWelcome(trust: value, resumed: connectionResumed, savedKey: savedTrustKey) {
+    case .ignore: return
+    case .resendAck:
+      confirmTrusted(saved: true)
+      return
+    case .save: break
+    }
+    guard let value, MenuTrust.shouldStore(welcomeTrust: value, alreadySaved: false),
+      let trusted = MenuTrust.invite(trust: value, origin: recovery.origin)
+    else { return }
+    // A Replace question is already open, or was answered Keep, for this key: do not ask again.
+    guard MenuTrust.shouldAskReplace(
+      welcomeKey: value, questionOpen: pendingTrust != nil, replacingKey: replacingKey, declinedKey: declinedTrust)
     else { return }
     if Vault.hasTrusted() {
       if !MenuTrust.needsReplaceConfirmation(savedID: Vault.trustedID() ?? "?", newID: trusted.id) {
         // The same Mac again: its saved key already works, nothing to write. Still confirm, so
         // the Mac saves the same key again.
         trustedLink = trusted.link
+        savedTrustKey = value
         canReconnect = true
         confirmTrusted(saved: true)
       } else {
@@ -272,20 +297,22 @@ final class MenuViewer: NSObject, ObservableObject, WKNavigationDelegate {
     persistTrust(trusted)
   }
 
-  /// One `{"type":"trusted"}` on this session, only after the key is held on the phone.
+  /// `{"type":"trusted"}` after the key is held on the phone, and again for each repeated welcome
+  /// (the page caps the resends). Never after a failed save or on a resume.
   private func confirmTrusted(saved: Bool) {
     guard MenuTrust.shouldSendTrusted(welcomeCarriedTrust: true, resumed: connectionResumed, saved: saved),
-      !closed, !trustedConfirmed
+      !closed
     else { return }
-    trustedConfirmed = true
     webView?.evaluateJavaScript("confirmTrusted()", completionHandler: nil)
   }
 
   @discardableResult
-  private func persistTrust(_ trusted: MenuInvite) -> Bool {
+  private func persistTrust(_ trusted: MenuInvite, context: LAContext? = nil) -> Bool {
     do {
-      try Vault.saveTrusted(trusted)
+      try Vault.saveTrusted(trusted, context: context)
       trustedLink = trusted.link
+      savedTrustKey = trusted.link.components(separatedBy: "#pocket=").last
+      pendingTrust = nil
       canReconnect = true
       confirmTrusted(saved: true)
       return true
@@ -304,6 +331,8 @@ final class MenuViewer: NSObject, ObservableObject, WKNavigationDelegate {
   func replaceTrust() {
     guard let trusted = pendingTrust else { return }
     pendingTrust = nil
+    let key = trusted.link.components(separatedBy: "#pocket=").last
+    replacingKey = key
     let generation = pendingGeneration
     func stillValid(_ viewer: MenuViewer) -> Bool {
       MenuTrust.replaceStillValid(
@@ -311,7 +340,11 @@ final class MenuViewer: NSObject, ObservableObject, WKNavigationDelegate {
         closed: viewer.closed, resumed: viewer.connectionResumed)
     }
     Task { @MainActor [weak self] in
-      let result = await Task.detached { Vault.readTrusted(reason: "Replace your trusted Mac") }.value
+      // The key is held (savedTrustKey) or the Replace is over, so repeat welcomes are handled normally again.
+      defer { if self?.replacingKey == key { self?.replacingKey = nil } }
+      // One authenticated context for the read and the swap's rename, so Face ID is asked once.
+      let context = LAContext()
+      let result = await Task.detached { Vault.readTrusted(reason: "Replace your trusted Mac", context: context) }.value
       var old: MenuInvite?
       switch result {
       case .cancelled: return
@@ -320,12 +353,15 @@ final class MenuViewer: NSObject, ObservableObject, WKNavigationDelegate {
       }
       // Face ID can take a while. Check again that nothing changed under us.
       guard let self, stillValid(self) else { return }
-      guard self.persistTrust(trusted) else { return }
+      guard self.persistTrust(trusted, context: context) else { return }
       if let old, old.id != trusted.id { await MenuSignaling(invite: old).revoke() }
     }
   }
 
-  func keepTrust() { pendingTrust = nil }
+  func keepTrust() {
+    declinedTrust = pendingTrust?.link.components(separatedBy: "#pocket=").last
+    pendingTrust = nil
+  }
 
   func webView(_ webView: WKWebView, decidePolicyFor action: WKNavigationAction) async
     -> WKNavigationActionPolicy
@@ -394,8 +430,8 @@ final class MenuViewer: NSObject, ObservableObject, WKNavigationDelegate {
     case ("verify", .connecting):
       guard let value, value.range(of: "^[0-9]{6}$", options: .regularExpression) != nil else { return }
       phase = .verify(value)
-      // The Mac waits one minute for the digits.
-      arm(70, "The code wasn’t entered on your Mac in time. Scan the new QR.")
+      // The Mac waits 90 s from `verify phone`; stay up a little longer so its own answer wins.
+      arm(MenuTrust.digitWaitSeconds, "The code wasn’t entered on your Mac in time. Scan the new QR.")
     case ("approved", .verify), ("approved", .reconnecting):
       let updated = value.flatMap { invite?.rekey($0) }
       if recovery != nil && updated == nil {

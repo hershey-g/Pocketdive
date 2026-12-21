@@ -45,6 +45,37 @@ func TestAnswerDeclaresNativeOnlyWhenSealed(t *testing.T) {
 	}
 }
 
+func TestAnswerDeclaresRepeatsOnlyWhenSealed(t *testing.T) {
+	room, _ := newPocketRoom(true)
+	for name, tc := range map[string]struct {
+		extra map[string]any
+		want  bool
+	}{
+		"repeats true":       {map[string]any{"native": true, "repeats": true}, true},
+		"absent (build 8)":   {map[string]any{"native": true}, false},
+		"repeats false":      {map[string]any{"native": true, "repeats": false}, false},
+		"browser (no field)": {nil, false},
+	} {
+		value := map[string]any{"nonce": "n", "answer": map[string]any{"type": "answer", "sdp": "v=0"}}
+		for k, v := range tc.extra {
+			value[k] = v
+		}
+		box, err := room.seal("answer", value)
+		if err != nil {
+			t.Fatal(err)
+		}
+		var got pocketAnswer
+		if err := room.open("answer", box, &got); err != nil || got.Repeats != tc.want || got.Nonce != "n" {
+			t.Errorf("%s: err=%v repeats=%v want %v", name, err, got.Repeats, tc.want)
+		}
+		// The same decode feeds room.repeats in negotiate (r.repeats = answer.Repeats).
+		room.repeats = got.Repeats
+		if room.repeats != tc.want {
+			t.Errorf("%s: room.repeats=%v want %v", name, room.repeats, tc.want)
+		}
+	}
+}
+
 func TestTrustedConfirmationMessage(t *testing.T) {
 	if !isTrustedMessage(`{"type":"trusted"}`) || !isTrustedMessage(`{ "type" : "trusted" }`) {
 		t.Fatal("confirmation rejected")
@@ -124,10 +155,10 @@ func TestBackoffPersistsAndDoublesOnErrors(t *testing.T) {
 	if p := r.nextPause(false); p != 12*time.Second {
 		t.Fatalf("long schedule lost: %v", p)
 	}
-	// Errors (offline, 429) double, up to a minute, and stay doubled until a poll works.
+	// Errors (offline, 429) double, up to 30 s (under the phone's 40 s trusted wake window), and stay doubled until a poll works.
 	r = &pocketRecovery{began: time.Now()}
 	var last time.Duration
-	for i, want := range []time.Duration{1600 * time.Millisecond, 3200 * time.Millisecond, 6400 * time.Millisecond} {
+	for i, want := range []time.Duration{1600 * time.Millisecond, 3200 * time.Millisecond, 6400 * time.Millisecond, 12800 * time.Millisecond, 25600 * time.Millisecond} {
 		if last = r.nextPause(true); last != want {
 			t.Fatalf("error %d: %v want %v", i, last, want)
 		}
@@ -135,8 +166,8 @@ func TestBackoffPersistsAndDoublesOnErrors(t *testing.T) {
 	for i := 0; i < 10; i++ {
 		last = r.nextPause(true)
 	}
-	if last != time.Minute {
-		t.Fatalf("not capped: %v", last)
+	if last != 30*time.Second {
+		t.Fatalf("not capped at 30 s: %v", last)
 	}
 	if p := r.nextPause(false); p != 800*time.Millisecond {
 		t.Fatalf("did not recover after a good poll: %v", p)

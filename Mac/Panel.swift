@@ -13,6 +13,7 @@ struct Panel: View {
   @State private var advanced = false
   @State private var terms = false
   @State private var accessHelp = false
+  @FocusState private var codeFocused: Bool
 
   var body: some View {
     ViewThatFits(in: .vertical) {
@@ -152,6 +153,10 @@ struct Panel: View {
       TextField("6-digit code", text: $m.phoneDigits)
         .font(.system(size: 24, weight: .medium, design: .monospaced))
         .multilineTextAlignment(.center).textFieldStyle(.roundedBorder)
+        .focused($codeFocused)
+        // The digits go straight into the field, also from a remote-desktop keyboard.
+        .onAppear { codeFocused = true }
+        .onChange(of: m.codeFocus) { _, _ in codeFocused = true }
         .onChange(of: m.phoneDigits) { _, digits in
           let cleaned = String(digits.filter { $0.isASCII && $0.isNumber }.prefix(6))
           if digits != cleaned { m.phoneDigits = cleaned }

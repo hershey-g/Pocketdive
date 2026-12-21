@@ -51,11 +51,26 @@ function send(value) {
   }
 }
 
-// Tell the Mac the trusted key is saved on this phone. Once, first connection only.
-let trustedSent = false
+// Tell the Mac the trusted key is saved on this phone. First connection only. Swift calls this
+// after the save and again when the Mac repeats the welcome (it resends up to 3 times), so the
+// page allows the first send plus 3 resends. Duplicates are harmless on the Mac.
+// The page never keeps the trust key past the welcome. A short fingerprint is enough to spot a
+// repeat of it; Swift still checks the full key it is handed.
+let trustedSent = 0, welcomeTag = null
+function trustTag(text) {
+  let a = 0xdeadbeef, b = 0x41c6ce57
+  for (let i = 0; i < text.length; i++) {
+    const c = text.charCodeAt(i)
+    a = Math.imul(a ^ c, 2654435761)
+    b = Math.imul(b ^ c, 1597334677)
+  }
+  a = Math.imul(a ^ (a >>> 16), 2246822507) ^ Math.imul(b ^ (b >>> 13), 3266489909)
+  b = Math.imul(b ^ (b >>> 16), 2246822507) ^ Math.imul(a ^ (a >>> 13), 3266489909)
+  return (b >>> 0) + ":" + (a >>> 0)
+}
 function confirmTrusted() {
-  if (closed || !approved || resuming || trustedSent || channels.pocketdive?.readyState !== "open") return
-  trustedSent = true
+  if (closed || !approved || resuming || trustedSent >= 4 || channels.pocketdive?.readyState !== "open") return
+  trustedSent += 1
   send(JSON.stringify({ type: "trusted" }))
 }
 
@@ -110,7 +125,14 @@ function controlMessage({ data }) {
     }))
     report("approved", typeof message.resume === "string" ? message.resume : null)
     // Only the first, code-approved connection carries a trust key. Swift validates it.
-    if (!resuming && typeof message.trust === "string") report("trust", message.trust)
+    if (!resuming && typeof message.trust === "string") {
+      welcomeTag = trustTag(message.trust)
+      report("trust", message.trust)
+    }
+  } else if (approved && !resuming && message?.type === "welcome" && welcomeTag !== null &&
+      typeof message.trust === "string" && trustTag(message.trust) === welcomeTag && message.count === displays) {
+    // The Mac repeats the welcome until it hears back. Swift acknowledges the same key again.
+    report("trust", message.trust)
   } else if (approved && voice && message?.type === "skydive" &&
       ["listening", "stopped", "unknown"].includes(message.state) &&
       (message.id === undefined || message.id === "" || /^[1-9][0-9]{0,9}$/.test(message.id))) {

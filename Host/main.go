@@ -4,6 +4,7 @@ package main
 
 import (
 	"bytes"
+	"context"
 	"crypto/ecdsa"
 	"crypto/elliptic"
 	"crypto/rand"
@@ -113,7 +114,28 @@ func main() {
 	local := flag.Bool("local-pair", false, "Use the localhost signaling endpoint in demo mode only")
 	displays := flag.String("displays", "0", "Approved display IDs from the Mac menu")
 	trusted := flag.Bool("trusted", false, "With -pocket: wait for the trusted iPhone (key arrives on stdin)")
+	forget := flag.Bool("forget", false, "One-shot: tell the trusted iPhone this Mac forgot it (key arrives on stdin)")
 	flag.Parse()
+	if *forget {
+		ctx, cancel := context.WithTimeout(context.Background(), 8*time.Second)
+		err := runForget(ctx, os.Stdin, pocketOrigin(*demo && *local))
+		cancel()
+		if err != nil {
+			// -forget never runs with -panel, so emit prints nothing here: the
+			// exit status is the whole answer, and the Mac reads only that.
+			emit("error", "forget")
+			os.Exit(1)
+		}
+		return
+	}
+	mode := "remote"
+	switch {
+	case *pocket && *trusted:
+		mode = "trusted"
+	case *pocket:
+		mode = "pocket"
+	}
+	trace("launch mode=%s pid=%d displays=%d", mode, os.Getpid(), strings.Count(*displays, ",")+1)
 	if !trustedFlagsOK(*pocket, *trusted) {
 		fmt.Fprintln(os.Stderr, "-trusted requires -pocket")
 		os.Exit(2)

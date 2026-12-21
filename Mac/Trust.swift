@@ -7,7 +7,9 @@ import Security
 protocol TrustStore: AnyObject {
   func load() -> String?
   func save(_ trust: String)
-  func clear()
+  /// Deletes the key. True only when it is really gone (or was never there).
+  /// A false answer means the key may still be stored and must not look forgotten.
+  func clear() -> Bool
 }
 
 /// The login Keychain. T is never logged, shown or written anywhere else.
@@ -73,12 +75,24 @@ final class KeychainTrustStore: TrustStore {
     }
   }
 
-  func clear() {
+  /// Only a deleted item or no item at all means the key is gone. Anything else
+  /// (a locked Keychain, a denied prompt) leaves it stored.
+  static func deleteSucceeded(_ status: OSStatus) -> Bool {
+    status == errSecSuccess || status == errSecItemNotFound
+  }
+
+  @discardableResult func clear() -> Bool {
     lock.lock()
     defer { lock.unlock() }
-    SecItemDelete(match as CFDictionary)
+    let status = SecItemDelete(match as CFDictionary)
+    guard Self.deleteSucceeded(status) else {
+      // Still stored, as far as we know. Read it again next time.
+      loaded = false
+      return false
+    }
     cached = nil
     loaded = true
+    return true
   }
 }
 

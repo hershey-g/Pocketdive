@@ -22,6 +22,17 @@ import (
 	"github.com/pion/webrtc/v4"
 )
 
+// pairingBudget covers waiting for a scan and the WebRTC handshake (the QR's
+// life). verifyWindow is a separate, fresh window for the six digits: it
+// starts when the phone joins (`verify phone`), however long the QR was shown.
+// trustResendEvery is how often the welcome that carries T is repeated until
+// the phone confirms it saved T (at most trustResendMax times).
+var pairingBudget = 2 * time.Minute
+var verifyWindow = 90 * time.Second
+var trustResendEvery = 3 * time.Second
+
+const trustResendMax = 3
+
 const pictureChunk = 12 * 1024
 const maxDisplayJPEG = 2 * 1024 * 1024
 
@@ -89,6 +100,7 @@ func runPocket(demo, local bool, displays string, viewOnly, syncVoice bool) erro
 				return nil
 			}
 			if err != nil {
+				trace("recovery ended: %s", errKind(err))
 				return nil
 			}
 		}
@@ -120,6 +132,7 @@ func runPocket(demo, local bool, displays string, viewOnly, syncVoice bool) erro
 		// helper too, so a phone that lost the rotating key can still reconnect.
 		stored := func() {
 			emit("trust", "stored")
+			trace("trust stored")
 			if recovery != nil {
 				attachTrust(recovery, pocketOrigin(local), trustNow())
 				recovery.onSeen = func(digest string) { emit("trust", "seen "+digest) }
@@ -133,9 +146,13 @@ func runPocket(demo, local bool, displays string, viewOnly, syncVoice bool) erro
 			revokeFlush(emit)("trust", "revoked")
 			return nil
 		}
+		if errors.Is(err, errTrustForgot) {
+			return nil
+		}
 		if ctx.Err() != nil {
 			return nil
 		}
+		trace("attempt ended: %s", errKind(err))
 		if started && errors.Is(err, errRejoin) {
 			// This attempt's room expired or ICE failed. A fresh phone
 			// request uses an independent key, never the original QR.
@@ -220,23 +237,28 @@ func connectPocket(parent context.Context, room *pocketRoom, qr, secret string, 
 		})
 		return nil
 	}
-	timeout, failed := 2*time.Minute, pairingFailed
+	timeout, failed := pairingBudget, pairingFailed
 	if qr == "" {
 		timeout, failed = 25*time.Second, errRejoin
 	}
+	began := time.Now()
 	pairing, expire := context.WithTimeout(ctx, timeout)
 	defer expire()
+	trace("pairing begin fresh=%t", qr != "")
 	pc, err := room.negotiate(pairing, qr, bind, demo && os.Getenv("POCKETDIVE_TEST_TURN_ONLY") == "1")
 	if err != nil {
+		trace("negotiate failed after %dms: %s", time.Since(began).Milliseconds(), errKind(err))
 		go room.end()
 		return failed
 	}
+	trace("negotiated after %dms", time.Since(began).Milliseconds())
 	defer pc.Close()
 	go room.end()
 	for i := 0; i < 2; i++ {
 		select {
 		case <-ready:
 		case <-pairing.Done():
+			trace("channels not open after %dms", time.Since(began).Milliseconds())
 			return failed
 		}
 	}
@@ -248,15 +270,22 @@ func connectPocket(parent context.Context, room *pocketRoom, qr, secret string, 
 			return pairingFailed
 		}
 	case <-pairing.Done():
+		trace("phone never said ready after %dms", time.Since(began).Milliseconds())
 		return failed
 	}
 	if qr != "" {
-		if err := verifyPhone(pairing, channel.SendText, approvals, packets, photos); err != nil {
+		// The digits get their own window (verifyWindow), counted from the
+		// moment the phone joined, not from when the QR was minted.
+		verifying := time.Now()
+		if err := verifyPhone(ctx, channel.SendText, approvals, packets, photos); err != nil {
+			trace("verify failed after %dms", time.Since(verifying).Milliseconds())
 			_ = channel.SendText("ended")
 			return pairingFailed
 		}
+		trace("verify ok after %dms", time.Since(verifying).Milliseconds())
 	}
 	if err := onReady(ctx); err != nil {
+		trace("not armed: %s", errKind(err))
 		return err
 	}
 	welcome := ""
@@ -275,7 +304,7 @@ func connectPocket(parent context.Context, room *pocketRoom, qr, secret string, 
 			}
 		}
 	}
-	err = servePocket(ctx, cancel, demo, viewOnly, ids, channel, pictures, packets, photos, secret, welcome, voice, confirmed, stored)
+	err = servePocket(ctx, cancel, demo, viewOnly, ids, channel, pictures, packets, photos, secret, welcome, voice, confirmed, stored, room.repeats)
 	cancel()
 	if !errors.Is(err, transportLost) || parent.Err() != nil {
 		// Tell Safari that an intentional stop must not start a recovery.
@@ -299,19 +328,33 @@ func verifyPhone(ctx context.Context, send func(string) error, approvals <-chan 
 	}
 	code := fmt.Sprintf("%06d", n.Int64())
 	if err := send(fmt.Sprintf("{\"type\":\"verify\",\"code\":\"%s\"}", code)); err != nil {
+		emit("verify", "failed left")
 		return pairingFailed
 	}
 	emit("verify", "phone")
+	// Why it failed goes out before this returns, so the Mac can say so. Never digits.
+	reason := ""
+	timer := time.NewTimer(verifyWindow)
+	defer timer.Stop()
 	select {
 	case entered := <-approvals:
 		if subtle.ConstantTimeCompare([]byte(entered), []byte(code)) == 1 && ctx.Err() == nil {
 			return nil
 		}
+		reason = "wrong"
+		if ctx.Err() != nil {
+			reason = "left"
+		}
 	case <-packets: // Cancel, premature media or a remote approval attempt.
+		reason = "left"
 	case <-photos:
-	case <-time.After(time.Minute):
+		reason = "left"
+	case <-timer.C:
+		reason = "timeout"
 	case <-ctx.Done():
+		reason = "left"
 	}
+	emit("verify", "failed "+reason)
 	return pairingFailed
 }
 
@@ -335,7 +378,7 @@ func sendPicture(dc *webrtc.DataChannel, id int, b []byte) error {
 	return nil
 }
 
-func servePocket(ctx context.Context, cancel context.CancelFunc, demo, viewOnly bool, ids []uint32, dc, images *webrtc.DataChannel, packets <-chan webrtc.DataChannelMessage, photos <-chan []byte, resume, trust string, voice *pocketVoice, confirmed func(), stored func()) error {
+func servePocket(ctx context.Context, cancel context.CancelFunc, demo, viewOnly bool, ids []uint32, dc, images *webrtc.DataChannel, packets <-chan webrtc.DataChannelMessage, photos <-chan []byte, resume, trust string, voice *pocketVoice, confirmed func(), stored func(), repeats bool) error {
 	send := func(s string) {
 		if dc.SendText(s) != nil {
 			cancel()
@@ -343,7 +386,19 @@ func servePocket(ctx context.Context, cancel context.CancelFunc, demo, viewOnly 
 	}
 	driver := !viewOnly && (demo || cableAvailable())
 	canDetail := demo || runtime.GOOS == "darwin"
-	send(string(welcomeInfo(len(ids), driver, driver && voice.enabled, canDetail, resume, trust)))
+	welcome := string(welcomeInfo(len(ids), driver, driver && voice.enabled, canDetail, resume, trust))
+	send(welcome)
+	// The phone confirms it saved T with {"type":"trusted"}. If that has not
+	// come, repeat the welcome, but only for a phone that declared "repeats" in
+	// its sealed answer. TestFlight build 8 stops the session with "protocol" on
+	// a second welcome, so for it the welcome goes out exactly once.
+	var resend <-chan time.Time
+	resends := 0
+	resendTimer := time.NewTimer(trustResendEvery)
+	defer resendTimer.Stop()
+	if trust != "" && stored != nil && repeats {
+		resend = resendTimer.C
+	}
 	// Limit capture to one outstanding frame. A slow phone cannot grow a queue.
 	requests := make(chan displayRequest, 1)
 	go func() {
@@ -404,6 +459,15 @@ func servePocket(ctx context.Context, cancel context.CancelFunc, demo, viewOnly 
 		select {
 		case <-ctx.Done():
 			return transportLost
+		case <-resend:
+			resends++
+			trace("welcome trust resend %d", resends)
+			send(welcome)
+			if resends < trustResendMax {
+				resendTimer.Reset(trustResendEvery)
+			} else {
+				resend = nil
+			}
 		case <-tick.C:
 			if time.Since(lastSignal) > 20*time.Second {
 				return transportLost
@@ -460,6 +524,7 @@ func servePocket(ctx context.Context, cancel context.CancelFunc, demo, viewOnly 
 					if trust != "" && stored != nil {
 						stored()
 						stored = nil
+						resend = nil
 					}
 				case msg == "ping":
 					send("pong")
