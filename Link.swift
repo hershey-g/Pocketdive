@@ -73,6 +73,7 @@ enum Vault {
   /// True when a trusted Mac is saved. Asks for attributes only, never the secret, so there is
   /// no Face ID prompt (and a locked item still counts as present).
   static func hasTrusted() -> Bool {
+    recoverTrusted()
     let context = LAContext()
     context.interactionNotAllowed = true
     var q = query(MenuTrust.trustedAccount)
@@ -83,8 +84,9 @@ enum Vault {
   }
 
   /// Reads the trusted invite behind Face ID or the passcode. Blocks while the system prompt is up.
-  static func readTrusted(reason: String = MenuTrust.connectLabel) -> TrustRead {
-    let context = LAContext()
+  /// Pass `context` to keep the authenticated session for a later saveTrusted (Replace).
+  static func readTrusted(reason: String = MenuTrust.connectLabel, context: LAContext = LAContext()) -> TrustRead {
+    recoverTrusted()
     context.localizedReason = reason
     var q = query(MenuTrust.trustedAccount)
     q[kSecReturnData as String] = true
@@ -106,6 +108,7 @@ enum Vault {
   /// The saved trusted Mac's mailbox id (sha256 of T, not the key), from the item's label.
   /// Attributes only, so no Face ID prompt.
   static func trustedID() -> String? {
+    recoverTrusted()
     let context = LAContext()
     context.interactionNotAllowed = true
     var q = query(MenuTrust.trustedAccount)
@@ -119,16 +122,34 @@ enum Vault {
     return String(label.dropFirst(8))
   }
 
+  /// Serializes a swap against the recovery check, so a read never "recovers" a half-done swap.
+  private static let trustLock = NSLock()
+
+  /// Puts a stranded backup key (app killed mid-swap) back in the trusted slot. See MenuTrust.recoverTrusted.
+  private static func recoverTrusted() {
+    trustLock.lock()
+    defer { trustLock.unlock() }
+    MenuTrust.recoverTrusted(in: KeychainTrustedItems())
+  }
+
   /// Saves the trusted invite behind Face ID or the passcode. Only a phone with no passcode set
   /// may fall back to a plain this-device-only item; any other failure throws and saves nothing.
   /// MenuTrust.swapTrusted moves the old item to a backup account, adds the new one, and puts the
   /// old one back if that fails, so a failed save never loses the old key.
-  static func saveTrusted(_ invite: MenuInvite) throws {
-    try MenuTrust.swapTrusted(link: invite.link, id: invite.id, in: KeychainTrustedItems())
+  /// The backup rename touches a Face ID protected item, so Replace passes the LAContext that
+  /// readTrusted already authenticated. Without it the rename may prompt again (on the main
+  /// actor) or fail; a failed rename throws before anything changes and the old key stays.
+  static func saveTrusted(_ invite: MenuInvite, context: LAContext? = nil) throws {
+    trustLock.lock()
+    defer { trustLock.unlock() }
+    try MenuTrust.swapTrusted(link: invite.link, id: invite.id, in: KeychainTrustedItems(context: context))
   }
 
   /// The real Keychain behind MenuTrust.swapTrusted.
   private final class KeychainTrustedItems: TrustedItems {
+    private let authentication: LAContext?
+    init(context: LAContext? = nil) { authentication = context }
+
     func exists(_ account: String) -> Bool {
       let context = LAContext()
       context.interactionNotAllowed = true
@@ -148,8 +169,10 @@ enum Vault {
     }
 
     func rename(_ from: String, to: String) throws {
+      var q = Vault.query(from)
+      if let authentication { q[kSecUseAuthenticationContext as String] = authentication }
       guard
-        SecItemUpdate(Vault.query(from) as CFDictionary, [kSecAttrAccount as String: to] as CFDictionary)
+        SecItemUpdate(q as CFDictionary, [kSecAttrAccount as String: to] as CFDictionary)
           == errSecSuccess
       else { throw CocoaError(.fileWriteNoPermission) }
     }

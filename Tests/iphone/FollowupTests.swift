@@ -230,5 +230,43 @@ extension TrustTests {
       !MenuTrust.shouldAskReplace(welcomeKey: k, questionOpen: false, replacingKey: nil, declinedKey: k))
     check("pair error: ended carries the close value",
       { if case MenuPairError.ended("forgot") = MenuPairError.ended("forgot") { return true } else { return false } }())
+
+    // Gate fix pass: an app killed mid-swap leaves the old key only in the backup account.
+    do {
+      let items = FakeItems()
+      items.items[MenuTrust.backupAccount] = (link: origin + "/#pocket=" + key, id: "old-id")
+      MenuTrust.recoverTrusted(in: items)
+      check("recover: a stranded backup becomes the trusted key",
+        items.items[MenuTrust.trustedAccount]?.id == "old-id" && items.items[MenuTrust.backupAccount] == nil)
+      check("recover: a Mac is trusted again", items.exists(MenuTrust.trustedAccount))
+    }
+    do {
+      let items = FakeItems()
+      items.items[MenuTrust.trustedAccount] = (link: "new", id: "new-id")
+      items.items[MenuTrust.backupAccount] = (link: "old", id: "old-id")
+      MenuTrust.recoverTrusted(in: items)
+      check("recover: with both present the live key stays and the backup goes",
+        items.items[MenuTrust.trustedAccount]?.id == "new-id" && items.items[MenuTrust.backupAccount] == nil)
+    }
+    do {
+      let items = FakeItems()
+      items.items[MenuTrust.trustedAccount] = (link: "cur", id: "cur-id")
+      MenuTrust.recoverTrusted(in: items)
+      check("recover: nothing to do leaves the key alone", items.items.count == 1 && items.items[MenuTrust.trustedAccount]?.id == "cur-id")
+      let empty = FakeItems()
+      MenuTrust.recoverTrusted(in: empty)
+      check("recover: nothing at all stays empty", empty.items.isEmpty)
+    }
+    do {
+      let items = FakeItems()
+      items.items[MenuTrust.backupAccount] = (link: "old", id: "old-id")
+      items.faults = [0]  // the rename fails: the backup must stay for the next try
+      MenuTrust.recoverTrusted(in: items)
+      check("recover: a failed rename keeps the backup", items.items[MenuTrust.backupAccount]?.id == "old-id")
+    }
+
+    // Gate fix pass: the phone outlasts the Mac's 90 s digit window.
+    check("digits: phone waits longer than the Mac", MenuTrust.digitWaitSeconds > MenuTrust.macDigitWaitSeconds)
+    check("digits: phone waits 100 s", MenuTrust.digitWaitSeconds == 100)
   }
 }
