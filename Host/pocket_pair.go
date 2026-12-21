@@ -39,6 +39,13 @@ type pocketRoom struct {
 	// (new native builds). Build 8 ends the session on a second welcome, so
 	// the helper repeats only when this is set.
 	repeats bool
+	// The phone said in its sealed answer that it enters the code the Mac
+	// shows (new native builds). Set by negotiate. Old phones omit it and
+	// keep the legacy check where the phone shows the code.
+	entry bool
+	// The six digits minted for this fresh pairing. Shown only on the Mac
+	// (pipe event `code`), never in the link, the QR, the Worker or a trace.
+	code string
 }
 
 // The phone's sealed answer. "native" is the Pocketdive iPhone app declaring
@@ -49,6 +56,7 @@ type pocketAnswer struct {
 	Answer  webrtc.SessionDescription
 	Native  bool `json:"native"`
 	Repeats bool `json:"repeats"`
+	Entry   bool `json:"entry"`
 }
 type pocketReply struct {
 	Box        string
@@ -379,6 +387,9 @@ func (r *pocketRoom) negotiate(ctx context.Context, qr string, bind func(*webrtc
 		return nil, e
 	}
 	if qr != "" {
+		// The code is printed first so the menu has it when the QR appears.
+		r.code = newPairCode()
+		emit("code", r.code)
 		emit("pocket", qr)
 	}
 	var nonce string
@@ -481,6 +492,7 @@ func (r *pocketRoom) negotiate(ctx context.Context, qr string, bind func(*webrtc
 	traceCandidates(pc.LocalDescription().SDP, answer.Answer.SDP)
 	r.native = answer.Native
 	r.repeats = answer.Repeats
+	r.entry = answer.Entry
 	success = true
 	return pc, nil
 }
