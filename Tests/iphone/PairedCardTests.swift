@@ -12,6 +12,7 @@
 //   MenuTrust.message(_ notice: MenuNotice, canReconnect: Bool, pairing: Bool) -> String
 //   MenuTrust.macEndedMessage(canReconnect:), waitingMessage(canReconnect:), homeSubtitle(trusted:savedCount:)
 //   MenuTrust.helpEndNote(canReconnect:), voiceRestartStep(canReconnect:)
+//   MenuRoute(report:), .label; MenuTrustedName.recordConnection/detail; MenuTrust.lastConnectedLine
 //   MenuAnswer.make(nonce:answer:resuming:device:) -> MenuAnswer
 import Foundation
 
@@ -143,5 +144,73 @@ extension TrustTests {
     let nameless = answerJSON(MenuAnswer.make(nonce: "n", answer: sdp, resuming: false, device: nil))
     check("answer: no device key when missing", nameless["device"] == nil)
     check("answer: nonce and answer kept", resume["nonce"] as? String == "n" && resume["answer"] != nil)
+    pairedCardDetail()
+  }
+
+  static func pairedCardDetail() {
+    var cal = Calendar(identifier: .gregorian)
+    cal.timeZone = TimeZone(identifier: "UTC")!
+    let en = Locale(identifier: "en_US")
+    func at(_ y: Int, _ m: Int, _ d: Int, _ h: Int, _ min: Int) -> Date {
+      cal.date(from: DateComponents(year: y, month: m, day: d, hour: h, minute: min))!
+    }
+    let now = at(2026, 12, 21, 15, 0)
+    func line(_ time: Date?, _ route: MenuRoute?) -> String? {
+      MenuTrust.lastConnectedLine(time: time, route: route, now: now, calendar: cal, locale: en)
+    }
+
+    // The route word from the page.
+    check("route: local", MenuRoute(report: "local") == .local)
+    check("route: internet", MenuRoute(report: "internet") == .internet)
+    for odd in [nil, "", "LOCAL", "192.168.1.5", "wifi", "local ", "internet\n"] as [String?] {
+      check("route: odd value \(odd?.count ?? -1) chars is nothing", MenuRoute(report: odd) == nil)
+    }
+    check("route: wording local", MenuRoute.local.label == "Same network")
+    check("route: wording internet", MenuRoute.internet.label == "Over the internet")
+
+    // The line under the name.
+    check("line: today", line(at(2026, 12, 21, 13, 45), .local) == "Last connected today 1:45 PM \u{00b7} Same network")
+    check("line: today, internet", line(at(2026, 12, 21, 0, 5), .internet) == "Last connected today 12:05 AM \u{00b7} Over the internet")
+    check("line: yesterday", line(at(2026, 12, 20, 23, 59), .internet) == "Last connected yesterday \u{00b7} Over the internet")
+    check("line: this year date", line(at(2026, 12, 3, 9, 0), .local) == "Last connected Dec 3 \u{00b7} Same network")
+    check("line: older year date", line(at(2025, 11, 30, 9, 0), .local) == "Last connected Nov 30, 2025 \u{00b7} Same network")
+    check("line: time only", line(at(2026, 12, 21, 13, 45), nil) == "Last connected today 1:45 PM")
+    check("line: route only", line(nil, .local) == "Same network")
+    check("line: neither shows no line", line(nil, nil) == nil)
+    check("line: a future time counts as today", line(at(2026, 12, 21, 18, 0), nil) == "Last connected today 6:00 PM")
+    check("line: no dashes", !(line(at(2026, 12, 21, 13, 45), .local) ?? "").contains("\u{2014}")
+      && !(line(at(2026, 12, 21, 13, 45), .local) ?? "").contains("\u{2013}"))
+    check("line: no odd spaces", !(line(at(2026, 12, 21, 13, 45), .local) ?? "").contains("\u{202f}")
+      && !(line(at(2026, 12, 21, 13, 45), .local) ?? "").contains("\u{00a0}"))
+
+    // Bookkeeping, tied to the trusted id exactly like the name.
+    let suite = "pocketdive.test.detail"
+    let d = UserDefaults(suiteName: suite)!
+    d.removePersistentDomain(forName: suite)
+    func shown(_ id: String?) -> String? { MenuTrustedName.detail(trustedID: id, now: now, calendar: cal, locale: en, in: d) }
+    check("detail: nothing saved", shown("a") == nil)
+    MenuTrustedName.recordConnection(at: at(2026, 12, 21, 13, 45), route: .local, trustedID: "a", in: d)
+    check("detail: saved", shown("a") == "Last connected today 1:45 PM \u{00b7} Same network")
+    check("detail: never for another Mac", shown("b") == nil && shown(nil) == nil)
+    MenuTrustedName.recordConnection(at: at(2026, 12, 21, 14, 10), route: nil, trustedID: "a", in: d)
+    check("detail: missing route keeps the old one", shown("a") == "Last connected today 2:10 PM \u{00b7} Same network")
+    MenuTrustedName.recordConnection(at: nil, route: .internet, trustedID: "a", in: d)
+    check("detail: route change keeps the time", shown("a") == "Last connected today 2:10 PM \u{00b7} Over the internet")
+    MenuTrustedName.record("Studio Mac", trustedID: "a", in: d)
+    check("detail: a name does not touch it", shown("a") == "Last connected today 2:10 PM \u{00b7} Over the internet")
+    MenuTrustedName.record(nil, trustedID: "a", in: d)
+    check("detail: a missing name does not touch it", shown("a") != nil)
+    MenuTrustedName.recordConnection(at: at(2026, 12, 21, 14, 30), route: nil, trustedID: "b", in: d)
+    check("detail: a different Mac starts clean, no old route", shown("b") == "Last connected today 2:30 PM")
+    check("detail: old Mac no longer shows", shown("a") == nil)
+    check("detail: a different Mac drops the old name", MenuTrustedName.shown(trustedID: "a", in: d) == "Your Mac"
+      && MenuTrustedName.shown(trustedID: "b", in: d) == "Your Mac")
+    MenuTrustedName.record("Laptop", trustedID: "b", in: d)
+    MenuTrustedName.clear(in: d)
+    check("detail: Forget clears it", shown("b") == nil && MenuTrustedName.shown(trustedID: "b", in: d) == "Your Mac")
+    check("detail: nothing left", d.dictionaryRepresentation().keys.filter { $0.hasPrefix("pocketdive.trusted") }.isEmpty)
+    MenuTrustedName.recordConnection(at: nil, route: nil, trustedID: "c", in: d)
+    check("detail: nothing known shows no line", shown("c") == nil)
+    d.removePersistentDomain(forName: suite)
   }
 }

@@ -158,11 +158,25 @@ enum MenuNames {
   }
 }
 
+/// How the Mac was reached. The page reports only these two words; anything else is nothing.
+enum MenuRoute: String, Equatable {
+  case local, internet
+
+  init?(report: String?) {
+    guard let report, let route = MenuRoute(rawValue: report) else { return nil }
+    self = route
+  }
+
+  var label: String { self == .local ? "Same network" : "Over the internet" }
+}
+
 /// The trusted Mac's name, kept next to the trusted id so it never shows for a different Mac.
 /// UserDefaults is fine: a name is not a secret. Never logged.
 enum MenuTrustedName {
   static let nameKey = "pocketdive.trustedName"
   static let idKey = "pocketdive.trustedNameID"
+  static let timeKey = "pocketdive.trustedTime"
+  static let routeKey = "pocketdive.trustedRoute"
 
   /// Only a session that is on the trusted Mac may name it: it began from the trusted key, or it holds
   /// (saved, or already had) the saved key. A session kept on "Keep current" must not rename it.
@@ -187,8 +201,28 @@ enum MenuTrustedName {
   }
 
   static func clear(in defaults: UserDefaults = .standard) {
-    defaults.removeObject(forKey: nameKey)
-    defaults.removeObject(forKey: idKey)
+    for key in [nameKey, idKey, timeKey, routeKey] { defaults.removeObject(forKey: key) }
+  }
+
+  /// When the trusted Mac was last connected and how it was reached. Display only, same rules as the name:
+  /// tied to the trusted id, a missing part never overwrites a known one for the same Mac, a different Mac
+  /// starts clean, Forget clears it.
+  static func recordConnection(at time: Date?, route: MenuRoute?, trustedID: String, in defaults: UserDefaults = .standard) {
+    if defaults.string(forKey: idKey) != trustedID { clear(in: defaults) }
+    defaults.set(trustedID, forKey: idKey)
+    if let time { defaults.set(time.timeIntervalSince1970, forKey: timeKey) }
+    if let route { defaults.set(route.rawValue, forKey: routeKey) }
+  }
+
+  /// The quiet line under the Mac's name, or nil when nothing is known for this trusted Mac.
+  static func detail(
+    trustedID: String?, now: Date = .now, calendar: Calendar = .current, locale: Locale = .current,
+    in defaults: UserDefaults = .standard
+  ) -> String? {
+    guard let trustedID, defaults.string(forKey: idKey) == trustedID else { return nil }
+    let time = (defaults.object(forKey: timeKey) as? Double).map { Date(timeIntervalSince1970: $0) }
+    let route = MenuRoute(report: defaults.string(forKey: routeKey))
+    return MenuTrust.lastConnectedLine(time: time, route: route, now: now, calendar: calendar, locale: locale)
   }
 }
 
@@ -437,6 +471,42 @@ enum MenuTrust {
     canReconnect
       ? ("Start the session again.", "End this session, then tap Start session so voice is on.")
       : ("Scan the new code.", "End this session and scan again so voice is on.")
+  }
+
+  /// "Last connected today 1:45 PM \u{00b7} Same network". Parts that are not known are left out; nothing known is nil.
+  static func lastConnectedLine(
+    time: Date?, route: MenuRoute?, now: Date, calendar: Calendar, locale: Locale
+  ) -> String? {
+    var parts: [String] = []
+    if let time {
+      let when: String
+      if time >= now || calendar.isDate(time, inSameDayAs: now) {
+        let f = DateFormatter()
+        f.locale = locale
+        f.calendar = calendar
+        f.timeZone = calendar.timeZone
+        f.dateStyle = .none
+        f.timeStyle = .short
+        let clock = f.string(from: time).replacingOccurrences(of: "\u{202f}", with: " ")
+          .replacingOccurrences(of: "\u{00a0}", with: " ")
+        when = "today " + clock
+      } else if let yesterday = calendar.date(byAdding: .day, value: -1, to: now),
+        calendar.isDate(time, inSameDayAs: yesterday)
+      {
+        when = "yesterday"
+      } else {
+        let f = DateFormatter()
+        f.locale = locale
+        f.calendar = calendar
+        f.timeZone = calendar.timeZone
+        let sameYear = calendar.component(.year, from: time) == calendar.component(.year, from: now)
+        f.setLocalizedDateFormatFromTemplate(sameYear ? "MMMd" : "MMMdy")
+        when = f.string(from: time)
+      }
+      parts.append("Last connected " + when)
+    }
+    if let route { parts.append(route.label) }
+    return parts.isEmpty ? nil : parts.joined(separator: " \u{00b7} ")
   }
 
   /// The line under "Computers". A trusted Mac counts as paired, so it never says "No paired computers".
