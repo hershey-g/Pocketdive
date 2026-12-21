@@ -71,6 +71,7 @@ struct Home: View {
           print("[menu] scene", phase)
         #endif
         let scene: MenuScene = phase == .active ? .active : phase == .background ? .background : .inactive
+        menu?.scene = scene
         let plan = MenuPairingLifecycle.plan(scene: scene, pairing: menu?.pairingPhase ?? .idle)
         privacy = plan.coverScreen
         if plan.stopCapture {

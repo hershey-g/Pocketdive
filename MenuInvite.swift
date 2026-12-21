@@ -355,6 +355,35 @@ enum MenuPairingLifecycle {
       holdBackgroundTask: scene == .background && pairingInFlight)
   }
 
+  static let didntApproveMessage =
+    "The Mac didn’t approve this session. Scan a fresh QR and check the six digits."
+
+  /// What a pairing connection end says while the six digits are on screen. `reason` is what the
+  /// page reported ("host" is the Mac itself ending, "connection" is the link dropping). Nil when
+  /// the digits were not showing, so the caller keeps its own handling.
+  static func endedMessage(reason: String?, pairing: MenuPairingPhase, wasAway: Bool) -> String? {
+    guard pairing == .verifying else { return nil }
+    // The Mac closes right after a rejected code, so only a dropped connection while the app was
+    // away is blamed on the app leaving. An explicit host end is the Mac's decision.
+    if reason != "host", wasAway {
+      return lossMessage(pairing: pairing, wasAway: true, error: nil)
+    }
+    return didntApproveMessage
+  }
+
+  /// What to do when the pairing phase changes. When the pairing finishes (approved, failed) while
+  /// the app is in the background, nothing is holding the app open any more, so today's background
+  /// behavior applies: close the link and suspend the viewer, and resume() rebuilds on return.
+  /// Nil when nothing needs to happen.
+  static func onPairingChange(scene: MenuScene, from: MenuPairingPhase, to: MenuPairingPhase)
+    -> MenuScenePlan?
+  {
+    let was = from == .connecting || from == .verifying
+    let still = to == .connecting || to == .verifying
+    guard scene == .background, was, !still else { return nil }
+    return plan(scene: .background, pairing: to)
+  }
+
   /// What the screen says when the pairing connection is lost. `wasAway`: the app left the
   /// foreground at some point since the pairing started.
   static func lossMessage(pairing: MenuPairingPhase, wasAway: Bool, error: MenuPairError?) -> String? {
@@ -377,11 +406,19 @@ final class MenuBackgroundHold {
   private var generation = 0
   /// True while a pairing is in flight, so an ended or refused task is not retried on repeats.
   private var inFlight = false
+  /// True while `begin` has not returned its token yet.
+  private var beginning = false
+  /// The generation whose expiry fired before its token was known.
+  private var expiredEarly: Int?
   var isHolding: Bool { token != nil }
 
   init(begin: @escaping (_ onExpiry: @escaping () -> Void) -> Int?, end: @escaping (Int) -> Void) {
     self.begin = begin
     self.end = end
+  }
+
+  deinit {
+    if let t = token { end(t) }
   }
 
   func pairing(_ phase: MenuPairingPhase) {
@@ -391,7 +428,17 @@ final class MenuBackgroundHold {
       inFlight = true
       generation += 1
       let mine = generation
-      token = begin { [weak self] in self?.expired(mine) }
+      beginning = true
+      let started = begin { [weak self] in self?.expired(mine) }
+      beginning = false
+      guard let started else { return }
+      if expiredEarly == mine {
+        // The system expired the task before begin returned. End it now that its token is known.
+        expiredEarly = nil
+        end(started)
+      } else {
+        token = started
+      }
     case .approved, .failed, .idle:
       inFlight = false
       release()
@@ -400,6 +447,10 @@ final class MenuBackgroundHold {
 
   private func expired(_ mine: Int) {
     guard mine == generation else { return }
+    if beginning {
+      expiredEarly = mine
+      return
+    }
     release()
   }
 

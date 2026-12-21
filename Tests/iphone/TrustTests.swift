@@ -128,6 +128,7 @@ struct TrustTests {
     contract()
     followups()
     background()
+    backgroundFixes()
 
     if failures > 0 {
       print("\(failures) failure(s)")

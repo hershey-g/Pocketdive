@@ -81,9 +81,21 @@ final class MenuViewer: NSObject, ObservableObject, WKNavigationDelegate {
   private let hold = MenuBackgroundHold(
     begin: { onExpiry in
       let id = UIApplication.shared.beginBackgroundTask(withName: "PocketdivePairing") { onExpiry() }
+      #if DEBUG
+        if id != .invalid, UIApplication.shared.applicationState == .background {
+          menuTrace("pairing task begun in background, remaining \(UIApplication.shared.backgroundTimeRemaining)s")
+        }
+      #endif
       return id == .invalid ? nil : id.rawValue
     },
-    end: { UIApplication.shared.endBackgroundTask(UIBackgroundTaskIdentifier(rawValue: $0)) })
+    end: { token in
+      let finish = { UIApplication.shared.endBackgroundTask(UIBackgroundTaskIdentifier(rawValue: token)) }
+      if Thread.isMainThread { finish() } else { DispatchQueue.main.async(execute: finish) }
+    })
+  /// The app's scene, told by the home screen. A pairing that finishes while this is `.background`
+  /// suspends the viewer (see syncHold).
+  var scene = MenuScene.active
+  private var lastPairing = MenuPairingPhase.idle
   /// This session began from the saved trusted invite, so its first recovery key is T itself.
   private let beganTrusted: Bool
   /// The trusted invite's link, in memory only while this session needs it. Never logged.
@@ -148,12 +160,33 @@ final class MenuViewer: NSObject, ObservableObject, WKNavigationDelegate {
     }
   }
 
-  private func syncHold() { hold.pairing(pairingPhase) }
+  private func syncHold() {
+    let now = pairingPhase
+    let before = lastPairing
+    lastPairing = now
+    hold.pairing(now)
+    let pairingEnded = (before == .connecting || before == .verifying) && now != .connecting && now != .verifying
+    if pairingEnded { awayDuringPairing = false }
+    guard let plan = MenuPairingLifecycle.onPairingChange(scene: scene, from: before, to: now),
+      plan.suspendViewer
+    else { return }
+    // Approved while away: apply today's background behavior so resume() rebuilds on return.
+    // Deferred, because this runs inside the phase change that is still being handled.
+    Task { @MainActor [weak self] in
+      guard let self, self.scene == .background, !self.closed else { return }
+      self.suspend()
+    }
+  }
 
   /// The app left the foreground. Remember it if a pairing was waiting for its code.
   func noteAway() {
     let p = pairingPhase
-    if p == .connecting || p == .verifying { awayDuringPairing = true }
+    if p == .connecting || p == .verifying {
+      awayDuringPairing = true
+      #if DEBUG
+        menuTrace("left the app while pairing, background time remaining \(UIApplication.shared.backgroundTimeRemaining)s")
+      #endif
+    }
   }
 
   /// True once the Mac approved this phone, so it can reconnect without a scan.
@@ -213,6 +246,8 @@ final class MenuViewer: NSObject, ObservableObject, WKNavigationDelegate {
     guard let document else { return fail("The viewer is missing from this build.") }
     self.invite = invite
     connectionResumed = resuming
+    // A new pairing starts clean. Only a first pairing tracks leaving the app.
+    if !resuming { awayDuringPairing = false }
     phase = resuming ? .reconnecting : .connecting
     let config = WKWebViewConfiguration()
     config.websiteDataStore = .nonPersistent()
@@ -535,14 +570,20 @@ final class MenuViewer: NSObject, ObservableObject, WKNavigationDelegate {
         if recovery != nil {
           fail(macEndedMessage)
         } else {
-          fail("The Mac didn’t approve this session. Scan a fresh QR and check the six digits.")
+          fail(MenuPairingLifecycle.endedMessage(reason: "host", pairing: .verifying, wasAway: awayDuringPairing)
+            ?? MenuPairingLifecycle.didntApproveMessage)
         }
       case "protocol":
         fail("The screen session could not be verified. Scan a fresh QR.")
       default:
         // The Mac closes right after a rejected code, so "host" can be lost.
-        if case .verify = phase {
-          fail("The Mac didn’t approve this session. Scan a fresh QR and check the six digits.")
+        // Decided before fail(), which ends the pairing and clears the away flag.
+        if let said = MenuPairingLifecycle.endedMessage(
+          reason: value, pairing: pairingPhase, wasAway: awayDuringPairing)
+        {
+          fail(said)
+        } else if case .verify = phase {
+          fail(MenuPairingLifecycle.didntApproveMessage)
         } else {
           interrupted("The connection ended before approval. Scan a fresh QR.", lost: true)
         }
