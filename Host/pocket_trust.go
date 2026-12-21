@@ -92,9 +92,14 @@ func trustedRecovery(origin, trust string) *pocketRecovery {
 // poll (5 a minute, far under the resume limit) catches it during a session.
 const trustWatchEvery = 12 * time.Second
 
-// watchTrustMailbox polls the T mailbox until ctx ends. It only looks for the
-// phone's close=end: it never accepts a wake and never writes anything.
+// watchTrustMailbox polls the T mailbox until ctx ends. It only looks for a
+// close of end (the phone forgot this Mac) or forgot (the Mac forgot the
+// phone): it never accepts a wake and never writes anything.
 func watchTrustMailbox(ctx context.Context, room func() *pocketRoom, every time.Duration, onRevoke func()) {
+	watchTrustClose(ctx, room, every, func(string) { onRevoke() })
+}
+
+func watchTrustClose(ctx context.Context, room func() *pocketRoom, every time.Duration, onClose func(value string)) {
 	for {
 		select {
 		case <-ctx.Done():
@@ -110,8 +115,8 @@ func watchTrustMailbox(ctx context.Context, room func() *pocketRoom, every time.
 			continue
 		}
 		var value string
-		if mailbox.open("close", reply.Closed, &value) == nil && value == "end" {
-			onRevoke()
+		if mailbox.open("close", reply.Closed, &value) == nil && (value == "end" || value == "forgot") {
+			onClose(value)
 			return
 		}
 	}
@@ -122,17 +127,20 @@ func watchTrustMailbox(ctx context.Context, room func() *pocketRoom, every time.
 func withTrustWatch(ctx context.Context, room func() *pocketRoom, every time.Duration, run func(context.Context) error) error {
 	sctx, cancel := context.WithCancel(ctx)
 	defer cancel()
-	var revoked atomic.Bool
+	var closed atomic.Value
 	done := make(chan struct{})
 	go func() {
 		defer close(done)
-		watchTrustMailbox(sctx, room, every, func() { revoked.Store(true); cancel() })
+		watchTrustClose(sctx, room, every, func(value string) { closed.Store(value); cancel() })
 	}()
 	err := run(sctx)
 	cancel()
 	<-done
-	if revoked.Load() {
+	switch closed.Load() {
+	case "end":
 		return errTrustRevoked
+	case "forgot":
+		return errTrustForgot
 	}
 	return err
 }
@@ -213,8 +221,12 @@ func trustedLoop(ctx context.Context, rec *pocketRecovery, attempt trustedAttemp
 			return nil
 		}
 		err = attempt(ctx, rec, room)
+		trace("trusted attempt ended: %s", errKind(err))
 		if errors.Is(err, errTrustRevoked) {
 			out("trust", "revoked")
+			return nil
+		}
+		if errors.Is(err, errTrustForgot) {
 			return nil
 		}
 		if err == nil || ctx.Err() != nil || errors.Is(err, errPhoneClosed) {
@@ -245,6 +257,7 @@ func runTrusted(ctx context.Context, origin string, trusts, seens <-chan string,
 		return nil
 	}
 	out("listening", "trusted")
+	trace("listening trusted")
 	return trustedLoop(ctx, rec, attempt, out)
 }
 
@@ -305,7 +318,7 @@ func runPocketTrusted(demo, local bool, displays string, viewOnly, syncVoice boo
 		err := withTrustWatch(ctx, func() *pocketRoom { return rec.trust }, trustWatchEvery, func(sctx context.Context) error {
 			return connectPocket(sctx, room, "", secret, approvals, onReady, confirmed, demo, viewOnly, ids, voice, nil, nil)
 		})
-		if errors.Is(err, errTrustRevoked) {
+		if errors.Is(err, errTrustRevoked) || errors.Is(err, errTrustForgot) {
 			return err
 		}
 		if ctx.Err() != nil {
