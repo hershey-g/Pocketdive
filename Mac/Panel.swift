@@ -35,6 +35,7 @@ struct Panel: View {
         while !Task.isCancelled && !m.testMode {
           do { try await Task.sleep(for: .seconds(1)) } catch { return }
           if !settings && (!m.ended || m.paired) && !m.readyForQR { m.checkSetup() }
+          if !settings && m.voiceSetup { m.voiceSetupProgress() }
         }
       }
   }
@@ -56,25 +57,22 @@ struct Panel: View {
           advancedSettings
         } else if settings {
           preferences
-        } else if m.running || m.privateMode {
-          privateViewer
-        } else if m.browser || m.connected {
-          live
-        } else if m.pairedNeedsScreen {
-          // Missing Screen Recording is never "Ready", paired or not.
-          screenStep
-        } else if m.showsPairedCard {
-          pairedCard
-        } else if m.ended && !m.paired {
-          Text("Session closed").font(.title3.bold())
-          if !m.notice.isEmpty { detail(m.notice) }
-          action("New pairing code", "arrow.clockwise") { m.opened() }
-        } else if m.verifyingPhone {
-          verification
-        } else if m.pocket {
-          pairing
         } else {
-          setup
+          switch m.mainScreen {
+          case .privateViewer: privateViewer
+          case .live: live
+          case .pairedNeedsScreen:
+            // Missing Screen Recording is never "Ready", paired or not.
+            screenStep
+          case .pairedCard: pairedCard
+          case .sessionClosed:
+            Text("Session closed").font(.title3.bold())
+            if !m.notice.isEmpty { detail(m.notice) }
+            action("New pairing code", "arrow.clockwise") { m.opened() }
+          case .verification: verification
+          case .pairing: pairing
+          case .setup: setup
+          }
         }
         if !settings && !m.ended && !m.notice.isEmpty && (m.connected || m.running) {
           Text(m.notice).foregroundStyle(.orange).fixedSize(horizontal: false, vertical: true)
@@ -101,15 +99,16 @@ struct Panel: View {
   /// A trusted iPhone is saved: the Mac waits for Start session on the phone. No code, no QR.
   private var pairedCard: some View {
     VStack(alignment: .leading, spacing: 12) {
-      heading("Paired iPhone", "iphone.gen3")
+      heading(Model.pairedHeading, "iphone.gen3")
       Text(m.pairedName).font(.system(size: 15, weight: .medium)).lineLimit(1).truncationMode(.tail)
         .accessibilityLabel("Paired iPhone " + m.pairedName)
       HStack(alignment: .firstTextBaseline, spacing: 8) {
         Circle().fill(m.listenerReady ? Color.mint : Color.orange).frame(width: 8, height: 8)
-        Text(m.listenerReady ? "Ready. Tap Start session on your iPhone." : "Getting ready…")
+        Text(m.pairedStatusLine)
           .font(.system(size: 13)).foregroundStyle(Color.white.opacity(0.86))
           .fixedSize(horizontal: false, vertical: true)
       }
+      if !m.pairedNotice.isEmpty { Text(m.pairedNotice).font(.system(size: 13)).foregroundStyle(.orange).fixedSize(horizontal: false, vertical: true) }
       if !m.voiceReady {
         HStack(spacing: 6) {
           Text("Voice isn’t set up.").font(.system(size: 12)).foregroundStyle(Color.white.opacity(0.6))
@@ -218,7 +217,7 @@ struct Panel: View {
         "This phone can see all displays, show its camera and give Skydive voice commands.")
       action("Connect my phone", "checkmark.shield") { m.approvePhone() }
         .disabled(!m.canApprove).opacity(m.canApprove ? 1 : 0.5)
-      Button("Decline") { m.stop(); m.ended = true }
+      Button("Decline") { m.declinePhone() }
         .buttonStyle(.plain).foregroundStyle(blue).frame(maxWidth: .infinity)
     }
   }
@@ -285,8 +284,7 @@ struct Panel: View {
         if m.pocket || m.trustedListening {
           m.endSession()
         } else {
-          m.stop()
-          m.ended = true
+          m.disconnectBrowser()
         }
       }
     }
@@ -310,7 +308,7 @@ struct Panel: View {
     heading("Settings", "gearshape")
     setting("Open at login", "Start Pocketdive when you sign in to this Mac.",
       Binding(get: { m.login }, set: { m.setLogin($0) }))
-    if m.paired && !m.remote ? !m.voiceReady : (m.viewOnly && m.child == nil) {
+    if m.paired && !m.remote ? (!m.voiceReady && m.canBeginVoiceSetup) : (m.viewOnly && m.child == nil) {
       action("Set up voice", "mic") { settings = false; m.beginVoiceSetup() }
     }
     if !m.notice.isEmpty { detail(m.notice) }

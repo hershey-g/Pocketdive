@@ -81,8 +81,15 @@ struct MicRelease {
     var capture: Capture
     /// An "Expand voice input" control is on screen.
     var canExpand: Bool
+    /// Seconds on a steady clock. Only the quiet stretch is measured with it.
+    var now: TimeInterval = 0
   }
-  static let quietNeeded = 6
+  /// CoreAudio must show no capture for this long, in a row, before it confirms a stop. It is
+  /// shorter than finish()'s window (about 4 seconds), so a Skydive that is still connecting
+  /// (not capturing yet) is not mistaken for a stopped one.
+  static let quietSeconds: TimeInterval = 2
+  static let quietNeeded = 3
+  private var quietSince: TimeInterval?
   private var labels: StopListening
   private var quiet = 0
   private var capturing = 0
@@ -100,6 +107,7 @@ struct MicRelease {
     guard s.running else { return .confirmed }
     if let state = s.button {
       quiet = 0
+      quietSince = nil
       capturing = 0
       switch labels.check(state) {
       case .confirmed: return .confirmed
@@ -112,13 +120,17 @@ struct MicRelease {
     case .idle:
       capturing = 0
       quiet += 1
-      return quiet >= Self.quietNeeded && ticks >= minimumTicks ? .confirmed : .wait
+      if quietSince == nil { quietSince = s.now }
+      let held = s.now - (quietSince ?? s.now) >= Self.quietSeconds
+      return held && quiet >= Self.quietNeeded && ticks >= minimumTicks ? .confirmed : .wait
     case .unknown:
       quiet = 0
+      quietSince = nil
       capturing = 0
       return .wait
     case .capturing:
       quiet = 0
+      quietSince = nil
       capturing += 1
       return capturing >= 2 && s.canExpand && !expanded ? .expand : .wait
     }
@@ -200,6 +212,18 @@ enum InputRestore {
   }
 }
 
+/// The audio calls the release logic makes. Production uses `live`. Only a self-test model may
+/// swap it (see Model.useMic), so nothing outside testMode can reach a fake.
+struct MicIO {
+  var claimed: () -> Bool
+  var holdsCable: () -> Bool
+  var restore: () -> InputRestore.Outcome
+  var activate: () -> Bool
+  static let live = MicIO(
+    claimed: { Inputs.claimed }, holdsCable: { Inputs.holdsCable }, restore: { Inputs.restore() },
+    activate: { Inputs.activate() })
+}
+
 @MainActor extension Model {
   static let waitingNotice = "Phone muted. Waiting for Skydive to stop listening before the Mac mic comes back."
   static let launchWatch = ReleaseWatch()
@@ -209,14 +233,31 @@ enum InputRestore {
   func cancelRelease() {
     listening.watch.cancel()
     Model.launchWatch.cancel()
+    restoreRetry.cancel()
   }
 
-  /// Put the input back and say so. Clears only our own waiting notice.
+  /// Put the input back and say so. Clears only our own waiting notice. When there is no
+  /// input to go back to, keep trying while the cable is still the input (a mic plugged back in fixes it).
   func releaseInput() {
-    let outcome = Inputs.restore()
+    let outcome = mic.restore()
     trace(outcome.line)
-    if outcome == .unavailable { notice = Model.restoreFailedNotice }
-    else if notice == Model.waitingNotice { notice = "" }
+    if outcome == .unavailable {
+      notice = Model.restoreFailedNotice
+      restoreRetry.start(
+        every: restoreRetryEvery,
+        step: { [weak self] in
+          guard let self else { return true }
+          let again = mic.restore()
+          if again != .unavailable { trace(again.line) }
+          return again != .unavailable
+        },
+        done: { [weak self] in
+          if self?.notice == Model.restoreFailedNotice { self?.notice = "" }
+        })
+    } else {
+      restoreRetry.cancel()
+      if notice == Model.waitingNotice || notice == Model.restoreFailedNotice { notice = "" }
+    }
   }
 
   /// Skydive may still be listening: keep the cable, check about once a second,
@@ -224,8 +265,9 @@ enum InputRestore {
   func watchRelease() {
     trace("mic waiting for skydive")
     listening.trace = { [weak self] in self?.trace($0) }
-    listening.watchRelease { [weak self] in
-      guard let self, !voice else { return }
+    listening.watchRelease(every: releaseWatchEvery) { [weak self] in
+      // With "use the phone" off the phone's voice may still be live; the Mac mic still comes back.
+      guard let self, !voice || !automatic else { return }
       releaseInput()
     }
   }
@@ -239,18 +281,29 @@ enum InputRestore {
     claimed: () -> Bool = { Inputs.claimed },
     capture: @escaping () -> Capture = MicCapture.read,
     every: Duration = .seconds(1),
+    retryEvery: Duration = .seconds(3),
+    clock: @escaping () -> TimeInterval = { ProcessInfo.processInfo.systemUptime },
     restore: @escaping () -> InputRestore.Outcome = { Inputs.restore() },
     log: @escaping (String) -> Void = { PairingTrace.logger.notice("\($0, privacy: .public)") }
   ) {
     guard claimed() else { return }
-    func finish() { log(restore().line) }
+    func finish() {
+      let outcome = restore()
+      log(outcome.line)
+      // No input to go back to yet: keep trying while the cable is still the input.
+      guard outcome == .unavailable else { return }
+      launchWatch.start(
+        every: retryEvery,
+        step: { restore() != .unavailable }, done: { log("mic restored") })
+    }
     guard running() else { finish(); return }
     var check = MicRelease(starting: false)
     log("mic waiting for skydive")
     launchWatch.start(
       every: every,
       step: {
-        let sample = MicRelease.Sample(running: running(), button: nil, capture: capture(), canExpand: false)
+        let sample = MicRelease.Sample(
+          running: running(), button: nil, capture: capture(), canExpand: false, now: clock())
         return check.check(sample) == .confirmed
       }, done: { finish() })
   }

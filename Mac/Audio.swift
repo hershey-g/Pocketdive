@@ -42,6 +42,12 @@ enum Inputs {
   static let saved = "inputBeforePocketdive"
   /// Pocketdive made the phone cable the Mac's input and has not handed it back.
   static var claimed: Bool { UserDefaults.standard.string(forKey: saved) != nil }
+  /// Pocketdive claimed the cable and it really is the Mac's input right now. Only then may a
+  /// stop press Mute in Skydive: a leftover claim never touches a Skydive on the person's own mic.
+  static var holdsCable: Bool {
+    guard claimed, let cable else { return false }
+    return current == cable
+  }
   static func transport(_ id: AudioDeviceID) -> UInt32? {
     var a = property(kAudioDevicePropertyTransportType)
     var n: UInt32 = 4
