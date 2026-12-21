@@ -36,19 +36,23 @@ import (
 //	    // negotiate sets r.entry = answer.Entry. When qr != "" negotiate also sets r.code = newPairCode()
 //	    // and prints the pipe event `code NNNNNN` (emit("code", digits)) BEFORE the `pocket <link>` event.
 //	    // With qr == "" (trusted or resumed reconnect) there is no code and no `code` event.
-//	func verifyEntry(ctx context.Context, code string, packets <-chan webrtc.DataChannelMessage,
-//	    photos <-chan []byte) error
-//	    // Entry mode check, run by connectPocket instead of verifyPhone when room.entry is set. It sends
-//	    // NOTHING to the phone, never reads the menu's approvals channel, prints `verify entry` first, takes
-//	    // exactly ONE packet and compares it constant-time (crypto/subtle) against code inside verifyWindow.
+//	func verifyEntry(ctx context.Context, send func(string) error, code string,
+//	    packets <-chan webrtc.DataChannelMessage, photos <-chan []byte) error
+//	    // Entry mode check, run by connectPocket instead of verifyPhone when room.entry is set. It first sends
+//	    // exactly one message to the phone, the positive signal {"type":"entry"} (byte for byte), and nothing else.
+//	    // If that send fails it prints `verify failed left` and returns an error. Otherwise it prints `verify entry`,
+//	    // never reads the menu's approvals channel, takes exactly ONE packet and compares it constant-time
+//	    // (crypto/subtle) against code inside verifyWindow.
 //	    //   {"type":"code","code":"<6 digits>"} equal to code          -> nil
 //	    //   {"type":"code","code":"<any other string>"}                -> `verify failed wrong`
 //	    //   anything else (other JSON, missing or non-string code, text, binary, a photo, ctx done) -> `verify failed left`
 //	    //   nothing within verifyWindow                                -> `verify failed timeout`
 //	    //   code == "" or not exactly six digits (nothing minted)       -> always an error, never a match
-//	// connectPocket (signature unchanged): qr != "" picks verifyEntry when room.entry, else the unchanged
-//	// verifyPhone, and traces `verify mode=entry` or `verify mode=legacy` before it, then `verify ok after Nms`
-//	// or `verify failed after Nms`. The trace and every other pipe event never carry the digits.
+//	// connectPocket (signature unchanged): qr != "" picks verifyEntry(ctx, channel.SendText, room.code, ...) when
+//	// room.entry, else the unchanged verifyPhone, and traces `verify mode=entry` or `verify mode=legacy` before it,
+//	// then `verify ok after Nms` or `verify failed after Nms`. The trace and every other pipe event never carry
+//	// the digits. An entry phone gets {"type":"entry"} exactly once and nothing else before approval (a failed
+//	// check may then send "ended"). A legacy phone never gets {"type":"entry"}.
 
 // ---- helpers ----
 
@@ -193,10 +197,13 @@ type entryPhone struct {
 	mu       sync.Mutex
 	control  *webrtc.DataChannel
 	ready    chan struct{} // closed once the channels are open and `ready` went out
+	entry    chan struct{} // closed when {"type":"entry"} arrives
+	log      []string      // every text message from the Mac, in order
+	entered  bool
 }
 
 func startEntryPhone(t *testing.T, ctx context.Context, origin string, key []byte, entry bool) *entryPhone {
-	phone := &entryPhone{messages: make(chan string, 64), ready: make(chan struct{})}
+	phone := &entryPhone{messages: make(chan string, 64), ready: make(chan struct{}), entry: make(chan struct{})}
 	room := roomForKey(origin, key)
 	pc, err := webrtc.NewPeerConnection(webrtc.Configuration{})
 	if err != nil {
@@ -212,6 +219,13 @@ func startEntryPhone(t *testing.T, ctx context.Context, origin string, key []byt
 			phone.mu.Unlock()
 			dc.OnMessage(func(m webrtc.DataChannelMessage) {
 				if m.IsString {
+					phone.mu.Lock()
+					phone.log = append(phone.log, string(m.Data))
+					if string(m.Data) == `{"type":"entry"}` && !phone.entered {
+						phone.entered = true
+						close(phone.entry)
+					}
+					phone.mu.Unlock()
 					select {
 					case phone.messages <- string(m.Data):
 					default:
@@ -261,7 +275,25 @@ func startEntryPhone(t *testing.T, ctx context.Context, origin string, key []byt
 	return phone
 }
 
-// sendWhenOpen is what the real app does: the code goes out once the channel is open.
+// received returns every text message the Mac has sent so far, in order.
+func (p *entryPhone) received() []string {
+	p.mu.Lock()
+	defer p.mu.Unlock()
+	return append([]string(nil), p.log...)
+}
+
+// sendAfterEntry is what the new app does: the code goes out only once the Mac said {"type":"entry"}.
+func (p *entryPhone) sendAfterEntry(t *testing.T, s string) {
+	t.Helper()
+	select {
+	case <-p.entry:
+	case <-time.After(20 * time.Second):
+		t.Fatalf("the Mac never sent the entry signal; got %q", p.received())
+	}
+	p.send(s)
+}
+
+// sendWhenOpen sends as soon as the channel is open (a legacy phone has no entry signal to wait for).
 func (p *entryPhone) sendWhenOpen(t *testing.T, s string) {
 	t.Helper()
 	select {
@@ -302,6 +334,10 @@ func messageType(msg string) string {
 	_ = json.Unmarshal([]byte(msg), &m)
 	return m.Type
 }
+
+func noSend(string) error { return nil }
+
+const entrySignal = `{"type":"entry"}`
 
 func codeMessage(code string) string {
 	raw, _ := json.Marshal(map[string]string{"type": "code", "code": code})
@@ -506,6 +542,8 @@ func TestVerifyEntryOutcomes(t *testing.T) {
 			var lines []string
 			var result error
 			var elapsed time.Duration
+			var sent []string
+			send := func(m string) error { sent = append(sent, m); return nil }
 			minted := "004217"
 			if c.name != "correct code, leading zeros" {
 				minted = "730915"
@@ -528,9 +566,12 @@ func TestVerifyEntryOutcomes(t *testing.T) {
 					packets <- msg
 				}
 				start := time.Now()
-				lines = captureEmitted(t, func() { result = verifyEntry(ctx, minted, packets, photos) })
+				lines = captureEmitted(t, func() { result = verifyEntry(ctx, send, minted, packets, photos) })
 				elapsed = time.Since(start)
 			})
+			if len(sent) != 1 || sent[0] != `{"type":"entry"}` {
+				t.Fatalf("the phone must get exactly {\"type\":\"entry\"} and nothing else, got %q", sent)
+			}
 			if (result == nil) != (c.reason == "") {
 				t.Fatalf("outcome %v, want approved=%v", result, c.reason == "")
 			}
@@ -554,6 +595,26 @@ func TestVerifyEntryOutcomes(t *testing.T) {
 	}
 }
 
+// If the entry signal cannot be sent the check fails as `left` and waits for nothing.
+func TestVerifyEntryFailsWhenTheSignalCannotBeSent(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		var result error
+		tries := 0
+		packets := make(chan webrtc.DataChannelMessage, 1)
+		packets <- webrtc.DataChannelMessage{IsString: true, Data: []byte(codeMessage("730915"))}
+		start := time.Now()
+		lines := captureEmitted(t, func() {
+			result = verifyEntry(context.Background(), func(string) error { tries++; return errors.New("closed") }, "730915", packets, make(chan []byte))
+		})
+		if result == nil || tries != 1 || len(lines) == 0 || lines[len(lines)-1] != "verify failed left" {
+			t.Fatalf("send failure: %v tries=%d lines=%q", result, tries, lines)
+		}
+		if time.Since(start) >= verifyWindow {
+			t.Fatal("a failed send must not wait out the verify window")
+		}
+	})
+}
+
 // Never a match when no code was minted: an empty or malformed minted code fails closed.
 func TestVerifyEntryFailsClosedWithoutAMintedCode(t *testing.T) {
 	for _, minted := range []string{"", "12345", "1234567", "abcdef", "12 456"} {
@@ -564,7 +625,7 @@ func TestVerifyEntryFailsClosedWithoutAMintedCode(t *testing.T) {
 				packets := make(chan webrtc.DataChannelMessage, 1)
 				packets <- webrtc.DataChannelMessage{IsString: true, Data: []byte(codeMessage(minted))}
 				lines = captureEmitted(t, func() {
-					result = verifyEntry(context.Background(), minted, packets, make(chan []byte))
+					result = verifyEntry(context.Background(), noSend, minted, packets, make(chan []byte))
 				})
 			})
 			if result == nil {
@@ -586,7 +647,7 @@ func TestVerifyEntryTakesExactlyOnePacket(t *testing.T) {
 		packets <- webrtc.DataChannelMessage{IsString: true, Data: []byte(codeMessage(wrongCode(code)))}
 		packets <- webrtc.DataChannelMessage{IsString: true, Data: []byte(codeMessage(code))}
 		var result error
-		lines := captureEmitted(t, func() { result = verifyEntry(context.Background(), code, packets, make(chan []byte)) })
+		lines := captureEmitted(t, func() { result = verifyEntry(context.Background(), noSend, code, packets, make(chan []byte)) })
 		if result == nil || lines[len(lines)-1] != "verify failed wrong" {
 			t.Fatalf("a second try after a wrong code must not exist: %v %q", result, lines)
 		}
@@ -600,7 +661,7 @@ func TestVerifyEntryTakesExactlyOnePacket(t *testing.T) {
 		packets <- webrtc.DataChannelMessage{IsString: true, Data: []byte(codeMessage(code))}
 		packets <- webrtc.DataChannelMessage{IsString: true, Data: []byte(codeMessage(code))}
 		var result error
-		_ = captureEmitted(t, func() { result = verifyEntry(context.Background(), code, packets, make(chan []byte)) })
+		_ = captureEmitted(t, func() { result = verifyEntry(context.Background(), noSend, code, packets, make(chan []byte)) })
 		if result != nil {
 			t.Fatalf("the right code was refused: %v", result)
 		}
@@ -622,14 +683,15 @@ func TestEntryPairingEndToEnd(t *testing.T) {
 	if ci, pi := r.tap.index("code "), r.tap.index("pocket "); ci < 0 || pi < 0 || ci > pi {
 		t.Fatalf("`code` must come before `pocket` (code at %d, pocket at %d): %q", ci, pi, r.tap.lines())
 	}
-	// The helper waits for the code: no verify challenge goes out to an entry phone.
-	r.phone.sendWhenOpen(t, codeMessage(code))
+	// The phone waits for the helper's entry signal before it sends the code.
+	r.phone.sendAfterEntry(t, codeMessage(code))
 	err := r.wait()
 	if !errors.Is(err, errTestDone) {
 		t.Fatalf("the right code must approve the phone, got %v", err)
 	}
-	if _, saw := r.phone.waitFor(t, 300*time.Millisecond, func(m string) bool { return messageType(m) == "verify" }); saw {
-		t.Fatal("an entry phone must never be sent a verify challenge")
+	// Before approval the phone is sent the entry signal once and nothing else: no verify challenge.
+	if got := r.phone.received(); len(got) != 1 || got[0] != entrySignal {
+		t.Fatalf("an entry phone must get exactly one {\"type\":\"entry\"} before approval, got %q", got)
 	}
 	trace := r.trace.String()
 	if !strings.Contains(trace, "trace verify mode=entry\n") || strings.Contains(trace, "verify mode=legacy") {
@@ -651,12 +713,25 @@ func TestEntryPairingEndToEnd(t *testing.T) {
 func TestEntryWrongCodeIsFinal(t *testing.T) {
 	r := startEntryRun(t, true, 32, func(context.Context) error { t.Error("approved with a wrong code"); return nil })
 	code := r.tap.shownCode(t)
-	r.phone.sendWhenOpen(t, codeMessage(wrongCode(code)))
+	r.phone.sendAfterEntry(t, codeMessage(wrongCode(code)))
 	if err := r.wait(); !errors.Is(err, pairingFailed) {
 		t.Fatalf("a wrong code must fail pairing, got %v", err)
 	}
 	if _, ok := r.tap.waitFor("verify failed wrong", 2*time.Second); !ok {
 		t.Fatalf("the menu must be told `verify failed wrong`: %q", r.tap.lines())
+	}
+	entries := 0
+	for _, m := range r.phone.received() {
+		switch m {
+		case entrySignal:
+			entries++
+		case "ended":
+		default:
+			t.Fatalf("unexpected message to an entry phone: %q", m)
+		}
+	}
+	if entries != 1 {
+		t.Fatalf("entry signal sent %d times, want exactly 1", entries)
 	}
 	trace := r.trace.String()
 	if !strings.Contains(trace, "trace verify mode=entry\n") || !regexp.MustCompile(`trace verify failed after [0-9]+ms\n`).MatchString(trace) {
@@ -689,7 +764,7 @@ func TestEntryModeIgnoresMenuApprovals(t *testing.T) {
 func TestEntryPhoneLeavingFailsWithLeft(t *testing.T) {
 	r := startEntryRun(t, true, 34, func(context.Context) error { t.Error("approved"); return nil })
 	_ = r.tap.shownCode(t)
-	r.phone.sendWhenOpen(t, "bye")
+	r.phone.sendAfterEntry(t, "bye")
 	if err := r.wait(); !errors.Is(err, pairingFailed) {
 		t.Fatalf("got %v", err)
 	}
@@ -702,8 +777,8 @@ func TestEntryPhoneLeavingFailsWithLeft(t *testing.T) {
 func TestEntrySecondCodeEndsTheSession(t *testing.T) {
 	r := startEntryRun(t, true, 35, func(context.Context) error { return nil })
 	code := r.tap.shownCode(t)
-	r.phone.sendWhenOpen(t, codeMessage(code))
-	r.phone.sendWhenOpen(t, codeMessage(code))
+	r.phone.sendAfterEntry(t, codeMessage(code))
+	r.phone.send(codeMessage(code))
 	err := r.wait()
 	if !errors.Is(err, pairingFailed) {
 		t.Fatalf("a second code message must end the session, got %v", err)
@@ -732,6 +807,11 @@ func TestLegacyPhoneKeepsTheDigitsFlow(t *testing.T) {
 	}
 	if err := r.wait(); !errors.Is(err, errTestDone) {
 		t.Fatalf("legacy approval failed: %v", err)
+	}
+	for _, m := range r.phone.received() {
+		if messageType(m) == "entry" {
+			t.Fatalf("a legacy phone must never be sent the entry signal: %q", r.phone.received())
+		}
 	}
 	trace := r.trace.String()
 	if !strings.Contains(trace, "trace verify mode=legacy\n") || strings.Contains(trace, "verify mode=entry") {
@@ -793,7 +873,7 @@ func TestEveryQRMintsItsOwnCode(t *testing.T) {
 			r := startEntryRun(t, true, byte(40+i), func(context.Context) error { return errTestDone })
 			code := r.tap.shownCode(t)
 			codes[code] = true
-			r.phone.sendWhenOpen(t, codeMessage(code))
+			r.phone.sendAfterEntry(t, codeMessage(code))
 			if err := r.wait(); !errors.Is(err, errTestDone) {
 				t.Fatalf("run %d: %v", i, err)
 			}

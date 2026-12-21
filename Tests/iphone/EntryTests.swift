@@ -19,11 +19,15 @@
 //     static func canSubmit(_ raw: String, alreadySent: Bool) -> Bool   // complete and nothing sent yet (one attempt)
 //     static func message(_ typed: String) -> String?    // exactly {"type":"code","code":"NNNNNN"}; nil unless complete
 //     static func onVerify(declaredEntry: Bool) -> MenuVerifyHandling
+//     static let wrongCode: String         // "That code didn't match. Open the Pocketdive menu for a new code."
+//     static func endedMessage(codeSent: Bool, approved: Bool) -> String?
+//         wrongCode when the session ended after a code was sent and before approval; nil otherwise.
 //   }
 //   struct MenuVerifyHandling: Equatable { var showDigits: Bool; var discardTypedCode: Bool }
 //
-// The timing rule (do not send the code to a build 8 to 10 helper, which fails ANY packet after `ready`) lives in the
-// page: see the sendCode tests in scripts/test_menu_transport.mjs.
+// The send rule (the code goes out only after the Mac's {"type":"entry"} signal, so a build 8 to 10 helper, which fails
+// ANY packet after `ready`, never receives it) lives in the page: see the sendCode tests in
+// scripts/test_menu_transport.mjs.
 import Foundation
 
 extension TrustTests {
@@ -125,6 +129,14 @@ extension TrustTests {
   }
 
   private static func copy() {
+    let wrong = MenuCodeEntry.wrongCode.replacingOccurrences(of: "\u{2019}", with: "'")
+    check("copy: wrong code", wrong == "That code didn't match. Open the Pocketdive menu for a new code.")
+    check("copy: wrong code has no dashes", !wrong.contains("\u{2014}") && !wrong.contains("\u{2013}"))
+    check("wrong code: shown when the session ends after a code was sent, before approval",
+      MenuCodeEntry.endedMessage(codeSent: true, approved: false) == MenuCodeEntry.wrongCode)
+    check("wrong code: not once approved", MenuCodeEntry.endedMessage(codeSent: true, approved: true) == nil)
+    check("wrong code: not when no code was sent", MenuCodeEntry.endedMessage(codeSent: false, approved: false) == nil)
+    check("wrong code: not on an approved session with no code", MenuCodeEntry.endedMessage(codeSent: false, approved: true) == nil)
     check("copy: prompt", MenuCodeEntry.prompt == "Enter the code shown in the Pocketdive menu on your Mac.")
     check("copy: checking", MenuCodeEntry.checking.hasPrefix("Checking") && MenuCodeEntry.checking.count < 20)
     for (name, text) in [("prompt", MenuCodeEntry.prompt), ("checking", MenuCodeEntry.checking)] {

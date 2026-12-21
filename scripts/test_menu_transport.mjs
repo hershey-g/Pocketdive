@@ -306,40 +306,33 @@ test("camera frames yield to a live microphone and never go out before approval"
 })
 
 // "The Mac shows the code, the iPhone enters it". Page contract (MenuTransport.html):
+//   A new Mac helper, right after "ready", sends {"type":"entry"} on the control channel: the positive signal that it
+//   wants the code from the phone. A build 8 to 10 helper never sends it (it sends `verify` and fails ANY packet), so
+//   the phone sends nothing until it has seen `entry`.
 //   sendCode(code) is called by Swift when the person has entered the code. It may be called at any time while the
-//   pairing connects, so it only queues. It returns true when it accepted the code and false (sending nothing, now or
+//   pairing connects, so it queues. It returns true when it accepted the code and false (sending nothing, now or
 //   later) when: the value is not a string of exactly six ASCII digits, this is a resume, a code was already accepted
 //   (one attempt), the Mac already sent a legacy `verify`, or the session is approved or closed.
-//   The code goes out as exactly {"type":"code","code":"NNNNNN"} on the control channel, but only once "ready" has gone
-//   out AND `entrySettleMs` (a top-level variable, default 300 to 2000) have passed with no `verify` from the Mac.
-//   Why: a build 8 to 10 Mac helper fails the check on ANY packet after "ready", and its `verify` arrives within one
-//   round trip. If `verify` arrives first, the queued code is dropped and the legacy digits flow runs unchanged.
-//   After the code went out, the Mac's welcome is accepted without any `verify` (entry mode). A welcome while the code
-//   is only queued, or with nothing queued, is still a protocol error. The page keeps no copy of a code it sent or dropped.
+//   The code goes out as exactly {"type":"code","code":"NNNNNN"} on the control channel, at the moment both are true:
+//   the `entry` message has arrived and a code is queued. Never before `entry`, and no timer is involved.
+//   A legacy `verify` drops a queued code and reports the digits exactly as before (the fallback screen).
+//   `entry` is only valid on a fresh pairing, once, and before any `verify`; `verify` after `entry` is likewise a
+//   protocol error. The Mac's welcome is accepted after `entry` only once the code has actually gone out. A welcome
+//   with no code sent (nothing queued, or queued but no `entry` yet) is still stop("protocol").
+//   The page keeps no copy of a code it sent or dropped and never reports it back.
 const entryCode = JSON.stringify({ type: "code", code: "730915" })
+const entrySignal = { type: "entry" }
 
-async function readyConnection(resuming = false, settle = 40) {
+async function readyConnection(resuming = false) {
   const session = await connection(resuming)
-  runInContext(`entrySettleMs = ${settle}`, session.context)
   session.open(session.control)
   session.open(session.pictures)
   session.context.answerSent()
   return session
 }
 
-test("entry: the settle window is a short fixed wait", async () => {
+test("entry: a code typed while connecting is queued and goes out only when the Mac says entry", async () => {
   const session = await connection()
-  try {
-    const settle = runInContext("entrySettleMs", session.context)
-    assert.ok(Number.isInteger(settle) && settle >= 300 && settle <= 2000, `entrySettleMs ${settle}`)
-  } finally {
-    session.context.close()
-  }
-})
-
-test("entry: a code typed while connecting is queued, then sent once, after ready and the settle window", async () => {
-  const session = await connection()
-  runInContext("entrySettleMs = 80", session.context)
   const { context, sent } = session
   try {
     assert.equal(context.sendCode("730915"), true, "typed before anything is open")
@@ -348,14 +341,14 @@ test("entry: a code typed while connecting is queued, then sent once, after read
     assert.deepEqual(sent, [])
     session.open(session.pictures)
     assert.deepEqual(sent, ["ready"])
-    await wait(30)
-    assert.deepEqual(sent, ["ready"], "still inside the settle window")
     await wait(150)
+    assert.deepEqual(sent, ["ready"], "never before the entry signal, however long it takes")
+    session.host(entrySignal)
     assert.deepEqual(sent, ["ready", entryCode])
     assert.deepEqual(JSON.parse(sent.at(-1)), { type: "code", code: "730915" })
     assert.equal(context.sendCode("730915"), false, "one attempt per QR")
     assert.equal(context.sendCode("111111"), false)
-    await wait(150)
+    await wait(50)
     assert.deepEqual(sent, ["ready", entryCode], "never sent twice")
     assert.equal(session.value("ended"), undefined)
   } finally {
@@ -363,15 +356,15 @@ test("entry: a code typed while connecting is queued, then sent once, after read
   }
 })
 
-test("entry: a code typed after the channel opened goes out after the settle window, not before", async () => {
-  const session = await readyConnection(false, 80)
+test("entry: a code typed after the entry signal goes out at once", async () => {
+  const session = await readyConnection()
   const { context, sent } = session
   try {
-    assert.deepEqual(sent, ["ready"])
-    await wait(120)
+    session.host(entrySignal)
+    assert.deepEqual(sent, ["ready"], "nothing to send yet")
     assert.equal(context.sendCode("004217"), true)
-    await wait(20)
-    assert.deepEqual(sent, ["ready", JSON.stringify({ type: "code", code: "004217" })], "settled long ago: sent at once")
+    assert.deepEqual(sent, ["ready", JSON.stringify({ type: "code", code: "004217" })])
+    assert.equal(session.value("ended"), undefined)
   } finally {
     context.close()
   }
@@ -382,11 +375,10 @@ test("entry: refuses anything that is not six ASCII digits and keeps the one att
     const session = await readyConnection()
     try {
       assert.equal(session.context.sendCode(bad), false, `accepted ${String(bad)}`)
-      await wait(100)
+      session.host(entrySignal)
       assert.deepEqual(session.sent, ["ready"])
       assert.equal(session.value("ended"), undefined, "a bad value is refused, not a protocol failure")
       assert.equal(session.context.sendCode("004217"), true, "the one attempt is still available")
-      await wait(100)
       assert.equal(session.sent.at(-1), JSON.stringify({ type: "code", code: "004217" }))
     } finally {
       session.context.close()
@@ -399,7 +391,7 @@ test("entry: the Mac's welcome after the code approves without any verify messag
   const { context, sent } = session
   try {
     assert.equal(context.sendCode("730915"), true)
-    await wait(120)
+    session.host(entrySignal)
     assert.equal(sent.at(-1), entryCode)
     session.host({ type: "welcome", count: 2, resume: "synthetic grant", trust: "A".repeat(43) })
     assert.equal(session.events.some(event => event.kind === "verify"), false)
@@ -415,12 +407,14 @@ test("entry: the Mac's welcome after the code approves without any verify messag
   }
 })
 
-test("entry: a welcome with no code sent is still a protocol error, even while a code is only queued", async () => {
-  for (const queued of [false, true]) {
-    const session = await readyConnection(false, 1000)
+test("entry: a welcome with no code sent is still a protocol error", async () => {
+  // [entry arrived, code queued]: nothing queued; queued but no entry; neither; the code went out would be fine.
+  for (const [entry, queued] of [[true, false], [false, true], [false, false]]) {
+    const session = await readyConnection()
     if (queued) assert.equal(session.context.sendCode("730915"), true)
+    if (entry) session.host(entrySignal)
     session.host({ type: "welcome", count: 1 })
-    assert.equal(session.value("ended"), "protocol")
+    assert.equal(session.value("ended"), "protocol", `entry=${entry} queued=${queued}`)
     assert.equal(session.value("approved"), undefined)
     assert.equal(session.peer.closed, true)
     assert.equal(session.context.sendCode("730915"), false, "nothing is sent on a closed session")
@@ -431,7 +425,7 @@ test("entry: a welcome with no code sent is still a protocol error, even while a
 test("entry: a wrong code ends the session without a screen request", async () => {
   const session = await readyConnection()
   assert.equal(session.context.sendCode("111111"), true)
-  await wait(120)
+  session.host(entrySignal)
   session.host("ended")
   assert.equal(session.value("ended"), "host")
   assert.equal(session.events.some(event => event.kind === "approved"), false)
@@ -441,12 +435,12 @@ test("entry: a wrong code ends the session without a screen request", async () =
 
 test("entry: a legacy Mac helper's verify wins: digits are reported and no code is ever sent", async () => {
   // The code was typed before the helper's verify arrived: it must be dropped, not sent.
-  const queued = await readyConnection(false, 100)
+  const queued = await readyConnection()
   try {
     assert.equal(queued.context.sendCode("730915"), true)
     queued.host({ type: "verify", code: "012345" })
     assert.equal(queued.value("verify"), "012345")
-    await wait(250)
+    await wait(150)
     assert.deepEqual(queued.sent, ["ready"], "a legacy helper would fail the check on this packet")
     assert.equal(queued.context.sendCode("730915"), false)
     queued.host({ type: "welcome", count: 1, resume: "synthetic grant" })
@@ -460,10 +454,24 @@ test("entry: a legacy Mac helper's verify wins: digits are reported and no code 
   try {
     late.host({ type: "verify", code: "012345" })
     assert.equal(late.context.sendCode("730915"), false)
-    await wait(120)
     assert.deepEqual(late.sent, ["ready"])
   } finally {
     late.context.close()
+  }
+})
+
+test("entry: an out of order or repeated entry or verify is a protocol error", async () => {
+  const cases = {
+    "entry twice": [entrySignal, entrySignal],
+    "verify after entry": [entrySignal, { type: "verify", code: "012345" }],
+    "entry after verify": [{ type: "verify", code: "012345" }, entrySignal],
+    "entry with extra fields": [{ type: "entry", code: "730915" }],
+  }
+  for (const [name, messages] of Object.entries(cases)) {
+    const session = await readyConnection()
+    for (const message of messages) session.host(message)
+    assert.equal(session.value("ended"), "protocol", name)
+    assert.equal(session.peer.closed, true, name)
   }
 })
 
@@ -472,7 +480,6 @@ test("entry: a resume has no code step", async () => {
   const { context, sent } = session
   try {
     assert.equal(context.sendCode("730915"), false)
-    await wait(120)
     assert.deepEqual(sent, ["ready"])
     session.host({ type: "welcome", count: 1, resume: "rotated grant" })
     assert.equal(session.value("approved"), "rotated grant")
@@ -480,13 +487,16 @@ test("entry: a resume has no code step", async () => {
   } finally {
     context.close()
   }
+  const stray = await readyConnection(true)
+  stray.host(entrySignal)
+  assert.equal(stray.value("ended"), "protocol", "a reconnect never gets the entry signal")
 })
 
 test("entry: closing the page drops a queued code", async () => {
-  const session = await readyConnection(false, 80)
+  const session = await readyConnection()
   assert.equal(session.context.sendCode("730915"), true)
   session.context.close()
-  await wait(200)
+  session.host(entrySignal)
   assert.deepEqual(session.sent, ["ready"])
 })
 
@@ -494,7 +504,7 @@ test("entry: the page keeps no copy of the code and never reports it back", asyn
   const session = await readyConnection()
   try {
     assert.equal(session.context.sendCode("730915"), true)
-    await wait(120)
+    session.host(entrySignal)
     session.host({ type: "welcome", count: 1 })
     for (const name of ["code", "pendingCode", "queuedCode", "enteredCode", "typedCode", "sentCode"]) {
       assert.notEqual(runInContext(`typeof ${name} === "string" ? ${name} : ""`, session.context), "730915", name)
