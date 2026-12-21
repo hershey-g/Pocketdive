@@ -49,7 +49,7 @@ extension TrustTests {
         == "Your Mac isn't reachable. Make sure Pocketdive is running and the Mac is awake and unlocked.")
     check("copy: forgotten",
       MenuTrust.forgottenMessage == "This Mac forgot your iPhone. Scan a fresh QR to pair again.")
-    check("copy: connect label", MenuTrust.connectLabel == "Connect to your Mac")
+    check("copy: connect label", MenuTrust.connectLabel == "Start session")
     for (name, text) in [
       ("unreachable", MenuTrust.unreachableMessage), ("forgotten", MenuTrust.forgottenMessage),
       ("connect", MenuTrust.connectLabel),

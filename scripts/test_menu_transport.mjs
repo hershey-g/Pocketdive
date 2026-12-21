@@ -629,3 +629,204 @@ test("ICE: a srflx or relay already in the local description is not waited for t
   assert.ok(ms < 100, `took ${ms} ms`)
   assert.equal(g.pending.size, 0)
 })
+
+test("reports the Mac's name right after approved and before trust, and trusted stays exactly {type:trusted}", async () => {
+  const key = "A".repeat(43)
+  const session = await approved({ trust: key, name: "Studio Mac" })
+  const { context, sent, events } = session
+  try {
+    const kinds = events.map(event => event.kind)
+    const at = kind => kinds.indexOf(kind)
+    assert.ok(at("approved") >= 0 && at("name") === at("approved") + 1 && at("trust") === at("name") + 1,
+      "name sits between approved and trust: " + kinds.join(","))
+    assert.equal(session.value("name"), "Studio Mac")
+    assert.equal(events.filter(event => event.kind === "name").length, 1)
+    context.confirmTrusted()
+    assert.equal(sent.filter(text => text === '{"type":"trusted"}').length, 1)
+    assert.equal(session.value("ended"), undefined)
+  } finally {
+    context.close()
+  }
+})
+
+test("reports the name on a resume too, with no trust", async () => {
+  const session = await connection(true)
+  const { context, events } = session
+  try {
+    session.open(session.control)
+    session.open(session.pictures)
+    context.answerSent()
+    session.host({ type: "welcome", count: 1, resume: "rotated grant", name: "Studio Mac" })
+    const kinds = events.map(event => event.kind)
+    assert.equal(kinds.indexOf("name"), kinds.indexOf("approved") + 1)
+    assert.equal(session.value("name"), "Studio Mac")
+    assert.equal(kinds.includes("trust"), false)
+  } finally {
+    context.close()
+  }
+})
+
+test("a missing or odd name never ends the session and is only reported when it is a string", async () => {
+  for (const name of [undefined, null, 5, true, ["x"], { a: 1 }]) {
+    const session = await approved({ trust: "A".repeat(43), name })
+    try {
+      assert.equal(session.events.some(event => event.kind === "name"), false, "no name event for " + JSON.stringify(name))
+      assert.equal(session.value("ended"), undefined)
+      assert.equal(session.value("approved"), null)
+      assert.equal(session.value("trust"), "A".repeat(43))
+    } finally {
+      session.context.close()
+    }
+  }
+  for (const name of ["", "  ", "line\nbreak", "\u202eevil", "x".repeat(500)]) {
+    const session = await approved({ name })
+    try {
+      assert.equal(session.value("ended"), undefined, "odd string name is passed on, not fatal")
+      assert.equal(typeof session.value("name"), "string")
+    } finally {
+      session.context.close()
+    }
+  }
+})
+
+test("the name never reaches the page trace of trust or a repeated welcome", async () => {
+  const key = "A".repeat(43)
+  const session = await approved({ trust: key, name: "Studio Mac" })
+  try {
+    session.host({ type: "welcome", count: 1, trust: key, name: "Studio Mac" })
+    assert.equal(session.value("ended"), undefined)
+    assert.equal(session.events.filter(event => event.kind === "trust").length, 2)
+    assert.equal(runInContext("typeof welcomeName", session.context), "undefined")
+  } finally {
+    session.context.close()
+  }
+})
+
+// Route: the Mac's selected candidate, reported as one word and never an address.
+function pairStats(remote, extra = {}) {
+  return new Map([
+    ["T", { type: "transport", selectedCandidatePairId: "P" }],
+    ["P", { type: "candidate-pair", state: "succeeded", remoteCandidateId: "R", localCandidateId: "L", ...extra }],
+    ["R", { type: "remote-candidate", ...remote }],
+    ["L", { type: "local-candidate", candidateType: "host", address: "192.168.1.9" }],
+  ])
+}
+
+async function routeFor(session, stats) {
+  session.peer.getStats = async () => stats
+  const before = session.events.filter(event => event.kind === "route").length
+  await session.context.checkRoute()
+  const events = session.events.filter(event => event.kind === "route")
+  return events.length > before ? events.at(-1).value : undefined
+}
+
+test("route: a host candidate on a private LAN or link-local address is local", async () => {
+  for (const address of ["192.168.1.20", "10.0.0.5", "172.16.4.4", "172.31.255.1", "169.254.7.7", "fe80::1c2:3%en0",
+    "fd12:3456::1", "::ffff:192.168.0.4"]) {
+    const session = await approved({})
+    try {
+      assert.equal(await routeFor(session, pairStats({ candidateType: "host", address })), "local", address)
+    } finally {
+      session.context.close()
+    }
+  }
+})
+
+test("route: Tailscale, srflx and relay are internet", async () => {
+  const cases = [
+    { candidateType: "host", address: "100.64.0.1" }, { candidateType: "host", address: "100.101.102.103" },
+    { candidateType: "host", address: "100.127.255.254" },
+    { candidateType: "srflx", address: "203.0.113.7" }, { candidateType: "srflx", address: "192.168.1.2" },
+    { candidateType: "relay", address: "198.51.100.9" },
+  ]
+  for (const remote of cases) {
+    const session = await approved({})
+    try {
+      assert.equal(await routeFor(session, pairStats(remote)), "internet", JSON.stringify(remote))
+    } finally {
+      session.context.close()
+    }
+  }
+})
+
+test("route: anything unclear reports nothing", async () => {
+  const unclear = [
+    { candidateType: "host", address: "203.0.113.7" }, { candidateType: "host", address: "100.63.0.1" },
+    { candidateType: "host", address: "100.128.0.1" }, { candidateType: "host", address: "172.32.0.1" },
+    { candidateType: "host", address: "172.15.0.1" }, { candidateType: "host", address: "192.169.1.1" },
+    { candidateType: "host", address: "abcd.local" }, { candidateType: "host", address: "" },
+    { candidateType: "host", address: "2001:db8::1" }, { candidateType: "host", address: "10.0.0" },
+    { candidateType: "host", address: "10.0.0.256" }, { candidateType: "host" },
+    { candidateType: "prflx", address: "192.168.1.2" }, { candidateType: "weird", address: "192.168.1.2" },
+    { address: "192.168.1.2" },
+  ]
+  for (const remote of unclear) {
+    const session = await approved({})
+    try {
+      assert.equal(await routeFor(session, pairStats(remote)), undefined, JSON.stringify(remote))
+    } finally {
+      session.context.close()
+    }
+  }
+  const session = await approved({})
+  try {
+    assert.equal(await routeFor(session, new Map()), undefined)
+    assert.equal(await routeFor(session, new Map([["P", { type: "candidate-pair", remoteCandidateId: "nope" }]])), undefined)
+    assert.equal(await routeFor(session, new Map([["T", { type: "transport" }]])), undefined)
+    assert.equal(session.value("ended"), undefined)
+  } finally {
+    session.context.close()
+  }
+})
+
+test("route: falls back to the nominated pair, reads the older ip field, never reports an address", async () => {
+  const session = await approved({})
+  try {
+    const stats = new Map([
+      ["P", { type: "candidate-pair", state: "succeeded", nominated: true, remoteCandidateId: "R" }],
+      ["R", { type: "remote-candidate", candidateType: "host", ip: "192.168.50.2" }],
+    ])
+    assert.equal(await routeFor(session, stats), "local")
+    assert.deepEqual(session.events.filter(event => event.kind === "route").map(event => event.value), ["local"])
+    assert.equal(JSON.stringify(session.events).includes("192.168"), false)
+  } finally {
+    session.context.close()
+  }
+})
+
+test("route: reports again only when it changes, and a stats failure never ends the session", async () => {
+  const session = await approved({})
+  try {
+    const lan = pairStats({ candidateType: "host", address: "192.168.1.20" })
+    assert.equal(await routeFor(session, lan), "local")
+    assert.equal(await routeFor(session, lan), undefined)
+    assert.equal(await routeFor(session, pairStats({ candidateType: "relay", address: "198.51.100.9" })), "internet")
+    assert.equal(await routeFor(session, lan), "local")
+    session.peer.getStats = async () => { throw new Error("no stats") }
+    await session.context.checkRoute()
+    session.peer.getStats = () => { throw new Error("sync failure") }
+    await session.context.checkRoute()
+    session.peer.getStats = undefined
+    await session.context.checkRoute()
+    assert.equal(session.value("ended"), undefined)
+    assert.equal(session.peer.closed, undefined)
+  } finally {
+    session.context.close()
+  }
+})
+
+test("route: nothing before approval or after close", async () => {
+  const session = await connection()
+  try {
+    session.peer.getStats = async () => pairStats({ candidateType: "host", address: "192.168.1.20" })
+    await session.context.checkRoute()
+    assert.equal(session.events.some(event => event.kind === "route"), false)
+  } finally {
+    session.context.close()
+  }
+  const done = await approved({})
+  done.context.close()
+  done.peer.getStats = async () => pairStats({ candidateType: "host", address: "192.168.1.20" })
+  await done.context.checkRoute()
+  assert.equal(done.events.some(event => event.kind === "route"), false)
+})

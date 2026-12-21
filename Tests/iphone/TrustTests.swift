@@ -132,6 +132,7 @@ struct TrustTests {
     backgroundWinddown()
     entry()
     entryFix()
+    pairedCard()
 
     if failures > 0 {
       print("\(failures) failure(s)")
