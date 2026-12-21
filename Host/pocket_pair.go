@@ -295,6 +295,15 @@ func gatherEnough(counts map[string]int, wantRelay bool) bool {
 	return counts["host"] >= 1 && counts["srflx"] >= 1 && (!wantRelay || counts["relay"] >= 1)
 }
 
+// gatherEnoughFor is gatherEnough with the relay-only policy: ICE then gathers nothing but
+// relay candidates, so a relay candidate is all there is to wait for.
+func gatherEnoughFor(counts map[string]int, wantRelay, relayOnly bool) bool {
+	if relayOnly {
+		return counts["relay"] >= 1
+	}
+	return gatherEnough(counts, wantRelay)
+}
+
 // waitForGather returns "complete", "enough" or "timeout", whichever happens first.
 func waitForGather(ctx context.Context, complete, enough <-chan struct{}, max time.Duration) (string, error) {
 	timer := time.NewTimer(max)
@@ -309,6 +318,59 @@ func waitForGather(ctx context.Context, complete, enough <-chan struct{}, max ti
 	case <-ctx.Done():
 		return "", ctx.Err()
 	}
+}
+
+// validateTURNReply checks every URL of the pairing service's reply against the Cloudflare
+// allowlist and returns the URL count. One bad URL fails the whole reply, whether or not
+// trimTURN would have dropped it.
+func validateTURNReply(servers []webrtc.ICEServer) (int, error) {
+	urls := 0
+	for _, server := range servers {
+		for _, url := range server.URLs {
+			if !cloudflareICE.MatchString(url) {
+				trace("turn rejected: unexpected server url")
+				return 0, pairingFailed
+			}
+			urls++
+		}
+	}
+	return urls, nil
+}
+
+// gatherTally counts gathered candidate types from concurrent OnICECandidate callbacks and
+// closes its enough channel exactly once, when the offer has what a connection needs.
+type gatherTally struct {
+	mu        sync.Mutex
+	counts    map[string]int
+	wantRelay bool
+	relayOnly bool
+	signalled bool
+	enough    chan struct{}
+}
+
+func newGatherTally(wantRelay, relayOnly bool) *gatherTally {
+	return &gatherTally{counts: map[string]int{}, wantRelay: wantRelay, relayOnly: relayOnly, enough: make(chan struct{})}
+}
+
+func (g *gatherTally) add(typ string) {
+	g.mu.Lock()
+	defer g.mu.Unlock()
+	g.counts[typ]++
+	if !g.signalled && gatherEnoughFor(g.counts, g.wantRelay, g.relayOnly) {
+		g.signalled = true
+		close(g.enough)
+	}
+}
+
+// awaitGather waits for ICE gathering and traces the single `gather wait` line.
+func awaitGather(ctx context.Context, complete <-chan struct{}, tally *gatherTally, max time.Duration) error {
+	start := time.Now()
+	how, err := waitForGather(ctx, complete, tally.enough, max)
+	if err != nil {
+		return err
+	}
+	trace("gather wait %s after %dms", how, time.Since(start).Milliseconds())
+	return nil
 }
 
 func (r *pocketRoom) negotiate(ctx context.Context, qr string, bind func(*webrtc.PeerConnection) error, forceTURN bool) (*webrtc.PeerConnection, error) {
@@ -345,17 +407,11 @@ func (r *pocketRoom) negotiate(ctx context.Context, qr string, bind func(*webrtc
 			reply, err = r.api(ctx, "turn", "", "")
 		}
 		if err == nil {
-			urls := 0
-			for _, server := range reply.ICEServers {
-				for _, url := range server.URLs {
-					if !cloudflareICE.MatchString(url) {
-						trace("turn rejected: unexpected server url")
-						return nil, pairingFailed
-					}
-					urls++
-				}
-				extra = append(extra, server)
+			urls, verr := validateTURNReply(reply.ICEServers)
+			if verr != nil {
+				return nil, verr
 			}
+			extra = append(extra, reply.ICEServers...)
 			// Every URL was checked above; only now drop the ones the phone does not need.
 			extra = trimTURN(extra)
 			trace("turn servers=%d urls=%d", len(extra), urls)
@@ -366,14 +422,15 @@ func (r *pocketRoom) negotiate(ctx context.Context, qr string, bind func(*webrtc
 	var settings webrtc.SettingEngine
 	preferred := preferredV6()
 	settings.SetIPFilter(func(ip net.IP) bool { return usableLocalIP(ip, preferred) })
+	settings.SetInterfaceFilter(usableInterface)
 	// Safari can advertise disposable .local names. Accept incoming peer-reflexive
 	// candidates without racing a multicast lookup for those names.
-	settings.SetInterfaceFilter(usableInterface)
 	settings.SetICEMulticastDNSMode(ice.MulticastDNSModeDisabled)
 	api := webrtc.NewAPI(webrtc.WithSettingEngine(settings))
 	config := webrtc.Configuration{ICEServers: append(servers, extra...)}
 	if forceTURN {
-		if len(extra) == 0 {
+		// A reply with only STUN servers cannot satisfy a relay-only policy.
+		if !hasRelayURL(extra) {
 			return nil, pairingFailed
 		}
 		config.ICETransportPolicy = webrtc.ICETransportPolicyRelay
@@ -397,34 +454,20 @@ func (r *pocketRoom) negotiate(ctx context.Context, qr string, bind func(*webrtc
 		return nil, e
 	}
 	gathered := webrtc.GatheringCompletePromise(pc)
-	enough := make(chan struct{})
-	wantRelay := hasRelayURL(extra)
-	var tallyLock sync.Mutex
-	tally := map[string]int{}
-	signalled := false
+	tally := newGatherTally(hasRelayURL(extra), forceTURN)
 	// Registered before SetLocalDescription starts gathering. Completion has its own handler
 	// (GatheringCompletePromise), so the nil end-of-candidates marker needs nothing here.
 	pc.OnICECandidate(func(c *webrtc.ICECandidate) {
-		if c == nil {
-			return
-		}
-		tallyLock.Lock()
-		defer tallyLock.Unlock()
-		tally[c.Typ.String()]++
-		if !signalled && gatherEnough(tally, wantRelay) {
-			signalled = true
-			close(enough)
+		if c != nil {
+			tally.add(c.Typ.String())
 		}
 	})
 	if e = pc.SetLocalDescription(desc); e != nil {
 		return nil, e
 	}
-	gatherStart := time.Now()
-	how, e := waitForGather(ctx, gathered, enough, gatherMaxWait)
-	if e != nil {
+	if e = awaitGather(ctx, gathered, tally, gatherMaxWait); e != nil {
 		return nil, e
 	}
-	trace("gather wait %s after %dms", how, time.Since(gatherStart).Milliseconds())
 	if e = r.offer(ctx, nonce, pc.LocalDescription(), extra); e != nil {
 		return nil, e
 	}
