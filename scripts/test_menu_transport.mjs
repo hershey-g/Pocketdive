@@ -305,6 +305,206 @@ test("camera frames yield to a live microphone and never go out before approval"
   }
 })
 
+// "The Mac shows the code, the iPhone enters it". Page contract (MenuTransport.html):
+//   sendCode(code) is called by Swift when the person has entered the code. It may be called at any time while the
+//   pairing connects, so it only queues. It returns true when it accepted the code and false (sending nothing, now or
+//   later) when: the value is not a string of exactly six ASCII digits, this is a resume, a code was already accepted
+//   (one attempt), the Mac already sent a legacy `verify`, or the session is approved or closed.
+//   The code goes out as exactly {"type":"code","code":"NNNNNN"} on the control channel, but only once "ready" has gone
+//   out AND `entrySettleMs` (a top-level variable, default 300 to 2000) have passed with no `verify` from the Mac.
+//   Why: a build 8 to 10 Mac helper fails the check on ANY packet after "ready", and its `verify` arrives within one
+//   round trip. If `verify` arrives first, the queued code is dropped and the legacy digits flow runs unchanged.
+//   After the code went out, the Mac's welcome is accepted without any `verify` (entry mode). A welcome while the code
+//   is only queued, or with nothing queued, is still a protocol error. The page keeps no copy of a code it sent or dropped.
+const entryCode = JSON.stringify({ type: "code", code: "730915" })
+
+async function readyConnection(resuming = false, settle = 40) {
+  const session = await connection(resuming)
+  runInContext(`entrySettleMs = ${settle}`, session.context)
+  session.open(session.control)
+  session.open(session.pictures)
+  session.context.answerSent()
+  return session
+}
+
+test("entry: the settle window is a short fixed wait", async () => {
+  const session = await connection()
+  try {
+    const settle = runInContext("entrySettleMs", session.context)
+    assert.ok(Number.isInteger(settle) && settle >= 300 && settle <= 2000, `entrySettleMs ${settle}`)
+  } finally {
+    session.context.close()
+  }
+})
+
+test("entry: a code typed while connecting is queued, then sent once, after ready and the settle window", async () => {
+  const session = await connection()
+  runInContext("entrySettleMs = 80", session.context)
+  const { context, sent } = session
+  try {
+    assert.equal(context.sendCode("730915"), true, "typed before anything is open")
+    session.open(session.control)
+    context.answerSent()
+    assert.deepEqual(sent, [])
+    session.open(session.pictures)
+    assert.deepEqual(sent, ["ready"])
+    await wait(30)
+    assert.deepEqual(sent, ["ready"], "still inside the settle window")
+    await wait(150)
+    assert.deepEqual(sent, ["ready", entryCode])
+    assert.deepEqual(JSON.parse(sent.at(-1)), { type: "code", code: "730915" })
+    assert.equal(context.sendCode("730915"), false, "one attempt per QR")
+    assert.equal(context.sendCode("111111"), false)
+    await wait(150)
+    assert.deepEqual(sent, ["ready", entryCode], "never sent twice")
+    assert.equal(session.value("ended"), undefined)
+  } finally {
+    context.close()
+  }
+})
+
+test("entry: a code typed after the channel opened goes out after the settle window, not before", async () => {
+  const session = await readyConnection(false, 80)
+  const { context, sent } = session
+  try {
+    assert.deepEqual(sent, ["ready"])
+    await wait(120)
+    assert.equal(context.sendCode("004217"), true)
+    await wait(20)
+    assert.deepEqual(sent, ["ready", JSON.stringify({ type: "code", code: "004217" })], "settled long ago: sent at once")
+  } finally {
+    context.close()
+  }
+})
+
+test("entry: refuses anything that is not six ASCII digits and keeps the one attempt", async () => {
+  for (const bad of ["", "12345", "1234567", "12345a", "123-456", " 730915", "730915 ", "１２３４５６", "١٢٣٤٥٦", null, undefined, 730915, {}]) {
+    const session = await readyConnection()
+    try {
+      assert.equal(session.context.sendCode(bad), false, `accepted ${String(bad)}`)
+      await wait(100)
+      assert.deepEqual(session.sent, ["ready"])
+      assert.equal(session.value("ended"), undefined, "a bad value is refused, not a protocol failure")
+      assert.equal(session.context.sendCode("004217"), true, "the one attempt is still available")
+      await wait(100)
+      assert.equal(session.sent.at(-1), JSON.stringify({ type: "code", code: "004217" }))
+    } finally {
+      session.context.close()
+    }
+  }
+})
+
+test("entry: the Mac's welcome after the code approves without any verify message", async () => {
+  const session = await readyConnection()
+  const { context, sent } = session
+  try {
+    assert.equal(context.sendCode("730915"), true)
+    await wait(120)
+    assert.equal(sent.at(-1), entryCode)
+    session.host({ type: "welcome", count: 2, resume: "synthetic grant", trust: "A".repeat(43) })
+    assert.equal(session.events.some(event => event.kind === "verify"), false)
+    assert.equal(session.value("approved"), "synthetic grant")
+    assert.deepEqual(JSON.parse(session.value("capabilities")), { count: 2, voice: false, meter: false, sync: false })
+    assert.equal(session.value("trust"), "A".repeat(43))
+    assert.equal(session.value("ended"), undefined)
+    assert.equal(context.sendCode("730915"), false, "no second code after approval")
+    context.beginViewing()
+    assert.deepEqual(sent.slice(-2), ["ping", "frame 0"])
+  } finally {
+    context.close()
+  }
+})
+
+test("entry: a welcome with no code sent is still a protocol error, even while a code is only queued", async () => {
+  for (const queued of [false, true]) {
+    const session = await readyConnection(false, 1000)
+    if (queued) assert.equal(session.context.sendCode("730915"), true)
+    session.host({ type: "welcome", count: 1 })
+    assert.equal(session.value("ended"), "protocol")
+    assert.equal(session.value("approved"), undefined)
+    assert.equal(session.peer.closed, true)
+    assert.equal(session.context.sendCode("730915"), false, "nothing is sent on a closed session")
+    assert.deepEqual(session.sent, ["ready"])
+  }
+})
+
+test("entry: a wrong code ends the session without a screen request", async () => {
+  const session = await readyConnection()
+  assert.equal(session.context.sendCode("111111"), true)
+  await wait(120)
+  session.host("ended")
+  assert.equal(session.value("ended"), "host")
+  assert.equal(session.events.some(event => event.kind === "approved"), false)
+  assert.equal(session.peer.closed, true)
+  assert.deepEqual(session.sent, ["ready", JSON.stringify({ type: "code", code: "111111" })])
+})
+
+test("entry: a legacy Mac helper's verify wins: digits are reported and no code is ever sent", async () => {
+  // The code was typed before the helper's verify arrived: it must be dropped, not sent.
+  const queued = await readyConnection(false, 100)
+  try {
+    assert.equal(queued.context.sendCode("730915"), true)
+    queued.host({ type: "verify", code: "012345" })
+    assert.equal(queued.value("verify"), "012345")
+    await wait(250)
+    assert.deepEqual(queued.sent, ["ready"], "a legacy helper would fail the check on this packet")
+    assert.equal(queued.context.sendCode("730915"), false)
+    queued.host({ type: "welcome", count: 1, resume: "synthetic grant" })
+    assert.equal(queued.value("approved"), "synthetic grant")
+    assert.equal(queued.value("ended"), undefined)
+  } finally {
+    queued.context.close()
+  }
+  // The code is typed after the verify arrived: refused at once.
+  const late = await readyConnection()
+  try {
+    late.host({ type: "verify", code: "012345" })
+    assert.equal(late.context.sendCode("730915"), false)
+    await wait(120)
+    assert.deepEqual(late.sent, ["ready"])
+  } finally {
+    late.context.close()
+  }
+})
+
+test("entry: a resume has no code step", async () => {
+  const session = await readyConnection(true)
+  const { context, sent } = session
+  try {
+    assert.equal(context.sendCode("730915"), false)
+    await wait(120)
+    assert.deepEqual(sent, ["ready"])
+    session.host({ type: "welcome", count: 1, resume: "rotated grant" })
+    assert.equal(session.value("approved"), "rotated grant")
+    assert.equal(context.sendCode("730915"), false)
+  } finally {
+    context.close()
+  }
+})
+
+test("entry: closing the page drops a queued code", async () => {
+  const session = await readyConnection(false, 80)
+  assert.equal(session.context.sendCode("730915"), true)
+  session.context.close()
+  await wait(200)
+  assert.deepEqual(session.sent, ["ready"])
+})
+
+test("entry: the page keeps no copy of the code and never reports it back", async () => {
+  const session = await readyConnection()
+  try {
+    assert.equal(session.context.sendCode("730915"), true)
+    await wait(120)
+    session.host({ type: "welcome", count: 1 })
+    for (const name of ["code", "pendingCode", "queuedCode", "enteredCode", "typedCode", "sentCode"]) {
+      assert.notEqual(runInContext(`typeof ${name} === "string" ? ${name} : ""`, session.context), "730915", name)
+    }
+    assert.equal(session.events.some(event => String(event.value ?? "").includes("730915")), false)
+  } finally {
+    session.context.close()
+  }
+})
+
 // Phone-side ICE: the answer goes out after the first srflx plus a short grace, as soon as a relay
 // exists, or at the 1 s cap, never after waiting for full gathering.
 function gatheringAnswer({ state = "gathering", preset = [] } = {}) {
