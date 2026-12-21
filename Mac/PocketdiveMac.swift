@@ -806,6 +806,7 @@ func makeCode(_ invitation: String) -> NSImage? {
   func route() {
     if testMode { return }
     if !voice { finishListening(); return }
+    cancelRelease()
     stopRequest = nil
     if automatic {
       if !Inputs.activate() { notice = "Couldn’t switch to the phone microphone. Check voice setup and try again." }
@@ -819,10 +820,11 @@ func makeCode(_ invitation: String) -> NSImage? {
   }
   private func finishListening() {
     guard !testMode else { return }
-    listening.finish(force: stopRequest != nil || quitting) { [weak self] confirmed in
+    // Phone voice was the Mac's mic: stop Skydive however it was started.
+    listening.finish(force: stopRequest != nil || quitting || Inputs.claimed) { [weak self] confirmed in
       guard let self, !voice else { return }
       // Do not expose the physical Mac mic to a listener that may still be on.
-      if confirmed { Inputs.restore() }
+      if confirmed { releaseInput() } else if !quitting && Inputs.claimed { watchRelease() }
       if let id = stopRequest {
         stopRequest = nil
         feedback((confirmed ? "stopped " : "unknown ") + id)
@@ -838,6 +840,7 @@ func makeCode(_ invitation: String) -> NSImage? {
     if quitWaiting { return true }
     // Force a verified stop, even for listening started with the hotkey.
     quitting = true
+    cancelRelease()
     stop("quit")
     guard !testMode, listening.stopping else { return false }
     quitWaiting = true
@@ -850,13 +853,8 @@ func makeCode(_ invitation: String) -> NSImage? {
     return true
   }
   /// A quit that could not confirm Skydive muted leaves the cable selected.
-  /// Put the old input back on launch, but only while Skydive is not running.
-  static func recoverInput() {
-    guard UserDefaults.standard.string(forKey: Inputs.saved) != nil,
-      NSRunningApplication.runningApplications(withBundleIdentifier: "com.openai.sky.dive").isEmpty
-    else { return }
-    Inputs.restore()
-  }
+  /// Put the old input back on launch once Skydive is confirmed not capturing.
+  static func recoverInput() { releaseAtLaunch() }
   func clearSession() {
     stopRequest = nil
     if let activeSession { ProcessInfo.processInfo.endActivity(activeSession) }

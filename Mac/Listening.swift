@@ -77,6 +77,8 @@ import Carbon
     start(remote: false)
   }
   func start(remote: Bool) {
+    watch.cancel()
+    pendingCheck = nil
     work?.cancel()
     stopping = false
     listening = false
@@ -134,40 +136,108 @@ import Carbon
       if !Task.isCancelled { report?("Check Skydive. Listening couldn’t be confirmed.") }
     }
   }
-  // Stop and verify by reading Skydive's own controls. A successful AXPress
-  // alone never confirms that the microphone has stopped.
+  /// "Expand voice input" is the only extra control ever pressed, once, and only
+  /// while Skydive is capturing with no mute control on screen.
+  func expandButton() -> AXUIElement? {
+    guard AXIsProcessTrusted(),
+      let app = NSRunningApplication.runningApplications(
+        withBundleIdentifier: "com.openai.sky.dive"
+      ).first
+    else { return nil }
+    let root = AXUIElementCreateApplication(app.processIdentifier)
+    AXUIElementSetMessagingTimeout(root, 0.25)
+    let windows = attr(root, kAXWindowsAttribute) as? [AXUIElement] ?? []
+    var nodes = windows.filter { attr($0, kAXTitleAttribute) as? String == "Skydive Launcher" }
+    if nodes.isEmpty { nodes = windows }
+    var remaining = 100
+    while let el = nodes.popLast(), remaining > 0 {
+      remaining -= 1
+      if attr(el, kAXRoleAttribute) as? String == kAXButtonRole {
+        for key in [kAXDescriptionAttribute, kAXTitleAttribute, kAXHelpAttribute]
+        where attr(el, key) as? String == "Expand voice input" { return el }
+      }
+      if let children = attr(el, kAXChildrenAttribute) as? [AXUIElement] {
+        nodes.append(contentsOf: children)
+      }
+    }
+    return nil
+  }
+  /// Replaceable reader for CoreAudio's view of Skydive capturing. Tests set it.
+  var captureReader: () -> Capture = MicCapture.read
+  var runningReader: () -> Bool = {
+    !NSRunningApplication.runningApplications(withBundleIdentifier: "com.openai.sky.dive").isEmpty
+  }
+  /// Self-test only: never read or press the real Skydive. Controls come from these readers.
+  var sandboxed = false
+  var buttonReader: (() -> (Action, AXUIElement)?)?
+  let watch = ReleaseWatch()
+  var trace: ((String) -> Void)?
+  private var pendingCheck: MicRelease?
+  // One look at Skydive. True once the stop is confirmed.
+  private func sample(_ check: inout MicRelease) -> Bool {
+    let running = runningReader()
+    guard running else { return true }
+    let current = sandboxed ? buttonReader?() : button()
+    let capture = captureReader()
+    var expand: AXUIElement?
+    if current == nil, capture == .capturing, !check.expanded, !sandboxed { expand = expandButton() }
+    switch check.check(
+      MicRelease.Sample(running: true, button: current?.0, capture: capture, canExpand: expand != nil))
+    {
+    case .confirmed: return true
+    case .press:
+      if let (state, element) = current, state != .start, press(element) { check.pressed(state) }
+    case .expand:
+      if let expand {
+        check.expandedOnce()
+        trace?("mic expand voice input")
+        _ = press(expand)
+      }
+    case .wait: break
+    }
+    return false
+  }
+  /// Keep checking about once a second after finish() could not confirm, then call
+  /// `done` once. Starting a new session, a new finish or cancel() ends the watch.
+  func watchRelease(every: Duration = .seconds(1), done: @escaping () -> Void) {
+    var check = pendingCheck ?? MicRelease(starting: false)
+    pendingCheck = nil
+    watch.start(
+      every: every,
+      step: { [weak self] in
+        guard let self else { return true }
+        return sample(&check)
+      },
+      done: { [weak self] in
+        self?.managed = false
+        done()
+      })
+  }
+  // Stop and verify by reading Skydive's own controls, or by CoreAudio showing
+  // that nothing from OpenAI is capturing. A successful AXPress alone never
+  // confirms that the microphone has stopped.
   func finish(force: Bool = false, completion: @escaping (Bool) -> Void) {
+    watch.cancel()
     guard managed || force else { completion(true); return }
     guard !stopping else { return }
     work?.cancel()
     stopping = true
-    var check = StopListening(starting: !listening)
-    func sample() -> Bool {
-      guard !NSRunningApplication.runningApplications(withBundleIdentifier: "com.openai.sky.dive").isEmpty
-      else { return true }
-      let current = button()
-      switch check.check(current?.0) {
-      case .confirmed: return true
-      case .press:
-        if let (state, element) = current, state != .start, press(element) { check.pressed(state) }
-      case .wait: break
-      }
-      return false
-    }
-    let alreadyOff = sample()
+    var check = MicRelease(starting: !listening)
+    let alreadyOff = sample(&check)
     work = Task { [weak self] in
       guard let self else { return }
       var confirmed = alreadyOff
       for _ in 0..<32 where !confirmed {
         do { try await Task.sleep(for: .milliseconds(125)) } catch { return }
         guard !Task.isCancelled else { return }
-        confirmed = sample()
+        confirmed = sample(&check)
       }
       guard !Task.isCancelled else { return }
       stopping = false
       managed = !confirmed
       listening = false
-      report?(confirmed ? "" : "Phone muted. Check Skydive’s microphone on this Mac.")
+      pendingCheck = confirmed ? nil : check
+      report?(confirmed ? "" : Model.waitingNotice)
       completion(confirmed)
     }
   }
