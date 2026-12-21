@@ -65,49 +65,61 @@ import Carbon
     return idle.map { (.start, $0) }
   }
   func press(_ b: AXUIElement) -> Bool {
-    AXUIElementPerformAction(b, kAXPressAction as CFString) == .success
+    // Self-test: nothing is ever pressed. The press is only counted.
+    if sandboxed { presses += 1; return true }
+    return AXUIElementPerformAction(b, kAXPressAction as CFString) == .success
   }
+  /// The mic control as the code under test sees it: real Skydive, or the injected reader.
+  private func control() -> (Action, AXUIElement)? { sandboxed ? buttonReader?() : button() }
+  private var trusted: Bool { sandboxed || AXIsProcessTrusted() }
   func toggle() {
     guard !stopping else { return }
-    if let (state, b) = button(), state != .start {
+    if let (state, b) = control(), state != .start {
       work?.cancel()
       if !press(b) { report?("Couldn’t mute Skydive. Check its microphone.") }
       return
     }
     start(remote: false)
   }
+  /// Only phone voice coming back on (`remote`) ends a pending hand back. The person's own
+  /// hotkey start leaves the watch running (it stops pressing Mute, and restores the input
+  /// once Skydive stops), so the input is never left on the cable with nothing watching.
   func start(remote: Bool) {
-    watch.cancel()
-    pendingCheck = nil
+    if remote {
+      watch.cancel()
+      pendingCheck = nil
+      quiet = false
+    } else {
+      // A stop is being confirmed: leave it to finish, it ends in a restore or a watch.
+      guard !stopping else { return }
+      if watch.active || pendingCheck != nil { quiet = true }
+    }
     work?.cancel()
     stopping = false
     listening = false
     if remote { managed = true }
     work = Task { [weak self] in
       guard let self else { return }
-      guard AXIsProcessTrusted() else {
+      guard trusted else {
         report?("Allow Pocketdive in Accessibility to operate Skydive’s microphone button.")
         return
       }
       if remote {
         for _ in 0..<12 {
-          if let cable = Inputs.cable, Inputs.current == cable { break }
+          if cableCurrent() { break }
           try? await Task.sleep(for: .milliseconds(50))
         }
         guard !Task.isCancelled else { return }
-        guard let cable = Inputs.cable, Inputs.current == cable else {
+        guard cableCurrent() else {
           report?("Skydive stayed muted. In Settings → Advanced, turn on “Use iPhone as Mac mic” and try again.")
           return
         }
       }
-      guard
-        !NSRunningApplication.runningApplications(withBundleIdentifier: "com.openai.sky.dive")
-          .isEmpty
-      else {
+      guard runningReader() else {
         report?("Open Skydive in ChatGPT first.")
         return
       }
-      if button() == nil {
+      if control() == nil && !sandboxed {
         // Open the launcher once. Never send a blind Command-D to the front app.
         for down in [true, false] {
           let e = CGEvent(keyboardEventSource: nil, virtualKey: 49, keyDown: down)
@@ -118,7 +130,7 @@ import Carbon
       var requested = false
       for _ in 0..<40 {
         guard !Task.isCancelled else { return }
-        if let (state, b) = button() {
+        if let (state, b) = control() {
           if state == .stop {
             listening = true
             if remote { ready?() }
@@ -162,6 +174,14 @@ import Carbon
     }
     return nil
   }
+  /// Replaceable: is the phone cable the Mac's input right now. Tests set it.
+  var cableReader: () -> Bool = { if let cable = Inputs.cable { return Inputs.current == cable } else { return false } }
+  private func cableCurrent() -> Bool { cableReader() }
+  /// Self-test counter: presses that were skipped because `sandboxed`.
+  private(set) var presses = 0
+  /// The person started Skydive themselves while a hand back was pending: the watch no longer
+  /// presses Mute (it would fight them) and only waits for Skydive to stop on its own.
+  private var quiet = false
   /// Replaceable reader for CoreAudio's view of Skydive capturing. Tests set it.
   var captureReader: () -> Capture = MicCapture.read
   var runningReader: () -> Bool = {
@@ -170,6 +190,10 @@ import Carbon
   /// Self-test only: never read or press the real Skydive. Controls come from these readers.
   var sandboxed = false
   var buttonReader: (() -> (Action, AXUIElement)?)?
+  /// Seconds on a steady clock. Tests replace it so a 2 second wait takes no real time.
+  var clock: () -> TimeInterval = { ProcessInfo.processInfo.systemUptime }
+  /// finish() looks this often, 32 times (about 4 seconds). Tests shorten it.
+  var finishStep: Duration = .milliseconds(125)
   let watch = ReleaseWatch()
   var trace: ((String) -> Void)?
   private var pendingCheck: MicRelease?
@@ -177,16 +201,17 @@ import Carbon
   private func sample(_ check: inout MicRelease) -> Bool {
     let running = runningReader()
     guard running else { return true }
-    let current = sandboxed ? buttonReader?() : button()
+    let current = control()
     let capture = captureReader()
     var expand: AXUIElement?
-    if current == nil, capture == .capturing, !check.expanded, !sandboxed { expand = expandButton() }
+    if current == nil, capture == .capturing, !check.expanded, !sandboxed, !quiet { expand = expandButton() }
     switch check.check(
-      MicRelease.Sample(running: true, button: current?.0, capture: capture, canExpand: expand != nil))
+      MicRelease.Sample(
+        running: true, button: current?.0, capture: capture, canExpand: expand != nil, now: clock()))
     {
     case .confirmed: return true
     case .press:
-      if let (state, element) = current, state != .start, press(element) { check.pressed(state) }
+      if !quiet, let (state, element) = current, state != .start, press(element) { check.pressed(state) }
     case .expand:
       if let expand {
         check.expandedOnce()
@@ -220,6 +245,7 @@ import Carbon
     watch.cancel()
     guard managed || force else { completion(true); return }
     guard !stopping else { return }
+    quiet = false
     work?.cancel()
     stopping = true
     var check = MicRelease(starting: !listening)
@@ -228,7 +254,7 @@ import Carbon
       guard let self else { return }
       var confirmed = alreadyOff
       for _ in 0..<32 where !confirmed {
-        do { try await Task.sleep(for: .milliseconds(125)) } catch { return }
+        do { try await Task.sleep(for: finishStep) } catch { return }
         guard !Task.isCancelled else { return }
         confirmed = sample(&check)
       }

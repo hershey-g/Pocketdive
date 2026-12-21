@@ -144,9 +144,9 @@ func makeCode(_ invitation: String) -> NSImage? {
   @Published var connected = false
   let listening = Listening()
   private var stopRequest: String?
-  @Published var autoListen = UserDefaults.standard.object(forKey: "autoListen") as? Bool ?? true {
+  @Published var autoListen = true {
     didSet {
-      UserDefaults.standard.set(autoListen, forKey: "autoListen")
+      defaults.set(autoListen, forKey: "autoListen")
       if !autoListen { finishListening() } else if voice { listening.start(remote: true) }
     }
   }
@@ -166,9 +166,9 @@ func makeCode(_ invitation: String) -> NSImage? {
   private(set) var pocketLink: String?
   @Published var linkCopied = false
   private var copiedChange: Int?
-  @Published var automatic = UserDefaults.standard.object(forKey: "automatic") as? Bool ?? true {
+  @Published var automatic = true {
     didSet {
-      UserDefaults.standard.set(automatic, forKey: "automatic")
+      defaults.set(automatic, forKey: "automatic")
       route()
     }
   }
@@ -216,6 +216,8 @@ func makeCode(_ invitation: String) -> NSImage? {
   /// This code-paired helper's phone confirmed it stored T. The helper now also
   /// watches the T mailbox, so its `trust revoked` and `trust seen` count.
   private var pairedHoldsTrust = false
+  /// A phone really joined this code pairing (set at `session pocket`, cleared by stop()).
+  private var pocketJoined = false
   /// How many delayed relaunches were scheduled. Tests watch it.
   private(set) var trustedRestarts = 0
   /// Digest of the last wake the helper accepted. Memory only. Handed back after a relaunch.
@@ -242,6 +244,48 @@ func makeCode(_ invitation: String) -> NSImage? {
   var showsPairedCard: Bool { paired && !remote && !pocket && !verifyingPhone && !voiceSetup && screenOK }
   /// Idle and paired, but Screen Recording is missing: the screen step shows, never "Ready".
   var pairedNeedsScreen: Bool { paired && !remote && !pocket && !verifyingPhone && !voiceSetup && !screenOK }
+  /// Idle and paired: the voice steps may take the menu (nothing live, no code, no browser).
+  var canBeginVoiceSetup: Bool { paired && !remote && !connected && !browser && !running && !privateMode && !pocket }
+  /// Watches the voice steps while the menu is open: once voice is ready the card and listener return.
+  func voiceSetupProgress() {
+    guard voiceSetup, popoverOpen, !installingMic else { return }
+    if !testMode { refresh() }
+    if screenOK && voiceReady { opened() }
+  }
+  /// Decline on the code check. A paired Mac goes back to listening, not to "Getting ready…".
+  func declinePhone() {
+    stop()
+    ended = true
+    startTrustedListener()
+  }
+  /// Disconnect voice on a browser session.
+  func disconnectBrowser() {
+    stop()
+    ended = true
+    startTrustedListener()
+  }
+  /// Which main screen the menu shows when no settings page is open. The panel draws exactly this.
+  enum MainScreen: Equatable {
+    case privateViewer, live, pairedNeedsScreen, pairedCard, sessionClosed, verification, pairing, setup
+  }
+  var mainScreen: MainScreen {
+    if running || privateMode { return .privateViewer }
+    if browser || connected { return .live }
+    if pairedNeedsScreen { return .pairedNeedsScreen }
+    if showsPairedCard { return .pairedCard }
+    if ended && !paired { return .sessionClosed }
+    if verifyingPhone { return .verification }
+    if pocket { return .pairing }
+    return .setup
+  }
+  static let pairedHeading = "Paired iPhone"
+  static let pairedReadyLine = "Ready. Tap Start session on your iPhone."
+  static let pairedStartingLine = "Getting ready…"
+  /// "Ready" only while the listener is really running.
+  var pairedStatusLine: String { listenerReady ? Model.pairedReadyLine : Model.pairedStartingLine }
+  /// What the paired card says besides its status: a mic notice, a restore failure, a Keychain
+  /// failure. Never a "scan a new code" line: nothing is being scanned while paired.
+  var pairedNotice: String { VerifyFailure.isFailureNotice(notice) ? "" : notice }
   /// The paired menu is showing the voice steps (the listener is stopped meanwhile).
   @Published var voiceSetup = false
   /// The idle trusted listener is really running and nothing is connecting to it.
@@ -285,6 +329,8 @@ func makeCode(_ invitation: String) -> NSImage? {
   /// The paired menu's way to the voice steps: the listener steps aside until they are done.
   func beginVoiceSetup() {
     guard paired, !remote else { viewOnly = false; opened(); return }
+    // Never during a live session or a pairing: the steps would sit under it, stale.
+    guard canBeginVoiceSetup else { return }
     releaseIdleListener()
     viewOnly = false
     ended = false
@@ -326,6 +372,9 @@ func makeCode(_ invitation: String) -> NSImage? {
   init(defaults: UserDefaults = .standard) {
     self.defaults = defaults
     forgetPending = defaults.bool(forKey: Self.forgetPendingKey)
+    // Assigned here, not in the declarations: the observers above write to `defaults`.
+    autoListen = defaults.object(forKey: "autoListen") as? Bool ?? true
+    automatic = defaults.object(forKey: "automatic") as? Bool ?? true
   }
   /// How many empty-display looks the wait makes before it gives up. A later
   /// display change starts it again.
@@ -351,7 +400,8 @@ func makeCode(_ invitation: String) -> NSImage? {
   /// Everything except permissions: nothing else runs and nobody is mid-pairing.
   var shouldListenTrusted: Bool {
     child == nil && !trustedListening && !pocket && !browser && !running && !connected && !privateMode
-      && !remote && !screenLocked && !installingMic && !quitting && !forgetPending && qr == nil && hasTrustedIPhone
+      && !remote && !screenLocked && !installingMic && !quitting && !forgetPending && qr == nil && !voiceSetup
+      && hasTrustedIPhone
   }
   var webReady = false
   func refresh() {
@@ -691,7 +741,8 @@ func makeCode(_ invitation: String) -> NSImage? {
       return
     }
     if pocket {
-      let joined = connected
+      // `session -` may already have cleared `connected` after a normal session.
+      let joined = connected || pocketJoined
       // The helper says why the check failed. Without a reason, the old generic notice.
       if !joined, let reason = verifyFailure {
         notice = reason.notice
@@ -803,28 +854,53 @@ func makeCode(_ invitation: String) -> NSImage? {
     do { try input?.fileHandleForWriting.write(contentsOf: Data(("allow " + code + "\n").utf8)) }
     catch { stop("write-failed") }
   }
+  /// The audio calls behind the mic hand back. Live in the app; only a self-test model has another.
+  var mic: MicIO { micOverride ?? .live }
+  private var micOverride: MicIO?
+  /// Self-test only: inert unless testMode, so production can never run on a fake.
+  func useMic(_ io: MicIO) { if testMode { micOverride = io } }
+  /// A self-test model with fake audio runs the real glue; any other test model skips it.
+  private var micGlue: Bool { !testMode || micOverride != nil }
+  /// How long to wait before trying the restore again when there is no input to go back to.
+  var restoreRetryEvery: Duration = .seconds(3)
+  let restoreRetry = ReleaseWatch()
+  /// How often a pending hand back looks at Skydive again.
+  var releaseWatchEvery: Duration = .seconds(1)
   func route() {
-    if testMode { return }
+    guard micGlue else { return }
     if !voice { finishListening(); return }
     cancelRelease()
     stopRequest = nil
     if automatic {
-      if !Inputs.activate() { notice = "Couldn’t switch to the phone microphone. Check voice setup and try again." }
+      if !mic.activate() { notice = "Couldn’t switch to the phone microphone. Check voice setup and try again." }
+    } else if mic.holdsCable() {
+      // Phone voice is live but the Mac input is the phone cable and "use the phone" is off:
+      // the Mac mic comes back only once Skydive is confirmed not listening, as after End.
+      listening.trace = { [weak self] in self?.trace($0) }
+      listening.finish(force: true) { [weak self] confirmed in
+        guard let self, !automatic else { return }
+        afterStop(confirmed)
+      }
     } else {
-      Inputs.restore()
+      _ = mic.restore()
     }
   }
   func feedback(_ line: String) {
     guard pocket || trustedListening, connected, !recovering, !viewOnly, !testMode, let input else { return }
     try? input.fileHandleForWriting.write(contentsOf: Data((line + "\n").utf8))
   }
+  /// Do not expose the physical Mac mic to a listener that may still be on.
+  private func afterStop(_ confirmed: Bool) {
+    if confirmed { releaseInput() } else if !quitting && mic.holdsCable() { watchRelease() }
+  }
   private func finishListening() {
-    guard !testMode else { return }
-    // Phone voice was the Mac's mic: stop Skydive however it was started.
-    listening.finish(force: stopRequest != nil || quitting || Inputs.claimed) { [weak self] confirmed in
+    guard micGlue else { return }
+    listening.trace = { [weak self] in self?.trace($0) }
+    // Phone voice was the Mac's mic: stop Skydive however it was started. A leftover claim with
+    // another input selected is not that: it never presses Mute in a Skydive on the person's own mic.
+    listening.finish(force: stopRequest != nil || quitting || mic.holdsCable()) { [weak self] confirmed in
       guard let self, !voice else { return }
-      // Do not expose the physical Mac mic to a listener that may still be on.
-      if confirmed { releaseInput() } else if !quitting && Inputs.claimed { watchRelease() }
+      afterStop(confirmed)
       if let id = stopRequest {
         stopRequest = nil
         feedback((confirmed ? "stopped " : "unknown ") + id)
@@ -842,7 +918,7 @@ func makeCode(_ invitation: String) -> NSImage? {
     quitting = true
     cancelRelease()
     stop("quit")
-    guard !testMode, listening.stopping else { return false }
+    guard micGlue, listening.stopping else { return false }
     quitWaiting = true
     let deadline = Date().addingTimeInterval(5)
     func poll() {
@@ -911,6 +987,8 @@ func makeCode(_ invitation: String) -> NSImage? {
     trustedBusyUntil = .distantPast
     candidateTrust = nil
     pendingPhoneName = nil
+    pocketJoined = false
+    voiceSetup = false
     if trustedForcedViewOnly { viewOnly = false; trustedForcedViewOnly = false }
     let p = child
     child = nil
@@ -1165,6 +1243,7 @@ func makeCode(_ invitation: String) -> NSImage? {
           guard submitted || codeEntry, value == "pocket" else { stop("unexpected-session"); return }
           pairCode = nil
           if remote { RemotePair.clearCode() }
+          pocketJoined = true
           connected = true
           qr = nil
           pairing = false
