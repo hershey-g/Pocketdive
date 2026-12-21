@@ -200,6 +200,25 @@ function hostRoute(address) {
   return null
 }
 
+// WebKit hides a host candidate's address in getStats (empty or missing), but the same candidate is in the
+// remote description. Match a=candidate lines on port + protocol + typ host and classify those addresses. The
+// address stays in the page: only the route word leaves it. Lines that disagree, or none, report nothing.
+function offerRoute(port, protocol) {
+  let sdp
+  try { sdp = peer?.remoteDescription?.sdp } catch { return null }
+  const wanted = Number(port)
+  if (typeof sdp !== "string" || sdp.length > 200000 || !Number.isInteger(wanted) || wanted < 1 || wanted > 65535 ||
+      typeof protocol !== "string" || protocol === "") return null
+  const proto = protocol.toLowerCase()
+  const found = new Set()
+  for (const line of sdp.split(/\r?\n/)) {
+    const match = /^a=candidate:\S+ [0-9]+ (\S+) [0-9]+ (\S+) ([0-9]+) typ (\S+)/i.exec(line)
+    if (!match || match[4].toLowerCase() !== "host" || match[1].toLowerCase() !== proto || Number(match[3]) !== wanted) continue
+    found.add(hostRoute(match[2]))
+  }
+  return found.size === 1 ? [...found][0] : null
+}
+
 function routeOf(stats) {
   const byId = new Map()
   let pair = null
@@ -221,7 +240,11 @@ function routeOf(stats) {
   const remote = pair?.type === "candidate-pair" ? byId.get(pair.remoteCandidateId) : null
   if (!remote || remote.type !== "remote-candidate") return null
   if (remote.candidateType === "srflx" || remote.candidateType === "relay") return "internet"
-  if (remote.candidateType === "host") return hostRoute(remote.address ?? remote.ip)
+  const address = remote.address || remote.ip
+  const hidden = typeof address !== "string" || address.trim() === ""
+  if (remote.candidateType === "host") return hidden ? offerRoute(remote.port, remote.protocol) : hostRoute(address)
+  // A peer-reflexive candidate is only known when it matches a host line of the offer.
+  if (remote.candidateType === "prflx") return offerRoute(remote.port, remote.protocol)
   return null
 }
 
