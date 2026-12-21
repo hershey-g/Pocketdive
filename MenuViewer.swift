@@ -133,6 +133,8 @@ final class MenuViewer: NSObject, ObservableObject, WKNavigationDelegate {
   /// The Mac's cleaned name and route for this connection, held until this session is known to be on the trusted Mac.
   private var reportedName: String?
   private var reportedRoute: MenuRoute?
+  /// True once this connection has written its details, so later writes keep a route learned in it.
+  private var connectionRecorded = false
   /// A different Mac is already trusted. The screen asks before replacing it.
   @Published private(set) var pendingTrust: MenuInvite?
   /// A short, plain notice for the screen to show once.
@@ -183,8 +185,11 @@ final class MenuViewer: NSObject, ObservableObject, WKNavigationDelegate {
       MenuTrustedName.mayRecord(beganTrusted: beganTrusted, holdsSavedKey: savedTrustKey != nil),
       let link = trustedLink, let id = MenuInvite(link)?.id
     else { return }
-    MenuTrustedName.record(reportedName, trustedID: id)
-    MenuTrustedName.recordConnection(at: .now, route: reportedRoute, trustedID: id)
+    // Only while that trusted id is still the saved one, so close() after Forget or a forgotten close writes nothing.
+    let wrote = MenuTrustedName.recordSession(
+      name: reportedName, time: .now, route: reportedRoute, trustedID: id, savedID: Vault.trustedID(),
+      trustDeleted: trustDeleted, newConnection: !connectionRecorded)
+    if wrote { connectionRecorded = true }
   }
 
   /// How long a reconnect keeps trying. A trusted wake that never gets an answer gives up sooner
@@ -382,6 +387,7 @@ final class MenuViewer: NSObject, ObservableObject, WKNavigationDelegate {
     self.invite = invite
     connectionResumed = resuming
     reportedRoute = nil
+    connectionRecorded = false
     // A new pairing starts clean. Only a first pairing tracks leaving the app.
     if !resuming { awayDuringPairing = false }
     phase = resuming ? .reconnecting : .connecting
