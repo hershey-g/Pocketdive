@@ -1,0 +1,130 @@
+// SPDX-License-Identifier: GPL-3.0-only
+package app.pocketdive
+
+import com.google.zxing.BarcodeFormat
+import com.google.zxing.qrcode.QRCodeWriter
+import okhttp3.*
+import okio.ByteString
+import org.junit.Assert.*
+import org.junit.Assume.assumeTrue
+import org.junit.Test
+import java.security.MessageDigest
+import java.util.Base64
+import java.util.concurrent.LinkedBlockingQueue
+import java.util.concurrent.TimeUnit
+import javax.net.ssl.SSLHandshakeException
+
+class ProtocolTest {
+    private fun encode(data: ByteArray) = Base64.getUrlEncoder().withoutPadding().encodeToString(data)
+    private val token = encode(ByteArray(32))
+    private val name = encode("Office".toByteArray())
+    private val code = "R1:10.0.0.1:darwin:$name:$token:$token"
+
+    @Test fun parseBothHosts() {
+        assertEquals("Office", Peer.parse(" $code\n").name)
+        assertEquals("windows", Peer.parse(code.replace("darwin", "windows")).platform)
+        for (ip in listOf("172.31.0.2", "100.64.0.2", "192.168.1.9", "127.0.0.1"))
+            assertEquals(ip, Peer.parse(code.replace("10.0.0.1", ip)).ip)
+    }
+
+    @Test fun cameraRowsWithPaddingAndRotation() {
+        val size = 384
+        val stride = size + 32
+        val image = QRCodeWriter().encode(code, BarcodeFormat.QR_CODE, size, size)
+        val pixels = ByteArray(stride * size)
+        assertNull(readQr(pixels, stride, size, size))
+        for (y in 0 until size) for (x in 0 until size) {
+            pixels[y * stride + x] = if (image[y, size - 1 - x]) 0 else -1
+        }
+        assertEquals("Office", Peer.parse(requireNotNull(readQr(pixels, stride, size, size))).name)
+    }
+
+    @Test fun rejectInvalidCodes() {
+        val bad = listOf("https://example.org", code + ":", code.dropLast(1), code + "=",
+            code.replace("R1", "R2"), code.replace("darwin", "linux"), code.replace(name, ""),
+            code.replace(name, "_w"), code.replace(name, "Cg"), code.replace(token, "AAAA"),
+            code.dropLast(1) + "B") + listOf("example.org", "8.8.8.8", "10.0.0.256", "10.00.0.1",
+            "172.32.0.1", "100.128.0.1", "127.0.0.2", "10.0.0.1/path").map { code.replace("10.0.0.1", it) }
+        for (input in bad) assertThrows(Exception::class.java) { Peer.parse(input) }
+    }
+
+    @Test fun fullLeafDigest() {
+        val leaf = byteArrayOf(1, 2, 3)
+        val digest = encode(MessageDigest.getInstance("SHA-256").digest(leaf))
+        val trust = HostTrust(Peer.parse(code.replaceFirst(token, digest)))
+        assertTrue(trust.matches(leaf))
+        assertFalse(trust.matches(leaf + 4.toByte()))
+    }
+
+    @Test fun voiceOrderAndStaleReads() {
+        val sent = mutableListOf<String>()
+        val socket = object : WebSocket {
+            override fun request() = error("unused")
+            override fun queueSize() = 0L
+            override fun send(text: String) = sent.add(text)
+            override fun send(bytes: ByteString) = sent.add(bytes.hex())
+            override fun close(code: Int, reason: String?) = true
+            override fun cancel() {}
+        }
+        val session = Session(socket)
+        val first = Any()
+        val pcm = shortArrayOf(0x1234, -2)
+        session.frame()
+        assertFalse(session.audio(first, pcm, 2))
+        session.start(first)
+        assertTrue(session.audio(first, pcm, 2))
+        session.mute()
+        session.start(Any())
+        assertFalse(session.audio(first, pcm, 2))
+        session.close()
+        assertEquals(listOf("""{"op":"frame"}""", """{"op":"mic"}""", "3412feff",
+            """{"op":"mute"}""", """{"op":"mic"}""", """{"op":"mute"}"""), sent)
+    }
+
+    private class Probe : WebSocketListener() {
+        val events = LinkedBlockingQueue<Any>()
+        override fun onOpen(webSocket: WebSocket, response: Response) { events.add("open") }
+        override fun onMessage(webSocket: WebSocket, bytes: ByteString) { events.add(bytes) }
+        override fun onFailure(webSocket: WebSocket, t: Throwable, response: Response?) {
+            events.add(response?.code ?: t)
+        }
+        fun next() = events.poll(10, TimeUnit.SECONDS) ?: error("Timed out")
+    }
+
+    @Test fun syntheticHost() {
+        val path = System.getenv("POCKETDIVE_DEMO")
+        assumeTrue(!path.isNullOrBlank())
+        val host = ProcessBuilder(path, "-demo").start()
+        try {
+            val invitation = host.inputStream.bufferedReader().readLine() ?: error("Demo failed to start")
+            val peer = Peer.parse(invitation)
+            fun attempt(raw: String): Any {
+                val probe = Probe()
+                val socket = connect(Peer.parse(raw), probe)
+                return try { probe.next() } finally { socket.cancel() }
+            }
+            assertTrue(attempt(invitation.replace(peer.pin, token)) is SSLHandshakeException)
+            assertEquals(401, attempt(invitation.replace(peer.bearer, token)))
+            val probe = Probe()
+            val session = Session(connect(peer, probe))
+            try {
+                assertEquals("open", probe.next())
+                assertEquals(409, attempt(invitation))
+                repeat(3) {
+                    session.frame()
+                    val frame = probe.next() as ByteString
+                    assertEquals("ffd8", frame.substring(0, 2).hex())
+                }
+                val turn = Any()
+                session.start(turn)
+                assertTrue(session.audio(turn, ShortArray(480), 480))
+                session.mute()
+                session.frame()
+                assertTrue(probe.next() is ByteString)
+            } finally { session.close() }
+        } finally {
+            host.destroy()
+            host.waitFor()
+        }
+    }
+}
