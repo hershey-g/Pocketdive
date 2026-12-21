@@ -131,3 +131,91 @@ extension TrustTests {
     }
   }
 }
+
+// Fix pass 2: approval in the background keeps the connection until the trust ack is out.
+extension TrustTests {
+  static func backgroundWinddown() {
+    // The route the viewer takes: approval in the background waits, it does not suspend now.
+    check("after change: approval in the background suspends after trust",
+      MenuPairingLifecycle.afterPairingChange(scene: .background, from: .verifying, to: .approved)
+        == .suspendAfterTrust)
+    check("after change: failure in the background suspends now",
+      MenuPairingLifecycle.afterPairingChange(scene: .background, from: .verifying, to: .failed) == .suspendNow)
+    check("after change: approval in the foreground does nothing",
+      MenuPairingLifecycle.afterPairingChange(scene: .active, from: .verifying, to: .approved) == .none)
+    check("after change: approval while inactive does nothing",
+      MenuPairingLifecycle.afterPairingChange(scene: .inactive, from: .verifying, to: .approved) == .none)
+
+    // verify, approved, a main-actor turn, then trust: the ack goes out before the suspend.
+    do {
+      var w = MenuApprovalWinddown()
+      check("winddown: nothing waits before approval", !w.holding)
+      let first = w.approved(scene: .background)
+      check("winddown: approval in the background waits for trust, with a cap",
+        first == .startCap(seconds: 5) && w.holding)
+      // One main-actor turn passes with no timer: still holding, no suspend.
+      check("winddown: still waiting after a turn", w.holding && w.step == .waitingForTrust)
+      let ack = w.trustAckSent()
+      check("winddown: the trust ack starts a short flush, not a suspend",
+        ack == .startFlush(seconds: 0.4) && w.holding)
+      check("winddown: a repeated ack does not extend the flush", w.trustAckSent() == .none)
+      check("winddown: the flush ends in a suspend", w.timerFired() == .suspendNow && !w.holding)
+      check("winddown: a stale timer after that does nothing", w.timerFired() == .none)
+    }
+    // No trust key (browser pairing): the cap suspends.
+    do {
+      var w = MenuApprovalWinddown()
+      _ = w.approved(scene: .background)
+      check("winddown: no trust, the cap suspends", w.timerFired() == .suspendNow && !w.holding)
+    }
+    // Foreground approval, or a second approval, never starts it.
+    do {
+      var w = MenuApprovalWinddown()
+      check("winddown: foreground approval waits for nothing", w.approved(scene: .active) == .none && !w.holding)
+      check("winddown: an ack outside a winddown does nothing", w.trustAckSent() == .none)
+      _ = w.approved(scene: .background)
+      check("winddown: approving twice does not restart it", w.approved(scene: .background) == .none)
+      w.reset()
+      check("winddown: reset (app came back) clears it", !w.holding && w.timerFired() == .none)
+    }
+
+    // The background task follows the winddown: held through approval until the suspend.
+    do {
+      var ended: [Int] = []
+      var n = 0
+      let hold = MenuBackgroundHold(begin: { _ in n += 1; return 600 + n }, end: { ended.append($0) })
+      var w = MenuApprovalWinddown()
+      hold.pairing(.connecting)
+      hold.pairing(.verifying)
+      _ = w.approved(scene: .background)
+      hold.pairing(MenuPairingLifecycle.holdPhase(pairing: .approved, winddownHolding: w.holding))
+      check("winddown hold: approval does not end the task yet", ended.isEmpty && hold.isHolding)
+      _ = w.trustAckSent()
+      hold.pairing(MenuPairingLifecycle.holdPhase(pairing: .approved, winddownHolding: w.holding))
+      check("winddown hold: the flush keeps the task", ended.isEmpty && hold.isHolding)
+      _ = w.timerFired()
+      hold.pairing(MenuPairingLifecycle.holdPhase(pairing: .approved, winddownHolding: w.holding))
+      check("winddown hold: the task ends once after the suspend", ended == [601] && !hold.isHolding)
+    }
+    check("hold phase: approval in the foreground follows the phase",
+      MenuPairingLifecycle.holdPhase(pairing: .approved, winddownHolding: false) == .approved)
+    check("hold phase: other phases are untouched",
+      MenuPairingLifecycle.holdPhase(pairing: .failed, winddownHolding: true) == .failed)
+
+    // S2: a deadline that fires after the app was away says the app left.
+    let lost = MenuPairingLifecycle.lostWhileAwayMessage
+    let slow = "The code wasn’t entered on your Mac in time. Scan the new QR."
+    let silent = "Your Mac didn’t answer. Open the Pocketdive menu, keep it open and scan the new QR."
+    for phase in [MenuPairingPhase.connecting, .verifying] {
+      for fallback in [slow, silent] {
+        check("deadline \(phase): away says the app left",
+          MenuPairingLifecycle.deadlineMessage(pairing: phase, wasAway: true, fallback: fallback) == lost)
+        check("deadline \(phase): never away keeps its own text",
+          MenuPairingLifecycle.deadlineMessage(pairing: phase, wasAway: false, fallback: fallback) == fallback)
+      }
+    }
+    check("deadline: a resume deadline keeps its own text even after being away",
+      MenuPairingLifecycle.deadlineMessage(pairing: .idle, wasAway: true, fallback: silent) == silent)
+    check("deadline: the away text never says expired", !lost.lowercased().contains("expired"))
+  }
+}

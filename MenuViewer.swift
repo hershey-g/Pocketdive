@@ -94,8 +94,13 @@ final class MenuViewer: NSObject, ObservableObject, WKNavigationDelegate {
     })
   /// The app's scene, told by the home screen. A pairing that finishes while this is `.background`
   /// suspends the viewer (see syncHold).
-  var scene = MenuScene.active
+  var scene = MenuScene.active {
+    didSet { if scene == .active { cancelWinddown() } }
+  }
   private var lastPairing = MenuPairingPhase.idle
+  /// An approval in the background keeps the connection until the trust ack is out (see MenuApprovalWinddown).
+  private var winddown = MenuApprovalWinddown()
+  private var winddownTimer: Task<Void, Never>?
   /// This session began from the saved trusted invite, so its first recovery key is T itself.
   private let beganTrusted: Bool
   /// The trusted invite's link, in memory only while this session needs it. Never logged.
@@ -164,18 +169,48 @@ final class MenuViewer: NSObject, ObservableObject, WKNavigationDelegate {
     let now = pairingPhase
     let before = lastPairing
     lastPairing = now
-    hold.pairing(now)
+    if closed { cancelWinddown() }
+    switch MenuPairingLifecycle.afterPairingChange(scene: scene, from: before, to: now) {
+    case .none: break
+    case .suspendNow:
+      // Deferred, because this runs inside the phase change that is still being handled.
+      Task { @MainActor [weak self] in
+        guard let self, self.scene == .background, !self.closed else { return }
+        self.suspend()
+      }
+    case .suspendAfterTrust:
+      run(winddown.approved(scene: scene))
+    }
+    hold.pairing(MenuPairingLifecycle.holdPhase(pairing: now, winddownHolding: winddown.holding))
     let pairingEnded = (before == .connecting || before == .verifying) && now != .connecting && now != .verifying
     if pairingEnded { awayDuringPairing = false }
-    guard let plan = MenuPairingLifecycle.onPairingChange(scene: scene, from: before, to: now),
-      plan.suspendViewer
-    else { return }
-    // Approved while away: apply today's background behavior so resume() rebuilds on return.
-    // Deferred, because this runs inside the phase change that is still being handled.
-    Task { @MainActor [weak self] in
-      guard let self, self.scene == .background, !self.closed else { return }
-      self.suspend()
+  }
+
+  private func run(_ action: MenuApprovalWinddown.Action) {
+    switch action {
+    case .none: break
+    case .startCap(let seconds), .startFlush(let seconds):
+      winddownTimer?.cancel()
+      winddownTimer = Task { @MainActor [weak self] in
+        try? await Task.sleep(for: .seconds(seconds))
+        guard !Task.isCancelled, let self else { return }
+        self.run(self.winddown.timerFired())
+      }
+    case .suspendNow:
+      winddownTimer?.cancel()
+      winddownTimer = nil
+      if scene == .background, !closed { suspend() }
+      // suspend() resets the winddown and releases the background task; do it even if it did not run.
+      cancelWinddown()
     }
+  }
+
+  /// The approval no longer waits for its trust ack (app back, closed, suspended). Release the task.
+  private func cancelWinddown() {
+    winddownTimer?.cancel()
+    winddownTimer = nil
+    winddown.reset()
+    hold.pairing(pairingPhase)
   }
 
   /// The app left the foreground. Remember it if a pairing was waiting for its code.
@@ -237,6 +272,7 @@ final class MenuViewer: NSObject, ObservableObject, WKNavigationDelegate {
       menuTrace("suspend")
     #endif
     active = false
+    cancelWinddown()
     stopAttempt()
     if recovery != nil { phase = .reconnecting }
   }
@@ -275,7 +311,9 @@ final class MenuViewer: NSObject, ObservableObject, WKNavigationDelegate {
     deadline = Task { [weak self] in
       try? await Task.sleep(for: .seconds(seconds))
       guard !Task.isCancelled, let self else { return }
-      self.interrupted(message)
+      // Decided before interrupted()/fail(), which end the pairing and clear the away flag.
+      self.interrupted(MenuPairingLifecycle.deadlineMessage(
+        pairing: self.pairingPhase, wasAway: self.awayDuringPairing, fallback: message))
     }
   }
 
@@ -373,6 +411,8 @@ final class MenuViewer: NSObject, ObservableObject, WKNavigationDelegate {
       !closed
     else { return }
     webView?.evaluateJavaScript("confirmTrusted()", completionHandler: nil)
+    // Approved while away: the ack is out, so suspend after it has had a moment to flush.
+    run(winddown.trustAckSent())
   }
 
   @discardableResult

@@ -384,6 +384,32 @@ enum MenuPairingLifecycle {
     return plan(scene: .background, pairing: to)
   }
 
+  /// What to do with the viewer once a pairing has changed, scene considered. An approval in the
+  /// background must not suspend at once: the page is still sending the trust ack, and closing the
+  /// peer first drops it (the Mac would never hear `trust stored`).
+  enum PairingEnd: Equatable { case none, suspendNow, suspendAfterTrust }
+
+  static func afterPairingChange(scene: MenuScene, from: MenuPairingPhase, to: MenuPairingPhase)
+    -> PairingEnd
+  {
+    guard let plan = onPairingChange(scene: scene, from: from, to: to), plan.suspendViewer else {
+      return .none
+    }
+    return to == .approved ? .suspendAfterTrust : .suspendNow
+  }
+
+  /// The phase the background task follows. While an approval in the background waits for its
+  /// trust ack, the task is still needed, so the pairing counts as in flight.
+  static func holdPhase(pairing: MenuPairingPhase, winddownHolding: Bool) -> MenuPairingPhase {
+    pairing == .approved && winddownHolding ? .verifying : pairing
+  }
+
+  /// What a pairing deadline says. A deadline that fires after the app was away (typically right
+  /// on return, since the clock ran while suspended) is the app leaving, not a slow Mac.
+  static func deadlineMessage(pairing: MenuPairingPhase, wasAway: Bool, fallback: String) -> String {
+    lossMessage(pairing: pairing, wasAway: wasAway, error: nil) ?? fallback
+  }
+
   /// What the screen says when the pairing connection is lost. `wasAway`: the app left the
   /// foreground at some point since the pairing started.
   static func lossMessage(pairing: MenuPairingPhase, wasAway: Bool, error: MenuPairError?) -> String? {
@@ -459,4 +485,42 @@ final class MenuBackgroundHold {
     token = nil
     end(t)
   }
+}
+
+/// An approval that arrives while the app is in the background. The connection stays up, and so
+/// does the background task, until the trust ack has been sent and has had a moment to flush, or a
+/// short cap passes when no trust key comes (a browser or non-trust pairing). Then the viewer
+/// suspends like today's background behavior. Pure: the viewer runs the timers.
+struct MenuApprovalWinddown: Equatable {
+  enum Step: Equatable { case idle, waitingForTrust, flushing }
+  enum Action: Equatable { case none, startCap(seconds: Double), startFlush(seconds: Double), suspendNow }
+
+  static let capSeconds = 5.0
+  static let flushSeconds = 0.4
+
+  private(set) var step = Step.idle
+  var holding: Bool { step != .idle }
+
+  mutating func approved(scene: MenuScene) -> Action {
+    guard scene == .background, step == .idle else { return .none }
+    step = .waitingForTrust
+    return .startCap(seconds: Self.capSeconds)
+  }
+
+  /// `confirmTrusted()` went to the page. Give it a moment to reach the Mac, then suspend.
+  mutating func trustAckSent() -> Action {
+    guard step == .waitingForTrust else { return .none }
+    step = .flushing
+    return .startFlush(seconds: Self.flushSeconds)
+  }
+
+  /// The cap or the flush timer fired.
+  mutating func timerFired() -> Action {
+    guard step != .idle else { return .none }
+    step = .idle
+    return .suspendNow
+  }
+
+  /// The app came back, the viewer closed or suspended some other way.
+  mutating func reset() { step = .idle }
 }
