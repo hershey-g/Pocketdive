@@ -85,7 +85,7 @@ enum Vault {
 
   /// Reads the trusted invite behind Face ID or the passcode. Blocks while the system prompt is up.
   /// Pass `context` to keep the authenticated session for a later saveTrusted (Replace).
-  static func readTrusted(reason: String = MenuTrust.connectLabel, context: LAContext = LAContext()) -> TrustRead {
+  static func readTrusted(reason: String = MenuTrust.startReason, context: LAContext = LAContext()) -> TrustRead {
     recoverTrusted()
     context.localizedReason = reason
     var q = query(MenuTrust.trustedAccount)
@@ -202,6 +202,8 @@ enum Vault {
   /// Deletes the trusted item and any staging or backup copy of it.
   static func clearTrusted() {
     MenuTrust.clearTrusted(in: KeychainTrustedItems())
+    // The Mac's name, last connection and route go with it.
+    MenuTrustedName.clear()
   }
 
   private static func readData(_ account: String) throws -> Data? {

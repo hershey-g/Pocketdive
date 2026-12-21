@@ -2,6 +2,7 @@
 import CryptoKit
 import Foundation
 import os
+import UIKit
 
 #if DEBUG
   let menuLog = Logger(subsystem: "local.pocketdive.client", category: "menu")
@@ -139,9 +140,10 @@ struct MenuSignaling {
         guard offer.nonce == nonce, offer.offer.type == "offer" else { throw MenuPairError.invalid }
         let description = try await answer(offer)
         guard description.type == "answer", !description.sdp.isEmpty else { throw MenuPairError.invalid }
+        // The phone's name goes on every join, a resume included. Display only; cleaned in MenuNames.
+        let device = await MainActor.run { UIDevice.current.name }
         let sealed = try invite.seal(
-          "answer", MenuAnswer(nonce: nonce, answer: description, native: MenuTrust.nativeFlag(resuming: resuming),
-            repeats: MenuTrust.repeatsFlag(resuming: resuming), entry: MenuTrust.entryFlag(resuming: resuming)))
+          "answer", MenuAnswer.make(nonce: nonce, answer: description, resuming: resuming, device: device))
         // Resending the identical answer is idempotent on the server.
         let send = Request(action: "send", id: invite.id, slot: "answer", box: sealed)
         for attempt in 0... {

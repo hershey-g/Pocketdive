@@ -49,7 +49,9 @@ struct Home: View {
   @State var code = ""
   @State var remove: Peer?
   @State var privacy = false
-  @State private var trusted = Vault.hasTrusted()
+  @State private var trusted = Home.savedTrusted()
+  @State private var trustedName = MenuNames.fallbackMac
+  @State private var trustedDetail: String?
   @State private var connecting = false
   @State private var forgetMac = false
   @State private var trustNotice = ""
@@ -84,7 +86,7 @@ struct Home: View {
         if plan.closeLink { link.close() }
         if plan.suspendViewer { menu?.suspend() }
         if phase == .active {
-          trusted = Vault.hasTrusted()
+          refreshTrusted()
           restoreMenu()
           menu?.resume()
         }
@@ -131,6 +133,7 @@ struct Home: View {
         Text("Your iPhone will need a fresh QR and code to pair with it again.")
       }
       .task {
+        refreshTrusted()
         if phase == .active {
           restoreMenu()
           menu?.resume()
@@ -154,8 +157,62 @@ struct Home: View {
   private func closeMenu() {
     menu?.close()
     menu = nil
-    // Back home right away: the trusted Mac (saved or forgotten during the session) decides the button.
-    trusted = Vault.hasTrusted()
+    // Back home right away: the trusted Mac (saved or forgotten during the session) decides the card.
+    refreshTrusted()
+  }
+
+  /// Whether a trusted Mac is saved. Debug builds can fake it for simulator screenshots.
+  static func savedTrusted() -> Bool {
+    #if DEBUG
+      switch shot {
+      case "home-trusted", "home-trusted-long", "home-trusted-bare": return true
+      case "home-empty": return false
+      default: break
+      }
+    #endif
+    return Vault.hasTrusted()
+  }
+
+  #if DEBUG
+    /// Simulator screenshots of home: "-pdshot home-trusted|home-trusted-long|home-trusted-bare|home-empty".
+    /// Synthetic name and details only. Nothing is written to the Keychain or to the saved Mac's name.
+    static var shot: String? {
+      guard let i = args.firstIndex(of: "-pdshot"), i + 1 < args.count else { return nil }
+      return args[i + 1]
+    }
+  #endif
+
+  /// The saved Mac's trust, name and last connection, for the card. Display only.
+  private func refreshTrusted() {
+    trusted = Home.savedTrusted()
+    #if DEBUG
+      switch Home.shot {
+      case "home-trusted":
+        trustedName = "Studio Mac"
+        trustedDetail = MenuTrust.lastConnectedLine(
+          time: Calendar.current.date(bySettingHour: 13, minute: 45, second: 0, of: .now), route: .local, now: .now,
+          calendar: .current, locale: .current)
+        return
+      case "home-trusted-long":
+        trustedName = "Hershey Goldberger\u{2019}s Very Long MacBook Pro With A Name That Keeps Going"
+        trustedDetail = MenuTrust.lastConnectedLine(
+          time: Calendar.current.date(byAdding: .day, value: -1, to: .now), route: .internet, now: .now,
+          calendar: .current, locale: .current)
+        return
+      case "home-trusted-bare":
+        trustedName = MenuNames.fallbackMac
+        trustedDetail = nil
+        return
+      case "home-empty":
+        trustedName = MenuNames.fallbackMac
+        trustedDetail = nil
+        return
+      default: break
+      }
+    #endif
+    let id = trusted ? Vault.trustedID() : nil
+    trustedName = MenuTrustedName.shown(trustedID: id)
+    trustedDetail = MenuTrustedName.detail(trustedID: id)
   }
 
   /// One tap: Face ID unlocks the trusted invite, then it reconnects like a restored session.
@@ -174,7 +231,7 @@ struct Home: View {
         menu = viewer
         if phase == .active { viewer.resume() }
       case .missing:
-        trusted = false
+        refreshTrusted()
         trustNotice = "No Mac is saved on this iPhone. Scan a QR to pair."
       case .cancelled:
         break
@@ -193,7 +250,7 @@ struct Home: View {
       var told = false
       if case .found(let invite) = result { told = await MenuSignaling(invite: invite).revoke() }
       Vault.clearTrusted()
-      trusted = Vault.hasTrusted()
+      refreshTrusted()
       var alreadyGone = false
       if case .missing = result { alreadyGone = true }
       if !told && !alreadyGone { trustNotice = MenuTrust.forgetUnsentMessage }
@@ -287,6 +344,41 @@ struct Home: View {
       }
     }.padding(24).padding(.top, 12).presentationDragIndicator(.visible)
   }
+  /// The paired Mac: its name, where it was last reached, a big Start session (Face ID, no QR) and a way to forget it.
+  var pairedCard: some View {
+    VStack(alignment: .leading, spacing: 16) {
+      HStack(alignment: .top, spacing: 12) {
+        Image(systemName: "laptopcomputer").font(.system(size: 20, weight: .semibold)).foregroundStyle(ocean)
+          .frame(width: 44, height: 44).background(panel, in: .circle).accessibilityHidden(true)
+        VStack(alignment: .leading, spacing: 3) {
+          Text(MenuTrust.pairedTitle).font(.caption.weight(.semibold)).textCase(.uppercase)
+            .foregroundStyle(.secondary)
+          Text(trustedName).font(.title3.bold()).lineLimit(2).truncationMode(.tail)
+            .fixedSize(horizontal: false, vertical: true)
+          if let trustedDetail {
+            Text(trustedDetail).font(.footnote).foregroundStyle(.secondary).lineLimit(2)
+          }
+        }
+        Spacer(minLength: 0)
+        Menu {
+          Button(MenuTrust.forgetLabel, role: .destructive) { forgetMac = true }
+        } label: {
+          Image(systemName: "ellipsis").font(.system(size: 18, weight: .semibold)).foregroundStyle(.secondary)
+            .frame(width: 44, height: 44).contentShape(.rect)
+        }.accessibilityLabel("More options")
+      }
+      Button { connectTrusted() } label: {
+        HStack(spacing: 10) {
+          if connecting { ProgressView().tint(ink) } else { Image(systemName: "faceid") }
+          Text(MenuTrust.connectLabel)
+        }.font(.title3.weight(.semibold)).frame(maxWidth: .infinity).padding(.vertical, 18)
+          .foregroundStyle(ink).background(ocean, in: .capsule)
+      }.disabled(connecting)
+    }
+    .padding(18).background(panel, in: .rect(cornerRadius: 22))
+    .contextMenu { Button(MenuTrust.forgetLabel, role: .destructive) { forgetMac = true } }
+    .accessibilityElement(children: .contain)
+  }
   var devices: some View {
     VStack(alignment: .leading, spacing: 0) {
       ZStack(alignment: .leading) {
@@ -304,21 +396,12 @@ struct Home: View {
           Image(systemName: "plus").bold().frame(width: 44, height: 44).background(panel, in: .circle)
         }.accessibilityLabel("Pair computer")
       }.padding(.top, 20)
-      Text(
-        link.list.isEmpty
-          ? "No paired computers" : String(link.list.count) + " paired · Tap to connect"
-      ).font(.subheadline).foregroundStyle(.secondary).padding(.vertical, 12)
+      Text(MenuTrust.homeSubtitle(trusted: trusted, savedCount: link.list.count))
+        .font(.subheadline).foregroundStyle(.secondary).padding(.vertical, 12)
       ScrollView {
         VStack(spacing: 14) {
           if MenuTrust.home(hasTrusted: trusted, hasSession: menu != nil || link.selected != nil) == .connect {
-            Button { connectTrusted() } label: {
-              HStack {
-                if connecting { ProgressView().tint(ink) }
-                Label(MenuTrust.connectLabel, systemImage: "faceid").font(.headline)
-              }.frame(maxWidth: .infinity).padding().foregroundStyle(ink).background(ocean, in: .capsule)
-            }.disabled(connecting)
-            Button("Forget this Mac", role: .destructive) { forgetMac = true }
-              .font(.subheadline).padding(.bottom, 6)
+            pairedCard
           }
           if link.list.isEmpty && trusted == false {
             VStack(spacing: 20) {
@@ -354,9 +437,16 @@ struct Home: View {
           Button {
             pair = true
           } label: {
-            Label("Pair a computer", systemImage: "plus.circle").font(.headline).frame(
-              maxWidth: .infinity
-            ).padding().foregroundStyle(ink).background(ocean, in: .capsule)
+            if trusted {
+              // Start session is the one prominent button, so pairing another computer is quieter.
+              Label("Pair a computer", systemImage: "plus.circle").font(.subheadline.weight(.semibold)).frame(
+                maxWidth: .infinity
+              ).padding(.vertical, 12).foregroundStyle(ocean).background(panel, in: .capsule)
+            } else {
+              Label("Pair a computer", systemImage: "plus.circle").font(.headline).frame(
+                maxWidth: .infinity
+              ).padding().foregroundStyle(ink).background(ocean, in: .capsule)
+            }
           }
         }.padding(.top, 12)
       }
