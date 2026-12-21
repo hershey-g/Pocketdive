@@ -33,14 +33,20 @@ type pocketRoom struct {
 	// The phone declared itself the native app in its sealed answer. Set by
 	// negotiate, read once by the single goroutine that owns this attempt.
 	native bool
+	// The phone said in its sealed answer that it accepts a repeated welcome
+	// (new native builds). Build 8 ends the session on a second welcome, so
+	// the helper repeats only when this is set.
+	repeats bool
 }
 
 // The phone's sealed answer. "native" is the Pocketdive iPhone app declaring
-// itself. Older helpers and the browser client ignore or never send it.
+// itself. "repeats" is sent with it by builds that tolerate a repeated welcome.
+// Older helpers and the browser client ignore or never send either.
 type pocketAnswer struct {
-	Nonce  string
-	Answer webrtc.SessionDescription
-	Native bool `json:"native"`
+	Nonce   string
+	Answer  webrtc.SessionDescription
+	Native  bool `json:"native"`
+	Repeats bool `json:"repeats"`
 }
 type pocketReply struct {
 	Box        string
@@ -302,6 +308,7 @@ func (r *pocketRoom) negotiate(ctx context.Context, qr string, bind func(*webrtc
 		return nil, e
 	}
 	r.native = answer.Native
+	r.repeats = answer.Repeats
 	success = true
 	return pc, nil
 }

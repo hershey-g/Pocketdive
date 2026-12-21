@@ -304,7 +304,7 @@ func connectPocket(parent context.Context, room *pocketRoom, qr, secret string, 
 			}
 		}
 	}
-	err = servePocket(ctx, cancel, demo, viewOnly, ids, channel, pictures, packets, photos, secret, welcome, voice, confirmed, stored)
+	err = servePocket(ctx, cancel, demo, viewOnly, ids, channel, pictures, packets, photos, secret, welcome, voice, confirmed, stored, room.repeats)
 	cancel()
 	if !errors.Is(err, transportLost) || parent.Err() != nil {
 		// Tell Safari that an intentional stop must not start a recovery.
@@ -378,7 +378,7 @@ func sendPicture(dc *webrtc.DataChannel, id int, b []byte) error {
 	return nil
 }
 
-func servePocket(ctx context.Context, cancel context.CancelFunc, demo, viewOnly bool, ids []uint32, dc, images *webrtc.DataChannel, packets <-chan webrtc.DataChannelMessage, photos <-chan []byte, resume, trust string, voice *pocketVoice, confirmed func(), stored func()) error {
+func servePocket(ctx context.Context, cancel context.CancelFunc, demo, viewOnly bool, ids []uint32, dc, images *webrtc.DataChannel, packets <-chan webrtc.DataChannelMessage, photos <-chan []byte, resume, trust string, voice *pocketVoice, confirmed func(), stored func(), repeats bool) error {
 	send := func(s string) {
 		if dc.SendText(s) != nil {
 			cancel()
@@ -389,12 +389,14 @@ func servePocket(ctx context.Context, cancel context.CancelFunc, demo, viewOnly 
 	welcome := string(welcomeInfo(len(ids), driver, driver && voice.enabled, canDetail, resume, trust))
 	send(welcome)
 	// The phone confirms it saved T with {"type":"trusted"}. If that has not
-	// come, repeat the welcome (duplicates are harmless on the phone).
+	// come, repeat the welcome, but only for a phone that declared "repeats" in
+	// its sealed answer. TestFlight build 8 stops the session with "protocol" on
+	// a second welcome, so for it the welcome goes out exactly once.
 	var resend <-chan time.Time
 	resends := 0
 	resendTimer := time.NewTimer(trustResendEvery)
 	defer resendTimer.Stop()
-	if trust != "" && stored != nil {
+	if trust != "" && stored != nil && repeats {
 		resend = resendTimer.C
 	}
 	// Limit capture to one outstanding frame. A slow phone cannot grow a queue.
