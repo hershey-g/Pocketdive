@@ -75,7 +75,7 @@ enum Vault {
   static func hasTrusted() -> Bool {
     let context = LAContext()
     context.interactionNotAllowed = true
-    var q = query("menu-trusted")
+    var q = query(MenuTrust.trustedAccount)
     q[kSecReturnAttributes as String] = true
     q[kSecUseAuthenticationContext as String] = context
     let status = SecItemCopyMatching(q as CFDictionary, nil)
@@ -86,7 +86,7 @@ enum Vault {
   static func readTrusted(reason: String = MenuTrust.connectLabel) -> TrustRead {
     let context = LAContext()
     context.localizedReason = reason
-    var q = query("menu-trusted")
+    var q = query(MenuTrust.trustedAccount)
     q[kSecReturnData as String] = true
     q[kSecUseAuthenticationContext as String] = context
     var result: CFTypeRef?
@@ -108,7 +108,7 @@ enum Vault {
   static func trustedID() -> String? {
     let context = LAContext()
     context.interactionNotAllowed = true
-    var q = query("menu-trusted")
+    var q = query(MenuTrust.trustedAccount)
     q[kSecReturnAttributes as String] = true
     q[kSecUseAuthenticationContext as String] = context
     var result: CFTypeRef?
@@ -121,20 +121,37 @@ enum Vault {
 
   /// Saves the trusted invite behind Face ID or the passcode. Only a phone with no passcode set
   /// may fall back to a plain this-device-only item; any other failure throws and saves nothing.
-  /// The new item is added under a temporary account first, so a failed add never touches the old
-  /// key. Only then is the old one removed and the new one moved into place.
+  /// MenuTrust.swapTrusted moves the old item to a backup account, adds the new one, and puts the
+  /// old one back if that fails, so a failed save never loses the old key.
   static func saveTrusted(_ invite: MenuInvite) throws {
-    let data = Data(invite.link.utf8)
-    let staging = "menu-trusted-new"
-    SecItemDelete(query(staging) as CFDictionary)
-    try addTrusted(data, id: invite.id, account: staging)
-    SecItemDelete(query("menu-trusted") as CFDictionary)
-    let moved = SecItemUpdate(
-      query(staging) as CFDictionary, [kSecAttrAccount as String: "menu-trusted"] as CFDictionary)
-    if moved != errSecSuccess {
-      // Could not rename. Add it at the real account from the data in hand, then drop the staging item.
-      SecItemDelete(query(staging) as CFDictionary)
-      try addTrusted(data, id: invite.id, account: "menu-trusted")
+    try MenuTrust.swapTrusted(link: invite.link, id: invite.id, in: KeychainTrustedItems())
+  }
+
+  /// The real Keychain behind MenuTrust.swapTrusted.
+  private final class KeychainTrustedItems: TrustedItems {
+    func exists(_ account: String) -> Bool {
+      let context = LAContext()
+      context.interactionNotAllowed = true
+      var q = Vault.query(account)
+      q[kSecReturnAttributes as String] = true
+      q[kSecUseAuthenticationContext as String] = context
+      let status = SecItemCopyMatching(q as CFDictionary, nil)
+      return status == errSecSuccess || status == errSecInteractionNotAllowed
+    }
+
+    func add(_ account: String, link: String, id: String) throws {
+      try Vault.addTrusted(Data(link.utf8), id: id, account: account)
+    }
+
+    func delete(_ account: String) {
+      SecItemDelete(Vault.query(account) as CFDictionary)
+    }
+
+    func rename(_ from: String, to: String) throws {
+      guard
+        SecItemUpdate(Vault.query(from) as CFDictionary, [kSecAttrAccount as String: to] as CFDictionary)
+          == errSecSuccess
+      else { throw CocoaError(.fileWriteNoPermission) }
     }
   }
 
@@ -159,8 +176,9 @@ enum Vault {
     guard status == errSecSuccess else { throw CocoaError(.fileWriteNoPermission) }
   }
 
+  /// Deletes the trusted item and any staging or backup copy of it.
   static func clearTrusted() {
-    SecItemDelete(query("menu-trusted") as CFDictionary)
+    MenuTrust.clearTrusted(in: KeychainTrustedItems())
   }
 
   private static func readData(_ account: String) throws -> Data? {

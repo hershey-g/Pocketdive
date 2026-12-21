@@ -155,6 +155,28 @@ async function approved(welcome) {
   return session
 }
 
+test("a repeated welcome re-reports the same trust key only, and the page keeps no copy of it", async () => {
+  const key = "A".repeat(43)
+  const session = await approved({ trust: key })
+  const { context, sent } = session
+  try {
+    const trustEvents = () => session.events.filter(event => event.kind === "trust").length
+    assert.equal(trustEvents(), 1)
+    assert.equal(session.value("trust"), key)
+    assert.equal(runInContext("typeof welcomeTrust", context), "undefined")
+    assert.notEqual(runInContext("welcomeTag", context), key)
+    context.confirmTrusted()
+    session.host({ type: "welcome", count: 1, trust: key })
+    assert.equal(trustEvents(), 2)
+    assert.equal(session.value("trust"), key)
+    session.host({ type: "welcome", count: 1, trust: "B".repeat(43) })
+    assert.equal(session.value("ended"), "protocol")
+    assert.equal(sent.filter(text => text === JSON.stringify({ type: "trusted" })).length, 1)
+  } finally {
+    context.close()
+  }
+})
+
 test("switches displays and drops late parts of the old display", async () => {
   const session = await approved({ count: 2 })
   const { context, sent } = session

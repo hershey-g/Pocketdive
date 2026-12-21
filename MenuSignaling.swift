@@ -82,8 +82,11 @@ struct MenuSignaling {
     let session = openSession()
     defer { session.invalidateAndCancel() }
     let status = try await post(Request(action: "resume", id: invite.id, slot: nil), using: session)
-    if let closed = status.closed, (try? invite.open("close", closed, as: String.self)) == "end" {
-      throw MenuPairError.ended
+    // end (the phone ended it) or forgot (the Mac forgot this phone) both mean this key is dead.
+    if let closed = status.closed, let value = try? invite.open("close", closed, as: String.self),
+      MenuTrust.closeMeansForgotten(value)
+    {
+      throw MenuPairError.ended(value)
     }
     let key = MenuInvite.freshKey()
     guard let next = invite.rekey(key) else { throw MenuPairError.invalid }

@@ -88,7 +88,8 @@ struct MenuInvite {
 }
 
 enum MenuPairError: LocalizedError {
-  case expired, used, unavailable, invalid, ended
+  /// `ended` carries the close value the mailbox held (`end` or `forgot`).
+  case expired, used, unavailable, invalid, ended(String)
 
   var errorDescription: String? {
     switch self {
@@ -115,6 +116,23 @@ struct MenuAnswer: Encodable {
 }
 
 enum MenuHome: Equatable { case connect, pair, session }
+
+/// What a forgotten (or ordinary) close means for the saved trusted Mac.
+struct MenuForgottenHandling: Equatable {
+  var deleteTrusted: Bool
+  var message: String?
+}
+
+/// What to do with a trust key that a welcome carried.
+enum MenuWelcomeTrust: Equatable { case ignore, save, resendAck }
+
+/// The trusted Keychain item, as the swap needs it. The real one lives in Link.swift.
+protocol TrustedItems: AnyObject {
+  func exists(_ account: String) -> Bool
+  func add(_ account: String, link: String, id: String) throws
+  func delete(_ account: String)
+  func rename(_ from: String, to: String) throws
+}
 
 /// Pure deciders for the trusted iPhone flow. The long-lived trust key T works like a recovery
 /// key: its invite is origin + "/#pocket=" + T. Nothing here logs or stores a key.
@@ -166,6 +184,75 @@ enum MenuTrust {
   /// already saved). Never after a failed save or a declined Replace.
   static func shouldSendTrusted(welcomeCarriedTrust: Bool, resumed: Bool, saved: Bool) -> Bool {
     welcomeCarriedTrust && !resumed && saved
+  }
+
+  /// True only for exactly `end` (the phone ended the mailbox) or `forgot` (the Mac forgot the phone).
+  static func closeMeansForgotten(_ value: String) -> Bool {
+    value == "end" || value == "forgot"
+  }
+
+  /// A forgotten close on the trusted mailbox deletes the trusted item and says so. Anything else
+  /// (no close, another value, or a session that is not on the trusted mailbox) never deletes it.
+  static func handleClose(_ value: String?, mailboxIsTrusted: Bool) -> MenuForgottenHandling {
+    guard mailboxIsTrusted, let value, closeMeansForgotten(value) else {
+      return MenuForgottenHandling(deleteTrusted: false, message: nil)
+    }
+    return MenuForgottenHandling(deleteTrusted: true, message: forgottenMessage)
+  }
+
+  /// `savedKey` is the key this session already holds (nil if none, or the save failed).
+  /// save: first sight of a valid key. resendAck: the same key again. ignore: anything else.
+  static func onWelcome(trust: String?, resumed: Bool, savedKey: String?) -> MenuWelcomeTrust {
+    guard !resumed, let trust, isKey(trust) else { return .ignore }
+    guard let savedKey else { return .save }
+    return savedKey == trust ? .resendAck : .ignore
+  }
+
+  static let trustedAccount = "menu-trusted"
+  /// Left over from an older build that staged the new key here. Nothing reads it; only cleared.
+  static let stagingAccount = "menu-trusted-new"
+  /// Where the old key waits while a swap is in flight.
+  static let backupAccount = "menu-trusted-old"
+
+  /// Puts the new trusted key in place without ever losing the old one. The old item is moved to
+  /// the backup account (same access control, no Face ID), the new one is added with its full
+  /// access control, and only then does the backup go. If the add fails the old item is moved
+  /// back, so `trustedAccount` holds the old key on any failure. Never updates an item in place,
+  /// because an update keeps the existing item's weaker access class.
+  static func swapTrusted(link: String, id: String, in items: TrustedItems) throws {
+    // An interrupted earlier swap may have left the old key only in the backup account.
+    if items.exists(backupAccount), !items.exists(trustedAccount) {
+      try? items.rename(backupAccount, to: trustedAccount)
+    }
+    if items.exists(backupAccount), items.exists(trustedAccount) { items.delete(backupAccount) }
+
+    let hadOld = items.exists(trustedAccount)
+    if hadOld { try items.rename(trustedAccount, to: backupAccount) }
+    do {
+      try items.add(trustedAccount, link: link, id: id)
+    } catch {
+      if hadOld {
+        for _ in 0..<3 {
+          if (try? items.rename(backupAccount, to: trustedAccount)) != nil { break }
+        }
+      }
+      throw error
+    }
+    items.delete(backupAccount)
+  }
+
+  /// Forget: no copy of the trusted key may stay, in the real slot, the old staging slot or the backup.
+  static func clearTrusted(in items: TrustedItems) {
+    for account in [trustedAccount, stagingAccount, backupAccount] { items.delete(account) }
+  }
+
+  /// Whether a welcome's key should raise the Replace question. Not while a question is open, not
+  /// while a Replace for this same key is in flight (the Mac repeats its welcome every few
+  /// seconds and the phone has not saved the key yet), and not for a key answered Keep.
+  static func shouldAskReplace(welcomeKey: String, questionOpen: Bool, replacingKey: String?, declinedKey: String?)
+    -> Bool
+  {
+    !questionOpen && replacingKey != welcomeKey && declinedKey != welcomeKey
   }
 
   static func isKey(_ value: String) -> Bool {
