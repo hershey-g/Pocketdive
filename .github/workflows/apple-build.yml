@@ -1,5 +1,5 @@
 # SPDX-License-Identifier: GPL-3.0-only
-name: Pocketdive Apple build
+name: Pairhop Apple build
 
 on:
   pull_request:

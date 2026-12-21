@@ -1,4 +1,4 @@
-Pocketdive third-party notices
+Pairhop third-party notices
 
 @fontsource-variable/dm-sans 5.3.1
 

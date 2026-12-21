@@ -1,4 +1,4 @@
-# Pocketdive contributor notes
+# Pairhop contributor notes
 
 Read HANDOFF.md before setup. Work on a feature branch and review changes against main. The build does not deploy or enable automatic login.
 

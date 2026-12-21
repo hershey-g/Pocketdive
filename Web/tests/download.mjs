@@ -41,7 +41,7 @@ async function check(browserType, hasDownload) {
       assert.match(await project.innerText(), /Free and open source\./)
       const github = project.getByRole("link", { name: "GitHub", exact: true })
       assert(await github.isVisible())
-      assert.equal(await github.getAttribute("href"), "https://github.com/Samraaj/Pocketdive")
+      assert.equal(await github.getAttribute("href"), "https://github.com/hershey-g/Pocketdive")
       assert.equal(await github.getAttribute("target"), "_blank")
       assert.equal(await github.getAttribute("rel"), "noopener noreferrer")
       const source = project.getByRole("link", { name: "Source code" })
@@ -49,7 +49,7 @@ async function check(browserType, hasDownload) {
       assert(await source.evaluate((link) => link.hasAttribute("download")))
       const href = await source.getAttribute("href")
       if (hasDownload) assert.match(href, /^\/downloads\/Pocketdive-\d+\.\d+\.\d+-source\.zip$/)
-      else assert.equal(href, "https://pocketdive.ai/source/Pocketdive-source.zip")
+      else assert.equal(href, "https://github.com/hershey-g/Pocketdive/archive/refs/heads/main.zip")
     }
     await checkSource(page)
     const shot = async (view, name) => {
@@ -85,7 +85,7 @@ async function check(browserType, hasDownload) {
       const voiceSource = page.getByRole("dialog").getByRole("link", { name: "download the source code" })
       assert.equal(
         await voiceSource.getAttribute("href"),
-        "https://pocketdive.ai/source/Pocketdive-source.zip",
+        "https://github.com/hershey-g/Pocketdive/archive/refs/heads/main.zip",
       )
       return
     }
@@ -125,9 +125,9 @@ async function check(browserType, hasDownload) {
     }
     await shot(page, "01-Mac-download")
     await download(page, "Download for Mac", app)
-    const dialog = page.getByRole("dialog", { name: "Open Pocketdive" })
+    const dialog = page.getByRole("dialog", { name: "Open Pairhop" })
     await dialog.getByText(/Apple silicon/).waitFor()
-    await shot(page, "02-Open-Pocketdive")
+    await shot(page, "02-Open-Pairhop")
     await download(dialog, "Download again", app)
     await download(dialog, "Source code", source)
     await download(dialog, "Checksums", "SHA256SUMS.txt")

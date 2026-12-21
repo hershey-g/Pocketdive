@@ -790,7 +790,7 @@ func makeCode(_ invitation: String) -> NSImage? {
       return
     }
     notice =
-      "Couldn’t run the host. Stop any Terminal copy of Pocketdive and check Keychain access, then turn sharing on again."
+      "Couldn’t run the host. Stop any Terminal copy of Pairhop and check Keychain access, then turn sharing on again."
   }
   static let privateSharingStoppedNotice = "Private sharing stopped unexpectedly. Choose Add Pairhop XR to try again."
 
@@ -854,12 +854,12 @@ func makeCode(_ invitation: String) -> NSImage? {
     else { return }
     if (pocket || trustedListening) && !connected { stop("browser-voice") }
     guard child == nil else {
-      showMessage("Pocketdive is busy", "End your current session or switch off private sharing before connecting Pocketdive.")
+      showMessage("Pairhop is busy", "End your current session or switch off private sharing before connecting Pairhop.")
       return
     }
     driver = (driverProbe ?? { Inputs.cable != nil })()
     guard driver || (testMode && driverProbe == nil) else {
-      showMessage("Finish voice setup", "Open Pocketdive in the menu bar and enable your phone microphone. You can still share your screens and phone camera.")
+      showMessage("Finish voice setup", "Open Pairhop in the menu bar and enable your phone microphone. You can still share your screens and phone camera.")
       // The listener was stopped to make room. Nothing runs now, so put it back.
       startTrustedListener()
       return
@@ -885,8 +885,8 @@ func makeCode(_ invitation: String) -> NSImage? {
     } else {
       let alert = NSAlert()
       alert.messageText = "Connect phone voice to this Mac?"
-      alert.informativeText = "Check that Pocketdive shows " + code.prefix(3) + " " + code.suffix(3) +
-        ". When you unmute the phone, Pocketdive can use your phone as the Mac microphone and start Skydive. Other apps using that input may hear you. Mute to stop."
+      alert.informativeText = "Check that Pairhop shows " + code.prefix(3) + " " + code.suffix(3) +
+        ". When you unmute the phone, Pairhop can use your phone as the Mac microphone and start Skydive. Other apps using that input may hear you. Mute to stop."
       alert.addButton(withTitle: "Cancel")
       alert.addButton(withTitle: "Allow this session")
       prompt = alert
@@ -1174,7 +1174,7 @@ func makeCode(_ invitation: String) -> NSImage? {
           }
         }
       }
-    } catch { stop("launch-failed"); notice = "The host helper couldn’t start. Reinstall Pocketdive." }
+    } catch { stop("launch-failed"); notice = "The host helper couldn’t start. Reinstall Pairhop." }
   }
   func take(_ line: String, from process: Process) -> Bool {
     guard child === process else {
@@ -1214,7 +1214,7 @@ func makeCode(_ invitation: String) -> NSImage? {
       // A mismatched helper must never send the phone to a different website.
       guard value.hasPrefix(pocketdiveSite.absoluteString + "/#pocket="), let code = makeCode(value) else {
         stop("bad-link")
-        notice = "Couldn’t create a Pocketdive code. Reopen the app and try again."
+        notice = "Couldn’t create a Pairhop code. Reopen the app and try again."
         return
       }
       qr = code
@@ -1345,7 +1345,7 @@ func makeCode(_ invitation: String) -> NSImage? {
         }
         if !testMode && (pocket || browser) && activeSession == nil {
           activeSession = ProcessInfo.processInfo.beginActivity(
-            options: [.idleSystemSleepDisabled], reason: "Pocketdive phone session")
+            options: [.idleSystemSleepDisabled], reason: "Pairhop phone session")
         }
         peer = browser || pocket ? "iPhone browser" : "Private viewer · " + value
         connected = true
@@ -1368,9 +1368,9 @@ func makeCode(_ invitation: String) -> NSImage? {
       switch value {
       case "pair": notice = "This connection expired or was interrupted. Try a fresh code."
       case "audio": notice = "Voice is unavailable. Finish microphone setup and restart your Mac."
-      case "access": notice = "Allow Pocketdive in Accessibility, then retry."
+      case "access": notice = "Allow Pairhop in Accessibility, then retry."
       case "trust": notice = forgetPending ? forgetFailedNotice : ""
-      default: notice = "Allow Pocketdive in Screen Recording, then quit and reopen Pocketdive."
+      default: notice = "Allow Pairhop in Screen Recording, then quit and reopen Pairhop."
       }
     default: break
     }
@@ -1440,7 +1440,7 @@ func makeCode(_ invitation: String) -> NSImage? {
     connected = true
     if !testMode && activeSession == nil {
       activeSession = ProcessInfo.processInfo.beginActivity(
-        options: [.idleSystemSleepDisabled], reason: "Pocketdive phone session")
+        options: [.idleSystemSleepDisabled], reason: "Pairhop phone session")
     }
     updateIcon?()
   }
@@ -1453,9 +1453,9 @@ func makeCode(_ invitation: String) -> NSImage? {
       }
       refresh()
       if SMAppService.mainApp.status == .requiresApproval {
-        notice = "Approve Pocketdive in System Settings → Login Items."
+        notice = "Approve Pairhop in System Settings → Login Items."
       }
-    } catch { notice = "Install Pocketdive in Applications to use Open at login." }
+    } catch { notice = "Install Pairhop in Applications to use Open at login." }
   }
   func cancelPermissionWait() {
     permissionWait?.cancel()
@@ -1552,7 +1552,7 @@ func makeCode(_ invitation: String) -> NSImage? {
         let brand = Bundle.main.object(forInfoDictionaryKey: "CFBundleName") as? String
         let art = Bundle.main.url(forResource: "sky", withExtension: "webp").flatMap { NSImage(contentsOf: $0) }
         let ok = MicrophoneSetup.validBundle && ready && meter && !m.connected && !m.voice && m.level == 0 && m.delay.isEmpty
-          && brand == "Pocketdive" && art?.isValid == true
+          && brand == "Pairhop" && art?.isValid == true
         print("BlackHole detected:", m.driver)
         self.model.stop()
         guard m.testSetup() else { print("FAIL: menu setup"); exit(1) }
@@ -1748,7 +1748,7 @@ func makeCode(_ invitation: String) -> NSImage? {
   func icon() {
     let badge = model.voice ? "mic.fill" : model.connected ? "iphone.gen3" : model.running ? "display" : nil
     item.button?.image = MenuMark.image(status: badge)
-    item.button?.toolTip = "Pocketdive · " + model.status
+    item.button?.toolTip = "Pairhop · " + model.status
   }
   @objc func toggle() {
     if pairWindow != nil {

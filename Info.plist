@@ -1,8 +1,8 @@
 <plist version="1.0"><dict>
 <key>CFBundleIdentifier</key><string>$(PRODUCT_BUNDLE_IDENTIFIER)</string>
 <key>CFBundleExecutable</key><string>Pocketdive</string>
-<key>CFBundleDisplayName</key><string>Pocketdive</string>
-<key>CFBundleName</key><string>Pocketdive</string>
+<key>CFBundleDisplayName</key><string>Pairhop</string>
+<key>CFBundleName</key><string>Pairhop</string>
 <key>CFBundleShortVersionString</key><string>0.4.0</string>
 <key>UISupportedInterfaceOrientations</key><array><string>UIInterfaceOrientationPortrait</string></array>
 <key>CFBundleVersion</key><string>12</string>

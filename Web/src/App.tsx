@@ -61,17 +61,17 @@ export function Brand() {
         />
         <rect x="19" y="33" width="10" height="14" rx="3" fill="currentColor" />
       </svg>
-      Pocketdive
+      Pairhop
     </div>
   )
 }
-const sourceURL = macVersion ? archive("source") : "https://pocketdive.ai/source/Pocketdive-source.zip"
+const sourceURL = macVersion ? archive("source") : "https://github.com/hershey-g/Pocketdive/archive/refs/heads/main.zip"
 
 function ProjectLink() {
   return (
     <div className="project">
       <span>Free and open source.</span>
-      <a href="https://github.com/Samraaj/Pocketdive" target="_blank" rel="noopener noreferrer">
+      <a href="https://github.com/hershey-g/Pocketdive" target="_blank" rel="noopener noreferrer">
         GitHub <ArrowUpRight size={15} />
       </a>
       <a href={sourceURL} download>
@@ -82,7 +82,7 @@ function ProjectLink() {
 }
 const info: Record<Panel, { title: string; icon: typeof Camera }> = {
   guide: { title: "How it works", icon: ScanLine },
-  install: { title: "Open Pocketdive", icon: Download },
+  install: { title: "Open Pairhop", icon: Download },
 
   audio: { title: "Talk to Skydive", icon: Mic },
   privacy: { title: "Your connection", icon: ShieldCheck },
@@ -117,7 +117,7 @@ function Sheet({ panel, show, close }: { panel: Panel; show: (p: Panel) => void;
         {panel === "install" && macVersion && (
           <>
             <p>
-              Open the ZIP, move <strong>Pocketdive</strong> to Applications and open it. Scan the code from
+              Open the ZIP, move <strong>Pocketdive.app</strong> to Applications and open it. Scan the code from
               the parachute in your Mac’s menu bar.
             </p>
             <p className="tip">
@@ -127,7 +127,7 @@ function Sheet({ panel, show, close }: { panel: Panel; show: (p: Panel) => void;
               <Download /> Download again
             </a>
             <small>
-              Pocketdive {macVersion} · Apple silicon · macOS 14 or later
+              Pairhop {macVersion} · Apple silicon · macOS 14 or later
               <br />
               <a href={archive("source")} download>
                 Source code
@@ -169,11 +169,11 @@ function Sheet({ panel, show, close }: { panel: Panel; show: (p: Panel) => void;
         {native && panel === "audio" && (
           <>
             <p>
-              Tap Unmute and allow microphone access on your phone. Pocketdive routes your voice to Skydive on
+              Tap Unmute and allow microphone access on your phone. Pairhop routes your voice to Skydive on
               your Mac. Check for Listening before speaking.
             </p>
             <p>
-              If voice isn’t ready, finish setup in the Pocketdive menu on your Mac and scan a new code. Open
+              If voice isn’t ready, finish setup in the Pairhop menu on your Mac and scan a new code. Open
               Skydive in the ChatGPT sidebar if it isn’t running.
             </p>
             <p className="tip">
@@ -223,7 +223,7 @@ function Sheet({ panel, show, close }: { panel: Panel; show: (p: Panel) => void;
             ) : (
               <p>
                 {macVersion ? (
-                  "Open pocketdive.ai on your Mac to download Pocketdive."
+                  "Open github.com/hershey-g/Pocketdive on your Mac to download Pairhop."
                 ) : (
                   <>
                     For voice,{" "}
@@ -238,16 +238,16 @@ function Sheet({ panel, show, close }: { panel: Panel; show: (p: Panel) => void;
             )}
             <ol className="steps">
               <li>
-                Open Pocketdive on the Mac and follow the setup prompts. Open Skydive in ChatGPT and leave it
+                Open Pairhop on the Mac and follow the setup prompts. Open Skydive in ChatGPT and leave it
                 muted.
               </li>
               <li>
-                For the quickest connection, open the Pocketdive menu bar icon and scan its code. If you
+                For the quickest connection, open the Pairhop menu bar icon and scan its code. If you
                 paired from this browser instead, use the step below.
               </li>
               <li>
                 After pairing, click <strong>Connect Mac app</strong> in the Mac tab. Allow the local
-                connection and verify the six digits in Pocketdive. Tap <strong>Unmute</strong> on your phone
+                connection and verify the six digits in Pairhop. Tap <strong>Unmute</strong> on your phone
                 and check for Listening in Skydive.
               </li>
             </ol>
@@ -268,11 +268,11 @@ function Sheet({ panel, show, close }: { panel: Panel; show: (p: Panel) => void;
           <>
             <p>
               {native
-                ? "Keep the QR and six digits private. Use Pocketdive 0.5 or later to require approval on your Mac. End the session in the Mac menu or tap Close here."
+                ? "Keep the QR and six digits private. Use Pairhop 0.5 or later to require approval on your Mac. End the session in the Mac menu or tap Close here."
                 : "Each browser code expires after five minutes. Enter only the six digits shown on your own phone. Keep the code private."}
             </p>
             <p>
-              Your screens, voice and camera are encrypted between devices. Pocketdive doesn’t record them.
+              Your screens, voice and camera are encrypted between devices. Pairhop doesn’t record them.
               Vercel briefly stores encrypted pairing messages. Cloudflare may carry the encrypted call.
               Network providers including Google and Cloudflare may see your IP address.
             </p>
@@ -287,7 +287,7 @@ function Sheet({ panel, show, close }: { panel: Panel; show: (p: Panel) => void;
                 it. Your mic and camera stay off until you turn them on again.
               </p>
             )}
-            <small>Pocketdive is an independent tool. It isn’t affiliated with OpenAI.</small>
+            <small>Pairhop is an independent tool. It isn’t affiliated with OpenAI.</small>
           </>
         )}
         {panel !== "guide" && panel !== "install" && (
@@ -341,8 +341,8 @@ function Match({ s, link }: { s: State; link: Session }) {
         <>
           <p>
             {native
-              ? "Type these six digits in the Pocketdive menu on your own Mac."
-              : "Type these six digits in the Pocketdive tab on your own computer."}{" "}
+              ? "Type these six digits in the Pairhop menu on your own Mac."
+              : "Type these six digits in the Pairhop tab on your own computer."}{" "}
             Never send them to anyone.
           </p>
           <div className="digits">
@@ -459,8 +459,8 @@ export default function App() {
                 <h2>Start on your Mac</h2>
                 <p>
                   {macVersion
-                    ? "Visit pocketdive.ai on your Mac to download Pocketdive. Scan the code in the Mac menu bar with your phone’s camera."
-                    : "Open pocketdive.ai on your Mac, or click Pocketdive in the menu bar. Scan the code with your phone’s camera."}
+                    ? "Visit github.com/hershey-g/Pocketdive on your Mac to download Pairhop. Scan the code in the Mac menu bar with your phone’s camera."
+                    : "Open pocketdive.ai on your Mac, or click Pairhop in the menu bar. Scan the code with your phone’s camera."}
                 </p>
                 <ProjectLink />
                 <button className="minor" onClick={() => setGuest(false)}>
@@ -497,7 +497,7 @@ export default function App() {
                       ? "Keep this tab open. Your mic and camera are off. We’ll reconnect automatically."
                       : "Return to the same tab on your phone. Your screens will reconnect automatically."
                     : native
-                      ? "Keep the Pocketdive menu open on your Mac."
+                      ? "Keep the Pairhop menu open on your Mac."
                       : "Keep both devices on this page."}
                 </p>
                 <div className="pending">

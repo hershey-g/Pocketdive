@@ -406,7 +406,7 @@ final class MenuViewer: NSObject, ObservableObject, WKNavigationDelegate {
     let base = attemptSeconds(resuming ? 35 : 45)
     arm(MenuCodeEntry.deadlineSeconds(stage: stage, base: base), MenuCodeEntry.timeoutText(
       stage: stage,
-      fallback: "Your Mac didn’t answer. Open the Pocketdive menu, keep it open and scan the new QR."))
+      fallback: "Your Mac didn’t answer. Open the Pairhop menu, keep it open and scan the new QR."))
     view.loadFileURL(document, allowingReadAccessTo: document)
   }
 
@@ -750,7 +750,7 @@ final class MenuViewer: NSObject, ObservableObject, WKNavigationDelegate {
       case "screen":
         fail(failureText(.noScreenRecording))
       case "audio":
-        fail("Your Mac couldn’t play the phone’s audio. Check the microphone setup in Pocketdive.")
+        fail("Your Mac couldn’t play the phone’s audio. Check the microphone setup in Pairhop.")
       case "host":
         if recovery != nil {
           fail(macEndedMessage)
@@ -858,7 +858,7 @@ final class MenuViewer: NSObject, ObservableObject, WKNavigationDelegate {
     let allowed = await AVAudioApplication.requestRecordPermission()
     guard case .approved = phase, active, !talking, voice == nil, let view = webView else { return }
     guard allowed else {
-      talk = .notice("Allow microphone access for Pocketdive in iPhone Settings.")
+      talk = .notice("Allow microphone access for Pairhop in iPhone Settings.")
       return
     }
     turn = capabilities.meter ? String(UInt32.random(in: 1...UInt32.max)) : ""
@@ -1087,7 +1087,7 @@ struct MenuScreen: View {
     .sheet(item: $sheet) { which in
       NavigationStack {
         ScrollView { which == .help ? AnyView(helpText) : AnyView(voiceText) }
-          .navigationTitle(which == .help ? "Using Pocketdive" : "Set up voice on Mac")
+          .navigationTitle(which == .help ? "Using Pairhop" : "Set up voice on Mac")
           .navigationBarTitleDisplayMode(.inline)
           .toolbar { ToolbarItem(placement: .confirmationAction) { Button("Done") { sheet = nil } } }
       }.presentationDetents([.medium, .large])
@@ -1144,7 +1144,7 @@ struct MenuScreen: View {
     } message: {
       Text(MenuTrust.replaceMessage)
     }
-    .alert("Pocketdive", isPresented: Binding(
+    .alert("Pairhop", isPresented: Binding(
       get: { viewer.trustNotice != nil }, set: { if !$0 { viewer.trustNotice = nil } })
     ) {
       Button("OK") { viewer.trustNotice = nil }
@@ -1416,7 +1416,7 @@ struct MenuScreen: View {
   private var voiceText: some View {
     VStack(alignment: .leading, spacing: 14) {
       Text("This session is view only. Your Mac didn’t turn voice on.").font(.headline)
-      step("1", "Open Pocketdive on your Mac.", "Click the parachute in the menu bar.")
+      step("1", "Open Pairhop on your Mac.", "Click the parachute in the menu bar.")
       step("2", "Finish voice setup.", "Follow the steps in the menu until it says voice is ready.")
       step("3", "Make sure Skydive is running.", "Open Skydive in the ChatGPT sidebar.")
       let restart = MenuTrust.voiceRestartStep(canReconnect: viewer.canReconnect)
@@ -1463,12 +1463,12 @@ struct MenuScreen: View {
           MenuCodeField(viewer: viewer)
         } else {
           ProgressView("Connecting to your Mac…")
-          Text("Keep the Pocketdive menu open on your Mac until six digits appear here.")
+          Text("Keep the Pairhop menu open on your Mac until six digits appear here.")
             .font(.footnote).foregroundStyle(.secondary)
         }
       case .verify(let code):
         Text("Approve on your Mac").font(.title2.bold())
-        Text("Enter these six digits in the Pocketdive menu, then select Connect my phone.")
+        Text("Enter these six digits in the Pairhop menu, then select Connect my phone.")
           .foregroundStyle(.secondary)
         Text(code).font(.system(.largeTitle, design: .monospaced, weight: .bold))
           .accessibilityLabel(code.map(String.init).joined(separator: " "))

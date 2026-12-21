@@ -26,7 +26,7 @@ def write(path, libraries):
         terms = "\n\n".join(p.read_text().strip() for p in files)
         notices["\n".join(line.rstrip() for line in terms.splitlines())].append(name)
     with path.open("w") as out:
-        print("Pocketdive third-party notices", file=out)
+        print("Pairhop third-party notices", file=out)
         for terms, names in notices.items():
             print("", *names, sep="\n", file=out)
             print("", terms, sep="\n", file=out)

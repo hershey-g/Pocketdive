@@ -1,4 +1,4 @@
-Pocketdive third-party notices
+Pairhop third-party notices
 
 Go
 golang.org/x/crypto v0.60.0

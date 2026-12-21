@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: GPL-3.0-only
-// Convert Web Audio's render clock to 20 ms frames of mono PCM for Pocketdive.
+// Convert Web Audio's render clock to 20 ms frames of mono PCM for Pairhop.
 // Output remains silent. Disconnect and discard partial frames on every mute.
 class VoiceProcessor extends AudioWorkletProcessor {
   offset = 0

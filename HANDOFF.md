@@ -1,21 +1,21 @@
-# Pocketdive 0.5.3 · Developer handoff
+# Pairhop 0.5.3 · Developer handoff
 
 Start with the [Mac menu](README.md). The phone browser handles viewing, the camera and the microphone on iPhone. The menu app owns the WebRTC session, display list, floating camera and voice routing. The native iPhone viewer is optional. [Connection paths](ARCHITECTURE.md) explains the differences.
 
 ## 1. Get a working tree
 
-Clone [Pocketdive](https://github.com/Samraaj/Pocketdive) or your fork. The following commands use the upstream project.
+Clone [Pairhop](https://github.com/hershey-g/Pocketdive) or your fork. The repository still has its original name.
 
 ```sh
-git clone https://github.com/Samraaj/Pocketdive.git
+git clone https://github.com/hershey-g/Pocketdive.git
 cd Pocketdive
 ```
 
-If you prefer to build without Git, download the [source ZIP](https://pocketdive.ai/source/Pocketdive-source.zip) and its [SHA-256 checksum](https://pocketdive.ai/source/SHA256SUMS.txt) into the same empty folder. In Terminal, run these commands from that folder. Continue only when the checksum passes.
+If you prefer to build without Git, download the [source ZIP](https://github.com/hershey-g/Pocketdive/archive/refs/heads/main.zip) from GitHub into an empty folder. In Terminal, run these commands from that folder.
 
 ```sh
-shasum -a 256 -c SHA256SUMS.txt && unzip Pocketdive-source.zip
-cd Pocketdive
+unzip Pocketdive-main.zip
+cd Pocketdive-main
 ```
 
 The archive has no Git metadata. You can build and test it directly. For a Git checkout, branch from main with `git switch -c feature/my-change`. See the [contribution guide](CONTRIBUTING.md) before sharing changes.
@@ -43,8 +43,8 @@ The default development signature is ad hoc. An updated binary can lose access e
 ## 3. Run the Mac menu app
 
 1. Quit older copies, move Pocketdive.app to Applications and open it. Click the parachute if needed. **Open ChatGPT** points to Skydive when it isn’t running. Start with Skydive muted, a physical microphone as Mac input and your usual speakers as output.
-2. Allow **Screen Recording**. Reopen Pocketdive if macOS asks. On a Mac missing the virtual microphone, **View license** expands the original text. **Agree & Install** downloads the signed driver directly from the publisher and requests administrator approval for just that signed component. Save work before restarting. **Continue without voice** keeps viewing and the camera available.
-3. Allow **Accessibility** to sync Skydive’s microphone. This grants broad access. If the menu stalls on either grant, verify the corresponding Privacy & Security pane. For a stale beta entry, remove only Pocketdive from that pane with **−**, use **+** to select the current copy in Applications and turn it on. The two switches under **Settings → Advanced** default to on. One changes the Mac input while unmuted, the other syncs Skydive’s mic using English button labels and may press Control–Space to reveal Skydive. Leave **Open at login** off during development.
+2. Allow **Screen Recording**. Reopen Pairhop if macOS asks. On a Mac missing the virtual microphone, **View license** expands the original text. **Agree & Install** downloads the signed driver directly from the publisher and requests administrator approval for just that signed component. Save work before restarting. **Continue without voice** keeps viewing and the camera available.
+3. Allow **Accessibility** to sync Skydive’s microphone. This grants broad access. If the menu stalls on either grant, verify the corresponding Privacy & Security pane. For a stale beta entry, remove only Pairhop from that pane with **−**, use **+** to select the current copy in Applications and turn it on. The two switches under **Settings → Advanced** default to on. One changes the Mac input while unmuted, the other syncs Skydive’s mic using English button labels and may press Control–Space to reveal Skydive. Leave **Open at login** off during development.
 4. With setup complete, click the menu icon, scan the code with the iPhone camera and tap the link. Enter the phone’s six digits in the Mac menu and click **Connect my phone**. First test a wrong answer and dismissing the menu. Both must require a new scan. Verify that the menu closes before capture, the main display appears and every connected display can be viewed. Verify a switch both ways. Test pinch, pan and double-tap without moving the Mac pointer.
 5. Check **Camera**, flip, hide, **Unmute**, **Mute** and **Close**. Check the Mac input, wait for Skydive to show Listening, then speak. On Mac 0.5.3 and later the phone meter follows audio the Mac submits to BlackHole. On older Macs it shows the phone’s outgoing audio. The Skydive indicator is separate. Verify it follows a full sentence after a pause, including with the camera on. Tap **Stop listening** while speaking, then repeat while muted. Confirm that the microphone stays off and the camera and display stay connected. Test a stop during startup. Verify input restoration after confirmed mute, disconnect, screen lock and sleep. Check Skydive manually if its button cannot be found.
 6. For the alternate desktop website or private viewer, end the current connection and use **Settings → Advanced**. Only one helper can run at a time. The [web guide](Web/README.md) explains browser approval. For a private viewer, choose **Use Pairhop XR or the iPhone app**, turn on **Sharing**, then choose **Pair a device**. To allow any device with an R1 invitation to request the main display and the first extended display together, turn on **Share a second display** before turning on **Sharing**. The option starts off each time you open the Mac app.
@@ -63,7 +63,7 @@ Pair the iPhone in Xcode Device Hub. On iOS 27 with Xcode 27, try Pair Nearby De
 
 ### Mac menu QR prototype
 
-Build and run the iPhone target from Xcode. Leave the Mac menu on its default sharing path. On iPhone, open **Pair a computer**, choose **Scan QR code**, then scan the Mac menu QR. You can also paste the QR link into the pairing sheet. Enter the six digits shown in the app on the Mac and select **Connect my phone**. The main display should appear after approval. The iPhone saves the approved session’s rotating recovery key in its device-only Keychain. Switch Wi-Fi or reopen the app to reconnect to the same Mac session without a fresh QR. Verify that **End session** on the iPhone or on the Mac requires a fresh scan, and that **Pause** then **Resume** on the iPhone reconnects without one. Mac lock, sleep, and quitting Pocketdive also revoke the session.
+Build and run the iPhone target from Xcode. Leave the Mac menu on its default sharing path. On iPhone, open **Pair a computer**, choose **Scan QR code**, then scan the Mac menu QR. You can also paste the QR link into the pairing sheet. Enter the six digits shown in the app on the Mac and select **Connect my phone**. The main display should appear after approval. The iPhone saves the approved session’s rotating recovery key in its device-only Keychain. Switch Wi-Fi or reopen the app to reconnect to the same Mac session without a fresh QR. Verify that **End session** on the iPhone or on the Mac requires a fresh scan, and that **Pause** then **Resume** on the iPhone reconnects without one. Mac lock, sleep, and quitting Pairhop also revoke the session.
 
 Run `node --test scripts/test_menu_transport.mjs` for the simulated channel checks. For a simulator session with the synthetic Go host, run Vite on `127.0.0.1:5173` as described in the [web guide](Web/README.md#develop-and-verify), then launch the helper with `-panel -demo -pocket -no-voice -local-pair`. Paste the helper’s private `pocket` link in a Debug build, or pass it as the last launch argument (`xcrun simctl launch booted local.pocketdive.client "<link>"`). Once the app shows the code, send `allow <six digits>` through the helper’s stdin. When it emits `session pocket`, send `visible` to acknowledge that the menu has closed. In a separate session, try an incorrect code and confirm that no frame appears. Check the camera scanner and actual Mac menu approval on a physical iPhone.
 
@@ -84,7 +84,7 @@ Check on a physical iPhone:
 
 | Check | Expected result |
 | --- | --- |
-| Pair | In Settings → Advanced choose Use Pairhop XR or the iPhone app, enable Sharing, then choose Pair a device. In Pocketdive on the phone choose Pair a computer → Scan QR code. Check the host name and IP before saving. |
+| Pair | In Settings → Advanced choose Use Pairhop XR or the iPhone app, enable Sharing, then choose Pair a device. In Pairhop on the phone choose Pair a computer → Scan QR code. Check the host name and IP before saving. |
 | Connect | Tap the saved Mac. The display rotates 90° inside the portrait app. The Mac panel shows the peer and round-trip delay. |
 | View | Single taps do nothing. Pinch up to 6×, drag to pan, double-tap to fill or reset. The Mac cursor must not move in response. |
 | Talk | Tap the crossed-out mic. Grant phone microphone access. Verify BlackHole becomes Mac input, the meter moves during speech and Skydive says Listening. Try a harmless command such as “Open Notes.” |

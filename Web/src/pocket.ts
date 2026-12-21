@@ -52,7 +52,7 @@ export class Pocket {
         }
         if (data === "screen-error") {
           this.lastFrame = Date.now()
-          return this.warn("Allow screen sharing in Pocketdive on your Mac, then reconnect.")
+          return this.warn("Allow screen sharing in Pairhop on your Mac, then reconnect.")
         }
         if (data === "muted") {
           if (this.mic) this.muted()

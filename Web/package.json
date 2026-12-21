@@ -6,7 +6,7 @@
   "homepage": "https://pocketdive.ai/",
   "repository": {
     "type": "git",
-    "url": "git+https://github.com/Samraaj/Pocketdive.git",
+    "url": "git+https://github.com/hershey-g/Pocketdive.git",
     "directory": "Web"
   },
   "type": "module",

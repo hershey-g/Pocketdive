@@ -2622,7 +2622,7 @@ private func b64(_ text: String) -> String { Data(text.utf8).base64EncodedString
 
 // MARK: QA fix pass. Fake audio and fake Skydive readers only: nothing real is read, pressed or changed.
 
-/// A stand-in for the Mac's input device and Pocketdive's claim on it.
+/// A stand-in for the Mac's input device and Pairhop's claim on it.
 @MainActor private final class FakeMic {
   var claimed = false
   var cableCurrent = false

@@ -12,7 +12,7 @@ import AppKit
     if window == nil {
       let panel = NSPanel(contentRect: .zero, styleMask: [.titled, .utilityWindow, .nonactivatingPanel, .resizable],
                           backing: .buffered, defer: false)
-      panel.title = "Pocketdive · Phone camera"
+      panel.title = "Pairhop · Phone camera"
       panel.level = .floating
       panel.isFloatingPanel = true
       panel.hidesOnDeactivate = false

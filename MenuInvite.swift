@@ -94,10 +94,10 @@ enum MenuPairError: LocalizedError {
   var errorDescription: String? {
     switch self {
     case .ended: "The Mac ended this session. Scan a fresh QR to reconnect."
-    case .expired: "This code expired. Open the Pocketdive menu and scan a fresh QR."
-    case .used: "This code is already in use. Open the Pocketdive menu and scan a fresh QR."
+    case .expired: "This code expired. Open the Pairhop menu and scan a fresh QR."
+    case .used: "This code is already in use. Open the Pairhop menu and scan a fresh QR."
     case .unavailable: "Pairing is unavailable. Check your connection and try again."
-    case .invalid: "Could not verify the Mac. Open the Pocketdive menu and scan a fresh QR."
+    case .invalid: "Could not verify the Mac. Open the Pairhop menu and scan a fresh QR."
     }
   }
 }
@@ -285,7 +285,7 @@ enum MenuTrust {
   static let keyPattern = "^[A-Za-z0-9_-]{43}\\z"
 
   static let unreachableMessage =
-    "Your Mac isn't reachable. Make sure Pocketdive is running and the Mac is awake and unlocked."
+    "Your Mac isn't reachable. Make sure Pairhop is running and the Mac is awake and unlocked."
   static let forgottenMessage = "This Mac forgot your iPhone. Scan a fresh QR to pair again."
   static let connectLabel = "Start session"
   /// The Face ID prompt text for Start session.
@@ -472,7 +472,7 @@ enum MenuTrust {
     case .connectionEnded: return "The connection ended before approval." + hint
     case .couldNotConnect: return "Could not connect to the Mac." + hint
     case .noScreenRecording:
-      return "Allow Pocketdive to record the screen in Mac System Settings, then "
+      return "Allow Pairhop to record the screen in Mac System Settings, then "
         + (start ? "tap Start session." : "scan again.")
     }
   }
@@ -578,9 +578,9 @@ struct MenuScenePlan: Equatable {
 
 enum MenuPairingLifecycle {
   static let lostWhileAwayMessage =
-    "Pocketdive closed before the code was entered. Paste the link or scan the QR again."
+    "Pairhop closed before the code was entered. Paste the link or scan the QR again."
   static let verifyHint =
-    "Type this code on your Mac. You can switch apps, Pocketdive stays connected."
+    "Type this code on your Mac. You can switch apps, Pairhop stays connected."
 
   static func plan(scene: MenuScene, pairing: MenuPairingPhase) -> MenuScenePlan {
     let away = scene != .active
@@ -772,9 +772,9 @@ struct MenuVerifyHandling: Equatable {
 /// The code the person reads in the Mac menu and types on the phone. Pure logic, no UIKit. The code is
 /// never logged, traced or stored here.
 enum MenuCodeEntry {
-  static let prompt = "Enter the code shown in the Pocketdive menu on your Mac."
+  static let prompt = "Enter the code shown in the Pairhop menu on your Mac."
   static let checking = "Checking\u{2026}"
-  static let wrongCode = "That code didn\u{2019}t match. Open the Pocketdive menu for a new code."
+  static let wrongCode = "That code didn\u{2019}t match. Open the Pairhop menu for a new code."
 
   /// ASCII 0-9 only, the first six kept.
   static func digits(_ raw: String) -> String {
@@ -822,7 +822,7 @@ enum MenuCodeEntry {
   enum Stage: Equatable { case connecting, fieldShowing, codeSent }
 
   static let timeoutMessage =
-    "Your Mac didn\u{2019}t confirm the code in time. Open the Pocketdive menu for a new code."
+    "Your Mac didn\u{2019}t confirm the code in time. Open the Pairhop menu for a new code."
 
   /// The 45 s connect deadline must not cover typing. Once the code field is up, and again once the code went out,
   /// the phone waits as long as it does for legacy digits (the Mac's verify window is 90 s).

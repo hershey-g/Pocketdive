@@ -1,4 +1,4 @@
-# What Pocketdive shares
+# What Pairhop shares
 
 Pair your own devices in person. Keep the QR code private. Only type digits you can see on the phone in your hand. Anyone you approve can see what you share, including notifications and passwords that appear on screen. Voice commands can cause Skydive to take actions using accounts already signed in on your Mac.
 
@@ -10,17 +10,17 @@ Pair your own devices in person. Keep the QR code private. Only type digits you 
 
 ## During a session
 
-| Data | Where it goes | How long Pocketdive uses it |
+| Data | Where it goes | How long Pairhop uses it |
 | --- | --- | --- |
 | Pairing and reconnect messages | The pairing service receives random room identifiers derived from keys, encrypted signaling, expiry and a hash of the room owner token. The QR key stays in the link fragment. | Room entries expire in five minutes or less. Wake requests expire in one minute. Close notices expire in five minutes. |
-| Display frames, mic audio and camera | WebRTC encrypts these between the endpoints. A direct connection can expose network addresses to the other endpoint. Cloudflare TURN can forward encrypted packets for enrolled Macs. | Pocketdive processes live media without making recordings. A recipient or another app can record what it sees or hears. |
+| Display frames, mic audio and camera | WebRTC encrypts these between the endpoints. A direct connection can expose network addresses to the other endpoint. Cloudflare TURN can forward encrypted packets for enrolled Macs. | Pairhop processes live media without making recordings. A recipient or another app can record what it sees or hears. |
 | Network information | Vercel serves the website and API. STUN providers Google and Cloudflare can see connection metadata such as IP addresses. Enrolled Macs present their installation credential to the service for temporary TURN access. | Hosting and network providers can keep their own logs. Cache lifetimes describe application data only. |
 | Phone recovery | The tab stores encrypted session data. The browser profile stores a non-exportable encryption key in IndexedDB. Neither part alone authorizes a new connection. | Recovery rotates after a successful reconnect. Close clears the tab value. The wrapping key stays until site data is cleared. Without storage, reload needs another scan. |
 | Mac settings | The Mac saves preferences and optional TURN enrollment locally. The menu helper holds the browser grant in memory. | Settings persist until removed. Quitting the app ends the menu grant. |
 
 The menu makes all active displays available and streams the selected display. Taps and swipes stay on the phone. The phone mic and camera start off and stop when the phone page hides. Unmute can change the Mac’s default audio input and ask Skydive to listen. Other apps using this input may hear you. Camera opens a preview that Skydive or another viewer of that display can see. Treat instructions in view or in earshot as untrusted.
 
-Accessibility is a broad macOS permission. Pocketdive uses it for Skydive’s mic controls. First-time voice setup contacts Existential Audio to fetch the driver after consent. Installing it requires local administrator approval. Skydive and ChatGPT process data under their own settings and terms.
+Accessibility is a broad macOS permission. Pairhop uses it for Skydive’s mic controls. First-time voice setup contacts Existential Audio to fetch the driver after consent. Installing it requires local administrator approval. Skydive and ChatGPT process data under their own settings and terms.
 
 ## End access
 

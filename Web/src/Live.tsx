@@ -115,12 +115,12 @@ function AudioPanel({ link, s, show }: LiveProps) {
           : s.route
             ? "Sending to BlackHole 2ch. Select it as the Mac input and unmute Skydive manually."
             : s.voice === "missing"
-              ? "Couldn’t reach Pocketdive. Finish setup in the Mac app and allow Chrome’s local network request."
+              ? "Couldn’t reach Pairhop. Finish setup in the Mac app and allow Chrome’s local network request."
               : waiting
                 ? s.voice === "opening"
-                  ? "Open Pocketdive and allow access to the local network."
-                  : "Check the six digits in Pocketdive and approve voice on this Mac."
-                : "Connect the Pocketdive Mac app to talk to Skydive from your phone."}
+                  ? "Open Pairhop and allow access to the local network."
+                  : "Check the six digits in Pairhop and approve voice on this Mac."
+                : "Connect the Pairhop Mac app to talk to Skydive from your phone."}
       </p>
       <button
         className={s.route ? "danger" : "primary"}

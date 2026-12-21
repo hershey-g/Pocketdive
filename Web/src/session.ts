@@ -669,7 +669,7 @@ export class Session {
     const sender = this.senders[kind]
     const direct = this.pocket
     if (direct && kind === "microphone" && !this.state.route) {
-      this.warn("Finish voice setup in the Pocketdive menu on your Mac, then scan again.")
+      this.warn("Finish voice setup in the Pairhop menu on your Mac, then scan again.")
       return
     }
     const stopNative = () => (kind === "camera" ? direct?.stopCamera() : direct?.stopMic())
@@ -771,12 +771,12 @@ export class Session {
       const previous = this.state.voice
       this.patch({ voice })
       if (voice === "ready") {
-        this.route("Pocketdive · BlackHole 2ch")
+        this.route("Pairhop · BlackHole 2ch")
         bridge.feed(this.state.microphone)
       } else {
         this.route("")
-        if (voice === "audio-error") this.warn("Voice stopped. Check BlackHole 2ch and reconnect Pocketdive.")
-        else if (previous === "ready") this.warn("Pocketdive disconnected. Reconnect it to resume voice.")
+        if (voice === "audio-error") this.warn("Voice stopped. Check BlackHole 2ch and reconnect Pairhop.")
+        else if (previous === "ready") this.warn("Pairhop disconnected. Reconnect it to resume voice.")
       }
     })
     this.bridge = bridge

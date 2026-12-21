@@ -105,7 +105,7 @@ struct Home: View {
         }
       ) { pairing }
       .alert(
-        "Pocketdive", isPresented: Binding(get: { !link.alert.isEmpty && !Home.hidesAlerts }, set: { _ in link.alert = "" })
+        "Pairhop", isPresented: Binding(get: { !link.alert.isEmpty && !Home.hidesAlerts }, set: { _ in link.alert = "" })
       ) {
         Button("OK") { link.alert = "" }
       } message: {
@@ -121,7 +121,7 @@ struct Home: View {
         }
       }
       .alert(
-        "Pocketdive", isPresented: Binding(get: { !trustNotice.isEmpty }, set: { _ in trustNotice = "" })
+        "Pairhop", isPresented: Binding(get: { !trustNotice.isEmpty }, set: { _ in trustNotice = "" })
       ) {
         Button("OK") { trustNotice = "" }
       } message: {
@@ -294,7 +294,7 @@ struct Home: View {
         Button("Enter manually") { scan = false }
       } else {
         Text(
-          "Open Pocketdive in your Mac menu bar and scan its QR. For a private Wi-Fi or VPN connection, you can also scan or paste an R1 invitation."
+          "Open Pairhop in your Mac menu bar and scan its QR. For a private Wi-Fi or VPN connection, you can also scan or paste an R1 invitation."
         )
         .foregroundStyle(.secondary)
         if DataScannerViewController.isSupported {
@@ -396,7 +396,7 @@ struct Home: View {
         PocketdiveSky()
         LinearGradient(colors: [ink.opacity(0.55), .clear], startPoint: .leading, endPoint: .trailing)
         VStack(alignment: .leading, spacing: 5) {
-          Text("Pocketdive").font(.system(size: 27, weight: .bold, design: .rounded))
+          Text("Pairhop").font(.system(size: 27, weight: .bold, design: .rounded))
           Text("Skydive in your pocket.").font(.footnote.weight(.medium))
         }.foregroundStyle(.white).padding(18)
       }.aspectRatio(2, contentMode: .fit).clipShape(.rect(cornerRadius: 22))

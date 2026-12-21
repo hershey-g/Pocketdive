@@ -224,12 +224,12 @@ try {
   const project = mac.locator(".project")
   assert.match(await project.innerText(), /Free and open source\./)
   const gitHub = project.getByRole("link", { name: "GitHub", exact: true })
-  assert.equal(await gitHub.getAttribute("href"), "https://github.com/Samraaj/Pocketdive")
+  assert.equal(await gitHub.getAttribute("href"), "https://github.com/hershey-g/Pocketdive")
   const source = project.getByRole("link", { name: "Source code", exact: true })
   if (await mac.getByRole("link", { name: "Download for Mac" }).count()) {
     assert.match(await source.getAttribute("href"), /^\/downloads\/Pocketdive-\d+\.\d+\.\d+-source\.zip$/)
   } else {
-    assert.equal(await source.getAttribute("href"), "https://pocketdive.ai/source/Pocketdive-source.zip")
+    assert.equal(await source.getAttribute("href"), "https://github.com/hershey-g/Pocketdive/archive/refs/heads/main.zip")
   }
   await mac.evaluate(() => document.fonts.ready)
   const png = PNG.sync.read(
@@ -414,7 +414,7 @@ try {
       if (helper) {
         await helper.until((e) => e.some((x) => x.startsWith("peak ") && parseInt(x.slice(5)) > 50))
         assert.equal(helper.events.filter((x) => x === "voice 1").length, 1)
-        console.log("PASS browser WebRTC → audio worklet → non-silent 24 kHz PCM in Pocketdive demo")
+        console.log("PASS browser WebRTC → audio worklet → non-silent 24 kHz PCM in Pairhop demo")
       }
       await button(phone, "Mute").click()
       if (helper) {
