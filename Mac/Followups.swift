@@ -42,13 +42,13 @@ enum PairingTrace {
     let words = line.split(separator: " ", maxSplits: 2).map(String.init)
     guard let kind = words.first else { return "empty" }
     let known: Set<String> = [
-      "pocket", "verify", "session", "error", "trust", "recovering", "pairing", "photo", "ready", "voice",
+      "pocket", "code", "verify", "session", "error", "trust", "recovering", "pairing", "photo", "ready", "voice",
       "peak", "delay", "web", "confirm", "stop-listening", "ice", "transport", "path", "listening",
     ]
     guard known.contains(kind) else { return "unknown" }
     let fixed: [String: Set<String>] = [
       "trust": ["seen", "revoked", "stored"],
-      "verify": ["phone", "failed"],
+      "verify": ["phone", "entry", "failed"],
       "error": ["pair", "audio", "access", "trust", "screen"],  // `error forget` is never printed (-forget has no panel)
       "session": ["-", "pocket", "trusted"],
       "recovering": ["0", "1"],

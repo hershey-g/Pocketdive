@@ -9,6 +9,10 @@ const report = (kind, value) => window.webkit.messageHandlers.menuViewer.postMes
 const channels = {}
 let peer, heartbeat, closeTimer
 let ready = false, verified = false, approved = false, closed = false, resuming = false
+// Code entry: the Mac shows the code, the phone types it. The Mac's {"type":"entry"} is the positive signal that
+// it wants the code; a build 8 to 10 helper never sends it and fails ANY packet, so nothing goes out before it.
+// The page holds a typed code only until it is sent or dropped, and keeps no copy afterwards.
+let entryArrived = false, codeSent = false, queued = null
 let parts = [], length = 0, lastPong = 0, lastFrame = 0
 let displays = 1, selected = 0, voice = false, turn = "", micOn = false
 let zoomDetail = false, wantsDetail = false
@@ -16,6 +20,7 @@ let zoomDetail = false, wantsDetail = false
 function close() {
   if (closed) return
   closed = true
+  queued = null
   clearInterval(heartbeat)
   clearTimeout(closeTimer)
   parts = []
@@ -74,6 +79,24 @@ function confirmTrusted() {
   send(JSON.stringify({ type: "trusted" }))
 }
 
+function flushCode() {
+  if (closed || !entryArrived || codeSent || queued === null) return
+  const text = JSON.stringify({ type: "code", code: queued })
+  queued = null
+  codeSent = true
+  send(text)
+  if (!closed) report("codeSent", null)
+}
+
+// Swift calls this when the person has entered the code. True when accepted (queued or sent), false otherwise.
+function sendCode(value) {
+  if (closed || resuming || approved || verified || codeSent || queued !== null) return false
+  if (typeof value !== "string" || !/^[0-9]{6}$/.test(value)) return false
+  queued = value
+  flushCode()
+  return !closed
+}
+
 function announceReady() {
   if (!closed && ready && channels.pocketdive?.readyState === "open" &&
       channels.pictures?.readyState === "open") {
@@ -107,11 +130,16 @@ function controlMessage({ data }) {
   let message
   try { message = JSON.parse(data) }
   catch { return stop("protocol") }
-  if (!resuming && !verified && message?.type === "verify" && typeof message.code === "string" &&
+  if (!resuming && !verified && !entryArrived && message?.type === "verify" && typeof message.code === "string" &&
       /^[0-9]{6}$/.test(message.code)) {
     verified = true
+    queued = null
     report("verify", message.code)
-  } else if ((verified || resuming) && !approved && message?.type === "welcome" &&
+  } else if (!resuming && !verified && !entryArrived && !approved && message?.type === "entry" &&
+      Object.keys(message).length === 1) {
+    entryArrived = true
+    flushCode()
+  } else if ((verified || resuming || codeSent) && !approved && message?.type === "welcome" &&
       Number.isInteger(message.count) && message.count >= 1 && message.count <= 16) {
     approved = true
     lastPong = lastFrame = Date.now()

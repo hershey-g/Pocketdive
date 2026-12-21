@@ -116,6 +116,9 @@ struct MenuAnswer: Encodable {
   /// True exactly when `native` is sent. Tells the Mac this phone build tolerates a repeated
   /// trust welcome, so the helper may resend it. Absent on a resume and on older builds.
   var repeats: Bool?
+  /// True exactly when `native` is sent. Tells the Mac this phone enters the code shown in the Mac
+  /// menu instead of showing digits. Absent on a resume and on older builds (old helpers ignore it).
+  var entry: Bool?
 }
 
 enum MenuHome: Equatable { case connect, pair, session }
@@ -184,6 +187,9 @@ enum MenuTrust {
 
   /// `"repeats": true` is sent exactly when `native` is: first join only, never on a resume.
   static func repeatsFlag(resuming: Bool) -> Bool? { nativeFlag(resuming: resuming) }
+
+  /// `"entry": true` is sent exactly when `native` is: first join only, never on a resume.
+  static func entryFlag(resuming: Bool) -> Bool? { nativeFlag(resuming: resuming) }
 
   /// How long the phone waits for the digits to be typed on the Mac. The Mac waits 90 s from
   /// `verify phone`, so the phone must outlast it and let the Mac's own failure arrive first.
@@ -523,4 +529,94 @@ struct MenuApprovalWinddown: Equatable {
 
   /// The app came back, the viewer closed or suspended some other way.
   mutating func reset() { step = .idle }
+}
+
+/// What the phone does when a legacy helper (build 8 to 10) sends `verify` anyway.
+struct MenuVerifyHandling: Equatable {
+  var showDigits: Bool
+  var discardTypedCode: Bool
+}
+
+/// The code the person reads in the Mac menu and types on the phone. Pure logic, no UIKit. The code is
+/// never logged, traced or stored here.
+enum MenuCodeEntry {
+  static let prompt = "Enter the code shown in the Pocketdive menu on your Mac."
+  static let checking = "Checking\u{2026}"
+  static let wrongCode = "That code didn\u{2019}t match. Open the Pocketdive menu for a new code."
+
+  /// ASCII 0-9 only, the first six kept.
+  static func digits(_ raw: String) -> String {
+    String(String.UnicodeScalarView(raw.unicodeScalars.filter { $0.value >= 0x30 && $0.value <= 0x39 }.prefix(6)))
+  }
+
+  /// "123-456": the hyphen only once a 4th digit exists.
+  static func field(_ raw: String) -> String {
+    let all = digits(raw)
+    guard all.count > 3 else { return all }
+    return all.prefix(3) + "-" + all.dropFirst(3)
+  }
+
+  static func isComplete(_ raw: String) -> Bool { digits(raw).count == 6 }
+
+  /// Return or Go: the six digits when complete, else nil.
+  static func submission(_ raw: String) -> String? { isComplete(raw) ? digits(raw) : nil }
+
+  /// One attempt per QR: complete and nothing sent yet.
+  static func canSubmit(_ raw: String, alreadySent: Bool) -> Bool { !alreadySent && isComplete(raw) }
+
+  /// The data channel message, exactly `{"type":"code","code":"NNNNNN"}`.
+  static func message(_ typed: String) -> String? {
+    guard let code = submission(typed) else { return nil }
+    return #"{"type":"code","code":"\#(code)"}"#
+  }
+
+  /// A legacy `verify` shows today's digits screen and drops anything typed.
+  static func onVerify(declaredEntry: Bool) -> MenuVerifyHandling {
+    MenuVerifyHandling(showDigits: true, discardTypedCode: declaredEntry)
+  }
+
+  /// A session that ends after a code went out and before approval means the Mac refused it.
+  static func endedMessage(codeSent: Bool, approved: Bool) -> String? {
+    codeSent && !approved ? wrongCode : nil
+  }
+
+  /// Same, but only for the Mac ending the session itself (`host`). A dropped `connection` is not a verdict on the
+  /// code: it goes through the lost and lost-while-away messages instead.
+  static func endedMessage(codeSent: Bool, approved: Bool, reason: String?) -> String? {
+    reason == "host" ? endedMessage(codeSent: codeSent, approved: approved) : nil
+  }
+
+  /// Where a first join stands, for its deadline.
+  enum Stage: Equatable { case connecting, fieldShowing, codeSent }
+
+  static let timeoutMessage =
+    "Your Mac didn\u{2019}t confirm the code in time. Open the Pocketdive menu for a new code."
+
+  /// The 45 s connect deadline must not cover typing. Once the code field is up, and again once the code went out,
+  /// the phone waits as long as it does for legacy digits (the Mac's verify window is 90 s).
+  static func deadlineSeconds(stage: Stage, base: Int) -> Int {
+    stage == .connecting ? base : MenuTrust.digitWaitSeconds
+  }
+
+  /// What the deadline says. `fallback` is the plain "your Mac didn't answer" text for the connecting stage.
+  static func timeoutText(stage: Stage, fallback: String) -> String {
+    stage == .connecting ? fallback : timeoutMessage
+  }
+
+  /// Auto-submit the moment the sixth digit is in (the number pad has no Return), once.
+  static func shouldAutoSubmit(old: String, new: String, alreadySent: Bool) -> Bool {
+    !alreadySent && isComplete(new) && !isComplete(old)
+  }
+
+  enum ApprovalFrom: Equatable { case connecting, verify, reconnecting }
+
+  /// An approval or capabilities message straight from `connecting` is only valid once the page sent the code.
+  static func acceptsApproval(from: ApprovalFrom, codeSent: Bool) -> Bool {
+    from != .connecting || codeSent
+  }
+
+  /// The code field is for a first join that is still connecting. Never on a resume, a recovery or once closed.
+  static func showsField(closed: Bool, resumed: Bool, hasRecovery: Bool, connecting: Bool) -> Bool {
+    connecting && !closed && !resumed && !hasRecovery
+  }
 }

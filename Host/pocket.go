@@ -8,6 +8,7 @@ import (
 	"crypto/rand"
 	"crypto/subtle"
 	"encoding/base64"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"image/jpeg"
@@ -287,7 +288,15 @@ func connectPocket(parent context.Context, room *pocketRoom, qr, secret string, 
 		// The digits get their own window (verifyWindow), counted from the
 		// moment the phone joined, not from when the QR was minted.
 		verifying := time.Now()
-		if err := verifyPhone(ctx, channel.SendText, approvals, packets, photos); err != nil {
+		var verr error
+		if room.entry {
+			trace("verify mode=entry")
+			verr = verifyEntry(ctx, channel.SendText, room.code, packets, photos)
+		} else {
+			trace("verify mode=legacy")
+			verr = verifyPhone(ctx, channel.SendText, approvals, packets, photos)
+		}
+		if err := verr; err != nil {
 			trace("verify failed after %dms", time.Since(verifying).Milliseconds())
 			_ = channel.SendText("ended")
 			return pairingFailed
@@ -363,6 +372,66 @@ func verifyPhone(ctx context.Context, send func(string) error, approvals <-chan 
 		reason = "timeout"
 	case <-ctx.Done():
 		reason = "left"
+	}
+	emit("verify", "failed "+reason)
+	return pairingFailed
+}
+
+func newPairCode() string {
+	n, err := rand.Int(rand.Reader, big.NewInt(1000000))
+	if err != nil {
+		// No entropy: refuse to mint rather than fall back to something weak.
+		panic("pairing code: " + err.Error())
+	}
+	return fmt.Sprintf("%06d", n.Int64())
+}
+
+func isPairCode(s string) bool {
+	if len(s) != 6 {
+		return false
+	}
+	for i := 0; i < len(s); i++ {
+		if s[i] < '0' || s[i] > '9' {
+			return false
+		}
+	}
+	return true
+}
+
+// The Mac shows the code and the phone sends it back. The phone gets one
+// positive signal first so it knows to show its keypad, then exactly one
+// packet is taken and compared in constant time. One attempt: any miss ends
+// the pairing. Approvals from the menu are never read here.
+func verifyEntry(ctx context.Context, send func(string) error, code string,
+	packets <-chan webrtc.DataChannelMessage, photos <-chan []byte) error {
+	if err := send("{\"type\":\"entry\"}"); err != nil {
+		emit("verify", "failed left")
+		return pairingFailed
+	}
+	emit("verify", "entry")
+	reason := "left"
+	timer := time.NewTimer(verifyWindow)
+	defer timer.Stop()
+	select {
+	case m := <-packets:
+		var in struct {
+			Type string `json:"type"`
+			Code any    `json:"code"`
+		}
+		if m.IsString && json.Unmarshal(m.Data, &in) == nil && in.Type == "code" {
+			if entered, ok := in.Code.(string); ok {
+				if isPairCode(code) && subtle.ConstantTimeCompare([]byte(entered), []byte(code)) == 1 && ctx.Err() == nil {
+					return nil
+				}
+				if ctx.Err() == nil {
+					reason = "wrong"
+				}
+			}
+		}
+	case <-photos:
+	case <-timer.C:
+		reason = "timeout"
+	case <-ctx.Done():
 	}
 	emit("verify", "failed "+reason)
 	return pairingFailed

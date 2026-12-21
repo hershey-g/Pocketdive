@@ -61,7 +61,7 @@ private func isClosed(_ pipe: Pipe) -> Bool {
 @MainActor extension Model {
   // Exercise the QR gate without asking macOS for a permission or making a room.
   func testSetup() -> Bool {
-    guard testMode, child == nil, testStopListening(), testRemotePair(), testTrust(), testTrustLifecycle(), testFollowups() else { return false }
+    guard testMode, child == nil, testStopListening(), testRemotePair(), testTrust(), testTrustLifecycle(), testFollowups(), testPairCode(), testRemoteCode() else { return false }
     let sample = Model(defaults: testDefaults())
     sample.testMode = true
     sample.continueWithoutVoice()
@@ -1523,5 +1523,372 @@ private let followupOld = String(repeating: "C", count: 43)
       return true
     }
     return passed
+  }
+}
+
+// MARK: - The Mac shows the code, the iPhone enters it
+//
+// APIs these tests require in Mac/ (a new Mac/PairCode.swift and Model changes):
+//
+//   enum PairCode {
+//     static func display(_ digits: String) -> String   // "123456" -> "123-456"; "" unless exactly six ASCII digits
+//     static func digits(_ raw: String) -> String       // ASCII 0-9 only, first six kept (paste with hyphen, spaces, text)
+//     static func field(_ raw: String) -> String        // digits(raw) with a hyphen after the 3rd digit, but only once a 4th exists
+//     static func isComplete(_ raw: String) -> Bool     // digits(raw) has six digits
+//   }
+//   Model (all internal, readable by tests):
+//     @Published var pairCode: String?    // the six digits from the helper's `code NNNNNN` pipe event. Set only while
+//                                         // `pocket` and only for exactly six ASCII digits. A later `code` replaces it.
+//                                         // Cleared by stop(), by `verify phone` (old phone: the field replaces it),
+//                                         // and by `session pocket`.
+//     var pairCodeText: String            // PairCode.display(pairCode), "" when none
+//     var showsPairCode: Bool             // pocket && !connected && !verifyingPhone && pairCode != nil && a QR was
+//                                         // made. It stays true after `pairing 1` hides the QR, so the person can still
+//                                         // read the code while the phone connects.
+//     var codeEntry: Bool                 // `verify entry` was printed: the phone is entering the code on its side.
+//                                         // It does not set verifyingPhone, does not stop the helper, resets in stop().
+//                                         // `session pocket` is accepted after `submitted` (legacy) OR codeEntry.
+//     var phoneField: String { get set }  // legacy field text. get: PairCode.field(phoneDigits). set: phoneDigits =
+//                                         // PairCode.digits(newValue).
+//     func submitPhoneField()             // Enter in the legacy field: approvePhone() only when canApprove (six digits).
+//   Helper lines `code ...` are parsed by the Model and never reach the trace sink or os.Logger. The code event is a
+//   pipe event, not a `trace ` line, so PairingTrace.helperLine already drops it; the Model must not trace its value.
+
+@MainActor extension Model {
+  fileprivate func testPairCode() -> Bool {
+    func bad(_ label: String) -> Bool { print("FAIL pair code: " + label); return false }
+    var passed = true
+    func run(_ block: @MainActor () -> Bool) { if !block() { passed = false } }
+    let site = pocketdiveSite.absoluteString
+    let link = site + "/#pocket=" + String(repeating: "D", count: 43)
+
+    // Formatting: what the menu shows and what the legacy field accepts.
+    run {
+      let display: [(String, String)] = [
+        ("123456", "123-456"), ("000123", "000-123"), ("730915", "730-915"),
+        ("", ""), ("12345", ""), ("1234567", ""), ("12345a", ""), ("123-456", ""), ("１２３４５６", ""),
+      ]
+      for (input, want) in display where PairCode.display(input) != want {
+        return bad("display(\(input)) = \(PairCode.display(input)), want \(want)")
+      }
+      let field: [(String, String)] = [
+        ("", ""), ("1", "1"), ("12", "12"), ("123", "123"), ("1234", "123-4"), ("12345", "123-45"),
+        ("123456", "123-456"), ("1234567", "123-456"), ("123456789", "123-456"),
+        // pastes: with or without the hyphen, with spaces, with other text around it
+        ("123-456", "123-456"), ("123 456", "123-456"), (" 123456 ", "123-456"), ("123456\n", "123-456"),
+        ("12-3456", "123-456"), ("1 2 3 4 5 6", "123-456"), ("Code: 123-456", "123-456"), ("123-45", "123-45"),
+        // the hyphen alone never traps the cursor: deleting the digit after it leaves "123"
+        ("123-", "123"), ("-", ""), ("abc", ""), ("abc12d3", "123"),
+        // only ASCII digits: full-width and other scripts are dropped
+        ("１２３４５６", ""), ("١٢٣٤٥٦", ""), ("12３456", "124-56"),
+      ]
+      for (input, want) in field where PairCode.field(input) != want {
+        return bad("field(\(input.debugDescription)) = \(PairCode.field(input).debugDescription), want \(want)")
+      }
+      for input in ["", "1", "1234", "123-456", "123 456", "1234567", "Code: 12-3456"] {
+        let once = PairCode.field(input)
+        guard PairCode.field(once) == once else { return bad("field is not stable for \(input.debugDescription)") }
+      }
+      guard PairCode.digits("123-456") == "123456", PairCode.digits(" 12 34-56 78") == "123456",
+        PairCode.digits("１２３") == "", PairCode.digits("") == ""
+      else { return bad("digits") }
+      guard PairCode.isComplete("123456"), PairCode.isComplete("123-456"), PairCode.isComplete(" 123 456 "),
+        PairCode.isComplete("1234567"), !PairCode.isComplete("12345"), !PairCode.isComplete("123-45"),
+        !PairCode.isComplete(""), !PairCode.isComplete("12345a")
+      else { return bad("isComplete") }
+      return true
+    }
+
+    // New phone: the code stays on screen from the QR until the session starts, the helper keeps running.
+    run {
+      let (m, _, log) = followupHarness()
+      var lines: [String] = []
+      m.traceSink = { lines.append($0) }
+      m.popoverOpen = true
+      m.startPocket()
+      guard m.pocket, log.args.count == 1, let child = m.child else { return bad("entry: start") }
+      guard m.pairCode == nil, !m.showsPairCode, m.pairCodeText.isEmpty, !m.codeEntry else { return bad("entry: code before the helper sent one") }
+      m.event("code 730915")
+      m.event("pocket " + link)
+      guard m.pairCode == "730915", m.pairCodeText == "730-915", m.qr != nil, m.showsPairCode
+      else { return bad("entry: code with the QR") }
+      m.event("pairing 1")
+      guard m.qr == nil, m.pairing, m.showsPairCode, m.pairCodeText == "730-915"
+      else { return bad("entry: the code must stay readable after the phone said hello") }
+      m.event("verify entry")
+      guard m.pocket, m.child === child, m.codeEntry, !m.verifyingPhone, m.showsPairCode, !m.canApprove, log.args.count == 1
+      else { return bad("entry: verify entry must keep the code and the helper") }
+      m.event("session pocket")
+      guard m.connected, m.pocket, m.child === child, m.pairCode == nil, !m.showsPairCode, m.pairCodeText.isEmpty
+      else { return bad("entry: session pocket must connect and clear the code") }
+      for line in lines where line.contains("730915") || line.contains("730-915") {
+        return bad("entry: the trace carries the code: \(line)")
+      }
+      m.stop()
+      guard m.pairCode == nil, !m.codeEntry, !m.showsPairCode else { return bad("entry: stop must clear the code and the entry state") }
+      return true
+    }
+
+    // A fresh QR is a fresh code. The old one never lingers.
+    run {
+      let (m, _, _) = followupHarness()
+      m.popoverOpen = true
+      m.startPocket()
+      m.event("code 111222")
+      m.event("pocket " + link)
+      m.event("code 333444")
+      m.event("pocket " + link)
+      guard m.pairCode == "333444", m.pairCodeText == "333-444" else { return bad("rotate: newest code wins") }
+      m.startPocket()  // "New code"
+      guard m.pocket, m.pairCode == nil, !m.showsPairCode else { return bad("rotate: a new pairing starts with no code") }
+      m.stop()
+      return true
+    }
+
+    // Fail closed: only exactly six ASCII digits, only while pairing.
+    run {
+      let (m, _, _) = followupHarness()
+      m.event("code 123456")
+      guard m.pairCode == nil, !m.showsPairCode else { return bad("invalid: code without a pairing") }
+      m.popoverOpen = true
+      m.startPocket()
+      for line in ["code 12345", "code 1234567", "code abcdef", "code 123 456", "code 123-456", "code ", "code １２３４５６", "code 12345a"] {
+        m.event(line)
+        guard m.pairCode == nil, m.pocket else { return bad("invalid: accepted or stopped on \(line.debugDescription)") }
+      }
+      m.stop()
+      return true
+    }
+
+    // The code event is never traced or logged, whatever path it takes.
+    run {
+      let (m, _, _) = followupHarness()
+      var lines: [String] = []
+      m.traceSink = { lines.append($0) }
+      m.popoverOpen = true
+      m.startPocket()
+      m.event("code 482916")
+      m.helperStderr("code 482916")
+      m.helperStderr("trace code 482916")
+      m.helperStderr("trace verify code=482916")
+      m.event("pocket " + link)
+      m.event("verify phone")
+      m.stop()
+      for line in lines where line.contains("482916") || line.contains("482-916") {
+        return bad("the digits reached the trace: \(line)")
+      }
+      guard PairingTrace.helperLine("code 482916") == nil, PairingTrace.helperLine("trace code 482916") == nil,
+        PairingTrace.helperLine("trace verify mode=entry") == "helper verify mode=entry",
+        PairingTrace.helperLine("trace verify mode=legacy") == "helper verify mode=legacy",
+        PairingTrace.helperLine("trace verify ok after 4200ms") != nil
+      else { return bad("trace filter: verify mode lines pass, digits do not") }
+      return true
+    }
+
+    // Old phone (no entry flag): the helper sends `verify phone`, the field replaces the code.
+    run {
+      let (m, _, log) = followupHarness()
+      m.popoverOpen = true
+      m.startPocket()
+      guard m.pocket, let pipe = log.pipes.first else { return bad("legacy: start") }
+      _ = drained(pipe)  // the trust line startPocket wrote
+      m.event("code 730915")
+      m.event("pocket " + link)
+      m.event("pairing 1")
+      m.event("verify phone")
+      guard m.verifyingPhone, m.pairCode == nil, !m.showsPairCode, !m.codeEntry, m.pairCodeText.isEmpty
+      else { return bad("legacy: verify phone must swap the code for the field") }
+      // Typing: the hyphen appears after the third digit, on its own.
+      let typing: [(String, String)] = [("1", "1"), ("12", "12"), ("123", "123"), ("1234", "123-4"), ("12345", "123-45")]
+      for (typed, shown) in typing {
+        m.phoneField = typed
+        guard m.phoneField == shown, m.phoneDigits == typed else { return bad("legacy: typing \(typed) shows \(m.phoneField)") }
+      }
+      // Enter with five digits does nothing.
+      m.submitPhoneField()
+      guard m.verifyingPhone, !m.canApprove, drained(pipe).isEmpty, m.phoneDigits == "12345"
+      else { return bad("legacy: Enter with five digits must not submit") }
+      // Paste: with the hyphen, with spaces, with extra text, too long.
+      for pasted in ["123-456", "123456", " 123 456 ", "Code: 123-456", "123-4567"] {
+        m.phoneField = pasted
+        guard m.phoneDigits == "123456", m.phoneField == "123-456", m.canApprove else { return bad("legacy: paste \(pasted.debugDescription)") }
+      }
+      m.phoneField = "999-999"
+      m.phoneField = ""
+      guard m.phoneDigits.isEmpty, m.phoneField.isEmpty, !m.canApprove else { return bad("legacy: clearing the field") }
+      m.phoneField = "123-456"
+      m.submitPhoneField()
+      guard drained(pipe) == "allow 123456\n" else { return bad("legacy: Enter with six digits must write `allow 123456`") }
+      guard m.phoneDigits.isEmpty, !m.verifyingPhone else { return bad("legacy: submit state") }
+      m.event("session pocket")
+      guard m.connected else { return bad("legacy: approved session must connect") }
+      m.stop()
+      return true
+    }
+
+    // Without an approval of either kind, `session pocket` is still refused.
+    run {
+      let (m, _, _) = followupHarness()
+      m.popoverOpen = true
+      m.startPocket()
+      m.event("code 730915")
+      m.event("pocket " + link)
+      m.event("pairing 1")
+      m.event("session pocket")
+      guard !m.connected, !m.pocket, m.pairCode == nil else { return bad("unverified: session pocket must stop the pairing") }
+      return true
+    }
+    run {
+      // The entry state does not survive into the next attempt.
+      let (m, _, _) = followupHarness()
+      m.popoverOpen = true
+      m.startPocket()
+      m.event("code 730915")
+      m.event("pocket " + link)
+      m.event("verify entry")
+      m.startPocket()
+      m.event("code 555666")
+      m.event("pocket " + link)
+      m.event("session pocket")
+      guard !m.connected, !m.codeEntry else { return bad("entry state leaked into the next pairing") }
+      m.stop()
+      return true
+    }
+
+    // Wrong code: the helper says so, exits, and the menu says what happened.
+    run {
+      let wrong = "That code didn't match. Scan a new code to try again."
+      let (m, _, _) = followupHarness()
+      m.popoverOpen = true
+      m.startPocket()
+      guard m.pocket, let p = m.child else { return bad("wrong code: start") }
+      m.event("code 730915")
+      m.event("pocket " + link)
+      m.event("pairing 1")
+      m.event("verify entry")
+      m.event("verify failed wrong")
+      m.helperExited(p)
+      guard straight(m.notice) == wrong, m.ended, !m.connected, m.pairCode == nil, !m.showsPairCode
+      else { return bad("wrong code: notice \(m.notice)") }
+      // The exit can be handled before the reason line is read.
+      let (late, _, _) = followupHarness()
+      late.popoverOpen = true
+      late.startPocket()
+      guard let q = late.child else { return bad("wrong code late: start") }
+      late.event("code 730915")
+      late.event("pocket " + link)
+      late.event("verify entry")
+      late.helperExited(q)
+      _ = late.take("verify failed wrong", from: q)
+      guard straight(late.notice) == wrong else { return bad("wrong code late: \(late.notice)") }
+      return true
+    }
+
+    // The screens still fit the menu with the large code and with the legacy field.
+    run {
+      let (m, _, _) = followupHarness()
+      m.popoverOpen = true
+      m.startPocket()
+      m.event("code 730915")
+      m.event("pocket " + link)
+      let host = NSHostingController(rootView: Panel(m: m))
+      let withCode = host.sizeThatFits(in: CGSize(width: 358, height: m.menuHeight))
+      guard withCode.height > 0, withCode.height <= 650 else { return bad("panel: pairing with the code is \(withCode.height) high") }
+      m.event("verify phone")
+      let hostField = NSHostingController(rootView: Panel(m: m))
+      let withField = hostField.sizeThatFits(in: CGSize(width: 358, height: m.menuHeight))
+      guard withField.height > 0, withField.height <= 650 else { return bad("panel: legacy field is \(withField.height) high") }
+      m.stop()
+      return true
+    }
+    return passed
+  }
+
+  /// Remote pairing with an entry phone: the code goes to a 0600 file next to the link, only in remote mode,
+  /// and is removed when the session starts, on stop, on a new QR, and when the phone is an old one.
+  fileprivate func testRemoteCode() -> Bool {
+    func bad(_ label: String) -> Bool { print("FAIL remote code: " + label); return false }
+    let dir = FileManager.default.temporaryDirectory.appendingPathComponent("pocketdive-remote-" + UUID().uuidString)
+    RemotePair.directoryOverride = dir
+    defer { RemotePair.directoryOverride = nil; try? FileManager.default.removeItem(at: dir) }
+    func mode(_ url: URL) -> Int? {
+      (try? FileManager.default.attributesOfItem(atPath: url.path))?[.posixPermissions] as? Int
+    }
+    func exists(_ url: URL) -> Bool { FileManager.default.fileExists(atPath: url.path) }
+    func contents(_ url: URL) -> String? { try? String(contentsOf: url, encoding: .utf8) }
+    let link = pocketdiveSite.absoluteString + "/#pocket=" + String(repeating: "E", count: 43)
+    var lines: [String] = []
+    func fresh(remote: Bool) -> (Model, Process)? {
+      let (m, _, _) = followupHarness()
+      m.traceSink = { lines.append($0) }
+      m.popoverOpen = !remote
+      m.remote = remote
+      m.startPocket()
+      guard m.pocket, let child = m.child else { return nil }
+      return (m, child)
+    }
+
+    // An entry phone, remote: the file is there before the link, 0600, and goes after the session starts.
+    guard let (m, child) = fresh(remote: true) else { return bad("start") }
+    m.event("code 730915")
+    guard contents(RemotePair.codeFile) == "730915\n", mode(RemotePair.codeFile) == 0o600, !exists(RemotePair.file)
+    else { return bad("code file before the link") }
+    m.event("pocket " + link)
+    guard exists(RemotePair.file), exists(RemotePair.codeFile) else { return bad("link and code together") }
+    m.event("pairing 1")
+    m.event("verify entry")
+    guard m.child === child, contents(RemotePair.codeFile) == "730915\n", !exists(RemotePair.file)
+    else { return bad("the code stays while the phone enters it, the link goes") }
+    m.event("session pocket")
+    guard m.connected, !exists(RemotePair.codeFile) else { return bad("session pocket must remove the code file") }
+    m.stop()
+
+    // A new QR replaces the code file; stop removes it.
+    guard let (n, _) = fresh(remote: true) else { return bad("start 2") }
+    n.event("code 111222")
+    n.event("pocket " + link)
+    n.event("code 333444")
+    guard contents(RemotePair.codeFile) == "333444\n", mode(RemotePair.codeFile) == 0o600 else { return bad("new code replaces the old") }
+    n.stop()
+    guard !exists(RemotePair.codeFile), !exists(RemotePair.file) else { return bad("stop must remove both files") }
+
+    // The helper exits mid pairing: the file goes with it.
+    guard let (e, p) = fresh(remote: true) else { return bad("start 3") }
+    e.event("code 555666")
+    e.event("pocket " + link)
+    e.event("verify entry")
+    e.helperExited(p)
+    guard !exists(RemotePair.codeFile) else { return bad("helper exit must remove the code file") }
+
+    // An old phone: the field replaces the code, so the file goes too.
+    guard let (o, _) = fresh(remote: true) else { return bad("start 4") }
+    o.event("code 777888")
+    o.event("pocket " + link)
+    o.event("verify phone")
+    guard !exists(RemotePair.codeFile) else { return bad("verify phone must remove the code file") }
+    o.stop()
+
+    // Not remote: no file is ever written.
+    guard let (l, _) = fresh(remote: false) else { return bad("start 5") }
+    l.event("code 222333")
+    l.event("pocket " + link)
+    guard !exists(RemotePair.codeFile), !exists(RemotePair.file) else { return bad("local pairing must not write remote files") }
+    // The person already read the code with the QR: `verify entry` never pops the menu open.
+    var popped = false
+    l.openPopover = { popped = true }
+    l.popoverOpen = false
+    l.event("verify entry")
+    guard !popped, l.codeEntry else { return bad("verify entry must not open the menu") }
+    guard PairCode.label(entry: false) == "Your iPhone will ask for this code.",
+      PairCode.label(entry: true) == "Enter this on your iPhone",
+      PairCode.legacyWarning == "Only type a code your own iPhone is showing."
+    else { return bad("copy") }
+    l.stop()
+
+    // Writing the code to the file never puts it in the trace.
+    for line in lines where line.contains("730915") || line.contains("333444") || line.contains("555666") {
+      return bad("the trace carries the code: \(line)")
+    }
+    return true
   }
 }
