@@ -768,7 +768,7 @@ private func isClosed(_ pipe: Pipe) -> Bool {
     guard connecting.check(.start) == .confirmed else { return false }
     var unavailable = StopListening(starting: false)
     for _ in 0..<34 { guard unavailable.check(nil) == .wait else { return false } }
-    return true
+    return testMicRelease()
   }
 }
 
@@ -1889,6 +1889,183 @@ private let followupOld = String(repeating: "C", count: 43)
     for line in lines where line.contains("730915") || line.contains("333444") || line.contains("555666") {
       return bad("the trace carries the code: \(line)")
     }
+    return true
+  }
+}
+
+// MARK: Mic release (mac-mic track). Simulated readers only: no real device, no real Skydive.
+@MainActor extension Model {
+  private func testMicRelease() -> Bool {
+    func bad(_ why: String) -> Bool { print("FAIL: mic release \(why)"); return false }
+    func proc(_ b: String?, _ input: Bool?, pid: Int32 = 10) -> AudioProcess { AudioProcess(bundle: b, pid: pid, input: input) }
+    let sky = "com.openai.sky.dive"
+    // Reading CoreAudio: only known idle counts as idle.
+    guard MicCapture.classify(nil, ownPID: 1) == .unknown else { return bad("api missing is unknown") }
+    guard MicCapture.classify([], ownPID: 1) == .idle else { return bad("no processes") }
+    guard MicCapture.classify([proc(sky, true)], ownPID: 1) == .capturing else { return bad("sky capturing") }
+    guard MicCapture.classify([proc(sky, false), proc("com.electron.wispr-flow.helper", true)], ownPID: 1) == .idle else { return bad("other app capturing") }
+    guard MicCapture.classify([proc("com.openai.codex.helper", true)], ownPID: 1) == .capturing else { return bad("any com.openai") }
+    guard MicCapture.classify([proc(sky, nil)], ownPID: 1) == .unknown else { return bad("read error") }
+    guard MicCapture.classify([proc(nil, false)], ownPID: 1) == .unknown else { return bad("unreadable process") }
+    guard MicCapture.classify([proc("", true)], ownPID: 1) == .unknown else { return bad("unnamed capturing process") }
+    guard MicCapture.classify([proc("", true, pid: 1)], ownPID: 1) == .idle else { return bad("own process") }
+    guard MicCapture.classify([proc(sky, true), proc("", nil)], ownPID: 1) == .capturing else { return bad("capturing beats unknown") }
+    // The evidence case: Skydive open, launcher shows no mic button, CoreAudio says idle.
+    func sample(_ capture: Capture, button: Listening.Action? = nil, running: Bool = true, expand: Bool = false) -> MicRelease.Sample {
+      .init(running: running, button: button, capture: capture, canExpand: expand)
+    }
+    var evidence = MicRelease(starting: false)
+    for i in 1..<MicRelease.quietNeeded { guard evidence.check(sample(.idle)) == .wait else { return bad("evidence early \(i)") } }
+    guard evidence.check(sample(.idle)) == .confirmed else { return bad("evidence confirms") }
+    // Skydive not running counts as stopped.
+    var closed = MicRelease(starting: false)
+    guard closed.check(sample(.unknown, running: false)) == .confirmed else { return bad("not running") }
+    // Unknown is never stopped, however long it lasts, and nothing is pressed.
+    var unknown = MicRelease(starting: false)
+    for _ in 0..<60 { guard unknown.check(sample(.unknown, expand: true)) == .wait else { return bad("unknown waits") } }
+    // One capturing sample in the middle restarts the count.
+    var flicker = MicRelease(starting: false)
+    for _ in 0..<5 { _ = flicker.check(sample(.idle)) }
+    guard flicker.check(sample(.capturing)) == .wait else { return bad("flicker") }
+    for _ in 0..<5 { guard flicker.check(sample(.idle)) == .wait else { return bad("flicker count restarts") } }
+    guard flicker.check(sample(.idle)) == .confirmed else { return bad("flicker then idle") }
+    // A starting connection waits the longer minimum.
+    var starting = MicRelease(starting: true)
+    for i in 1..<12 { guard starting.check(sample(.idle)) == .wait else { return bad("starting early \(i)") } }
+    guard starting.check(sample(.idle)) == .confirmed else { return bad("starting confirms") }
+    // Visible Mute or pending beats an idle CoreAudio reading: press it first, never confirm on CoreAudio.
+    var live = MicRelease(starting: false)
+    guard live.check(sample(.idle, button: .stop)) == .press else { return bad("mute pressed first") }
+    live.pressed(.stop)
+    for _ in 0..<20 { guard live.check(sample(.idle, button: .stop)) == .wait else { return bad("mute beats coreaudio") } }
+    for _ in 0..<3 { guard live.check(sample(.capturing, button: .start)) == .wait else { return bad("idle label count") } }
+    guard live.check(sample(.capturing, button: .start)) == .confirmed else { return bad("stable idle label confirms") }
+    var pending = MicRelease(starting: false)
+    guard pending.check(sample(.idle, button: .pending)) == .press else { return bad("pending pressed") }
+    // An idle label is never pressed.
+    var idleLabel = MicRelease(starting: false)
+    for _ in 0..<8 { guard idleLabel.check(sample(.capturing, button: .start)) != .press else { return bad("idle label pressed") } }
+    // Expand voice input: only while capturing, with no mute control, once.
+    var expand = MicRelease(starting: false)
+    guard expand.check(sample(.capturing, expand: true)) == .wait else { return bad("expand needs two samples") }
+    guard expand.check(sample(.capturing, expand: true)) == .expand else { return bad("expand while capturing") }
+    expand.expandedOnce()
+    for _ in 0..<10 { guard expand.check(sample(.capturing, expand: true)) == .wait else { return bad("expand once") } }
+    var calm = MicRelease(starting: false)
+    for _ in 0..<5 { guard calm.check(sample(.idle, expand: true)) != .expand else { return bad("expand while idle") } }
+    var noButton = MicRelease(starting: false)
+    for _ in 0..<5 { guard noButton.check(sample(.capturing, expand: false)) == .wait else { return bad("expand missing") } }
+    // Restoring the input.
+    func device(_ id: UInt32, _ uid: String, builtIn: Bool = false, input: Bool = true) -> InputDevice {
+      InputDevice(id: id, uid: uid, builtIn: builtIn, hasInput: input)
+    }
+    let cable: UInt32 = 5
+    let devices = [device(1, "BuiltIn", builtIn: true), device(5, "BlackHole"), device(7, "AirPods")]
+    guard InputRestore.decide(saved: "AirPods", current: cable, cable: cable, devices: devices) == .saved(7) else { return bad("restore saved") }
+    guard InputRestore.decide(saved: "Gone", current: cable, cable: cable, devices: devices) == .builtIn(1) else { return bad("saved device gone") }
+    guard InputRestore.decide(saved: InputRestore.builtInMarker, current: cable, cable: cable, devices: devices) == .builtIn(1) else { return bad("cable was already input") }
+    guard InputRestore.decide(saved: "AirPods", current: 7, cable: cable, devices: devices) == .keptChoice else { return bad("other input chosen") }
+    guard InputRestore.decide(saved: "AirPods", current: 1, cable: nil, devices: devices) == .keptChoice else { return bad("no cable") }
+    guard InputRestore.decide(saved: nil, current: cable, cable: cable, devices: devices) == .nothing else { return bad("nothing saved") }
+    guard InputRestore.decide(saved: "AirPods", current: cable, cable: cable, devices: [device(5, "BlackHole"), device(7, "AirPods", input: false)]) == .unavailable else { return bad("no built-in mic") }
+    guard InputRestore.decide(saved: "AirPods", current: cable, cable: cable, devices: [device(1, "BuiltIn", builtIn: true), device(7, "AirPods", input: false)]) == .builtIn(1) else { return bad("saved without input") }
+    guard InputRestore.decide(saved: "BlackHole", current: cable, cable: cable, devices: devices) == .builtIn(1) else { return bad("never back to the cable") }
+    for word in InputRestore.Outcome.allLines { guard !word.contains("\u{2013}"), !word.contains("\u{2014}") else { return bad("dash in trace") } }
+    guard !Model.waitingNotice.contains("\u{2013}"), !Model.waitingNotice.contains("\u{2014}"), !Model.restoreFailedNotice.contains("\u{2013}"), !Model.restoreFailedNotice.contains("\u{2014}") else { return bad("dash in notice") }
+    return testReleaseWatch(bad)
+  }
+
+  // The timing part, on injected readers and a tiny interval.
+  private func testReleaseWatch(_ bad: (String) -> Bool) -> Bool {
+    // One watch at a time, confirmed after the step says so, done runs once.
+    let watch = ReleaseWatch()
+    var steps = 0, done = 0, replaced = 0
+    watch.start(every: .milliseconds(5), step: { steps += 1; return steps >= 3 }, done: { done += 1 })
+    guard watch.active else { return bad("watch active") }
+    pump(0.25)
+    guard done == 1, steps == 3, !watch.active else { return bad("watch runs once (\(steps), \(done))") }
+    watch.start(every: .milliseconds(5), step: { false }, done: { replaced += 100 })
+    watch.start(every: .milliseconds(5), step: { true }, done: { replaced += 1 })
+    pump(0.15)
+    guard replaced == 1 else { return bad("second watch replaces the first (\(replaced))") }
+    var after = 0
+    watch.start(every: .milliseconds(5), step: { after += 1; return false }, done: { after += 1000 })
+    pump(0.05)
+    watch.cancel()
+    let seen = after
+    pump(0.1)
+    guard after == seen, after < 1000, !watch.active else { return bad("cancel stops the watch") }
+    // Listening on simulated readers. Unknown never confirms; a stop is confirmed only by idle.
+    let l = Listening()
+    l.sandboxed = true
+    l.runningReader = { true }
+    var capture = Capture.unknown
+    l.captureReader = { capture }
+    var reports: [String] = []
+    l.report = { reports.append($0) }
+    var answered: [Bool] = []
+    l.finish(force: true) { answered.append($0) }
+    pump(5)
+    guard answered == [false], !l.stopping else { return bad("unknown answers not stopped (\(answered))") }
+    guard reports.last == Model.waitingNotice else { return bad("waiting notice") }
+    var released = 0
+    l.watchRelease(every: .milliseconds(10)) { released += 1 }
+    pump(0.3)
+    guard released == 0, l.watch.active else { return bad("keeps waiting on unknown") }
+    capture = .capturing
+    pump(0.3)
+    guard released == 0 else { return bad("keeps waiting while capturing") }
+    capture = .idle
+    pump(0.3)
+    guard released == 1, !l.watch.active, !l.managed else { return bad("released once capture is idle (\(released))") }
+    // Phone voice coming back on cancels the watch before it can restore.
+    capture = .unknown
+    l.finish(force: true) { _ in }
+    pump(5)
+    var late = 0
+    l.watchRelease(every: .milliseconds(10)) { late += 1 }
+    l.start(remote: false)
+    capture = .idle
+    pump(0.3)
+    guard late == 0, !l.watch.active else { return bad("new session cancels the watch (\(late))") }
+    l.work?.cancel()
+    // The evidence case end to end: no mic button, CoreAudio idle: answered stopped in well under 4 seconds.
+    let e = Listening()
+    e.sandboxed = true
+    e.runningReader = { true }
+    e.captureReader = { .idle }
+    var stopped: [Bool] = []
+    let started = Date()
+    e.finish(force: true) { stopped.append($0) }
+    pump(2)
+    guard stopped == [true], Date().timeIntervalSince(started) < 4 else { return bad("evidence answers stopped") }
+    // Launch recovery: waits for Skydive, restores once it is idle, never when unknown.
+    var restores = 0, lines: [String] = []
+    func recover(running: @escaping () -> Bool, claimed: Bool = true, capture: @escaping () -> Capture) {
+      Model.releaseAtLaunch(
+        running: running, claimed: { claimed }, capture: capture, every: .milliseconds(5),
+        restore: { restores += 1; return .saved(1) }, log: { lines.append($0) })
+    }
+    recover(running: { false }, capture: { .unknown })
+    guard restores == 1, lines.last == "mic restored" else { return bad("launch restore when Skydive closed") }
+    recover(running: { false }, claimed: false, capture: { .idle })
+    guard restores == 1 else { return bad("launch restore needs a saved input") }
+    var launchCapture = Capture.unknown
+    recover(running: { true }, capture: { launchCapture })
+    pump(0.3)
+    guard restores == 1, Model.launchWatch.active else { return bad("launch waits on unknown") }
+    launchCapture = .capturing
+    pump(0.2)
+    guard restores == 1 else { return bad("launch waits while capturing") }
+    launchCapture = .idle
+    pump(0.3)
+    guard restores == 2, !Model.launchWatch.active else { return bad("launch restores once idle (\(restores))") }
+    launchCapture = .unknown
+    recover(running: { true }, capture: { launchCapture })
+    Model.launchWatch.cancel()
+    launchCapture = .idle
+    pump(0.2)
+    guard restores == 2 else { return bad("cancel stops the launch watch") }
     return true
   }
 }
