@@ -54,9 +54,18 @@ func welcomeTrust(qr, trust string) string {
 }
 
 func welcomeInfo(count int, driver, sync, canDetail bool, resume, trust string) []byte {
+	return welcomeInfoNamed(count, driver, sync, canDetail, resume, trust, "")
+}
+
+// welcomeInfoNamed adds this Mac's display name (only when asked to, see servePocket). The name
+// is never read back for any decision.
+func welcomeInfoNamed(count int, driver, sync, canDetail bool, resume, trust, name string) []byte {
 	info := map[string]any{"type": "welcome", "count": count, "voice": driver, "micMeter": driver, "resume": resume, "rejoin": true, "sync": sync, "zoomDetail": canDetail}
 	if trust != "" {
 		info["trust"] = trust
+	}
+	if name = cleanName(name); name != "" {
+		info["name"] = name
 	}
 	data, _ := json.Marshal(info)
 	return data

@@ -411,6 +411,9 @@ func newFakeSignal(t *testing.T) (*httptest.Server, *fakeSignal) {
 	return srv, f
 }
 
+// The `device` the fake phone sends in its sealed answer. Tests set it and restore it.
+var fakePhoneDevice string
+
 type fakePhone struct {
 	messages chan string // every text message from the Mac on the control channel
 	send     func(string)
@@ -470,7 +473,7 @@ func startFakePhone(t *testing.T, ctx context.Context, origin string, key []byte
 			return
 		}
 		<-gathered
-		sealed, _ := room.seal("answer", pocketAnswer{Nonce: hex.EncodeToString(nonce), Answer: *pc.LocalDescription(), Native: true, Repeats: len(repeats) > 0 && repeats[0]})
+		sealed, _ := room.seal("answer", pocketAnswer{Nonce: hex.EncodeToString(nonce), Answer: *pc.LocalDescription(), Native: true, Repeats: len(repeats) > 0 && repeats[0], Device: fakePhoneDevice})
 		if _, err := room.api(ctx, "send", "answer", sealed); err != nil {
 			return
 		}

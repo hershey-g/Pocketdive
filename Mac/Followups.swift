@@ -43,7 +43,7 @@ enum PairingTrace {
     guard let kind = words.first else { return "empty" }
     let known: Set<String> = [
       "pocket", "code", "verify", "session", "error", "trust", "recovering", "pairing", "photo", "ready", "voice",
-      "peak", "delay", "web", "confirm", "stop-listening", "ice", "transport", "path", "listening",
+      "peak", "delay", "web", "confirm", "stop-listening", "ice", "transport", "path", "listening", "device",
     ]
     guard known.contains(kind) else { return "unknown" }
     let fixed: [String: Set<String>] = [
@@ -73,6 +73,10 @@ enum VerifyFailure: String {
     case .timeout: return "Took too long to enter the code. Scan a new code to try again."
     case .left: return "Your iPhone disconnected before the code was entered. Scan a new code to try again."
     }
+  }
+  /// A leftover failure message must not sit on the paired card.
+  static func isFailureNotice(_ text: String) -> Bool {
+    text == generic || text == couldNotPair || [VerifyFailure.wrong, .timeout, .left].contains { $0.notice == text }
   }
   static let generic = "The code didn’t match or pairing expired. Scan a new code to try again."
   static let couldNotPair = "Couldn’t pair. Check your connection and try again."
