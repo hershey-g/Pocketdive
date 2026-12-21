@@ -152,6 +152,8 @@ function controlMessage({ data }) {
       sync: voice && message.sync === true,
     }))
     report("approved", typeof message.resume === "string" ? message.resume : null)
+    // The Mac's name, for display only. Swift cleans it. Anything but a string is ignored, never fatal.
+    if (typeof message.name === "string") report("name", message.name)
     // Only the first, code-approved connection carries a trust key. Swift validates it.
     if (!resuming && typeof message.trust === "string") {
       welcomeTag = trustTag(message.trust)

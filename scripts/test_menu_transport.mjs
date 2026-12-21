@@ -629,3 +629,75 @@ test("ICE: a srflx or relay already in the local description is not waited for t
   assert.ok(ms < 100, `took ${ms} ms`)
   assert.equal(g.pending.size, 0)
 })
+
+test("reports the Mac's name right after approved and before trust, and trusted stays exactly {type:trusted}", async () => {
+  const key = "A".repeat(43)
+  const session = await approved({ trust: key, name: "Studio Mac" })
+  const { context, sent, events } = session
+  try {
+    const kinds = events.map(event => event.kind)
+    const at = kind => kinds.indexOf(kind)
+    assert.ok(at("approved") >= 0 && at("name") === at("approved") + 1 && at("trust") === at("name") + 1,
+      "name sits between approved and trust: " + kinds.join(","))
+    assert.equal(session.value("name"), "Studio Mac")
+    assert.equal(events.filter(event => event.kind === "name").length, 1)
+    context.confirmTrusted()
+    assert.equal(sent.filter(text => text === '{"type":"trusted"}').length, 1)
+    assert.equal(session.value("ended"), undefined)
+  } finally {
+    context.close()
+  }
+})
+
+test("reports the name on a resume too, with no trust", async () => {
+  const session = await connection(true)
+  const { context, events } = session
+  try {
+    session.open(session.control)
+    session.open(session.pictures)
+    context.answerSent()
+    session.host({ type: "welcome", count: 1, resume: "rotated grant", name: "Studio Mac" })
+    const kinds = events.map(event => event.kind)
+    assert.equal(kinds.indexOf("name"), kinds.indexOf("approved") + 1)
+    assert.equal(session.value("name"), "Studio Mac")
+    assert.equal(kinds.includes("trust"), false)
+  } finally {
+    context.close()
+  }
+})
+
+test("a missing or odd name never ends the session and is only reported when it is a string", async () => {
+  for (const name of [undefined, null, 5, true, ["x"], { a: 1 }]) {
+    const session = await approved({ trust: "A".repeat(43), name })
+    try {
+      assert.equal(session.events.some(event => event.kind === "name"), false, "no name event for " + JSON.stringify(name))
+      assert.equal(session.value("ended"), undefined)
+      assert.equal(session.value("approved"), null)
+      assert.equal(session.value("trust"), "A".repeat(43))
+    } finally {
+      session.context.close()
+    }
+  }
+  for (const name of ["", "  ", "line\nbreak", "\u202eevil", "x".repeat(500)]) {
+    const session = await approved({ name })
+    try {
+      assert.equal(session.value("ended"), undefined, "odd string name is passed on, not fatal")
+      assert.equal(typeof session.value("name"), "string")
+    } finally {
+      session.context.close()
+    }
+  }
+})
+
+test("the name never reaches the page trace of trust or a repeated welcome", async () => {
+  const key = "A".repeat(43)
+  const session = await approved({ trust: key, name: "Studio Mac" })
+  try {
+    session.host({ type: "welcome", count: 1, trust: key, name: "Studio Mac" })
+    assert.equal(session.value("ended"), undefined)
+    assert.equal(session.events.filter(event => event.kind === "trust").length, 2)
+    assert.equal(runInContext("typeof welcomeName", session.context), "undefined")
+  } finally {
+    session.context.close()
+  }
+})
