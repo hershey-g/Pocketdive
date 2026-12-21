@@ -1096,6 +1096,97 @@ private let followupOld = String(repeating: "C", count: 43)
       return true
     }
 
+    // Review fix 1: a delete that failed leaves forgetPending set. No event relaunches the listener with the forgotten T.
+    run {
+      let (m, store, log) = followupHarness()
+      var shown: [UInt32] = [1]
+      m.displayProvider = { shown }
+      m.displayDebounce = 0.05
+      m.startTrustedListener()
+      store.failDelete = true
+      m.event("trust revoked")
+      pump(0.1)
+      guard m.forgetPending, m.hasTrustedIPhone, log.args.count == 1, !m.shouldListenTrusted else { return bad("pending: set") }
+      m.screenDidLock()
+      m.screenDidUnlock()
+      m.endSession()
+      m.codeExpired()
+      m.displaysChanged()
+      shown = [1, 2]
+      m.displaysChanged()
+      pump(0.4)
+      m.startTrustedListener()
+      guard log.args.count == 1, m.child == nil, !m.trustedListening, straight(m.notice) == forgetFailed
+      else { return bad("pending: a listener came back with the forgotten T") }
+      // The notice survives a pairing starting.
+      m.popoverOpen = true
+      m.startPocket()
+      guard m.pocket, log.args.count == 2, !log.args[1].contains("-trusted"), straight(m.notice) == forgetFailed
+      else { return bad("pending: notice lost when a pairing opens") }
+      m.popoverOpen = false
+      m.stop()
+      // A successful Forget clears it.
+      store.failDelete = false
+      m.forgetTrustedIPhone()
+      pump(0.2)
+      guard !m.forgetPending, store.value == nil, !m.hasTrustedIPhone, !straight(m.notice).contains("forget this iPhone")
+      else { return bad("pending: not cleared by a successful forget") }
+      // The same from a failed Forget button press.
+      let (n, nstore, nlog) = followupHarness()
+      n.startTrustedListener()
+      nstore.failDelete = true
+      n.forgetTrustedIPhone()
+      pump(0.2)
+      guard n.forgetPending else { return bad("pending: failed forget did not set it") }
+      n.screenDidUnlock()
+      n.endSession()
+      guard nlog.args.count == 1, n.child == nil else { return bad("pending: relaunch after failed forget") }
+      return true
+    }
+
+    // Review fix 2: the display wait gives up, a later display change starts the listener again.
+    run {
+      let (m, _, log) = followupHarness()
+      var shown: [UInt32] = []
+      m.displayProvider = { shown }
+      m.displayDebounce = 0.02
+      m.displayRetryCap = 3
+      m.startTrustedListener()
+      pump(0.4)
+      guard log.args.isEmpty, !m.trustedListening else { return bad("display cap: launched with none") }
+      shown = [1]
+      pump(0.2)
+      guard log.args.isEmpty else { return bad("display cap: the wait did not give up") }
+      m.displaysChanged()
+      pump(0.3)
+      guard log.args.count == 1, displaysArg(log.args[0]) == "1", m.trustedListening
+      else { return bad("display cap: no listener after a display change") }
+      m.stop()
+      return true
+    }
+
+    // Review fixes 4 and 5: no per-packet lines in the trace, no digit runs forwarded from the helper.
+    run {
+      let (m, _, _) = followupHarness()
+      var lines: [String] = []
+      m.traceSink = { lines.append($0) }
+      m.startTrustedListener()
+      m.event("session trusted")
+      let mark = lines.count
+      m.event("peak 12")
+      m.event("photo 1")
+      m.event("delay 40")
+      guard lines.count == mark else { return bad("trace: noisy lines traced") }
+      m.event("verify failed wrong")
+      guard lines.count == mark + 1, lines.last == "line verify failed wrong" else { return bad("trace: verify line") }
+      guard PairingTrace.helperLine("trace code 123456 sent") == nil, PairingTrace.helperLine("trace n=1234567") == nil,
+        PairingTrace.helperLine("trace wake accepted 12345 ok") == "helper wake accepted 12345 ok",
+        PairingTrace.lineKind("error forget") == "error"
+      else { return bad("trace: helper digit filter") }
+      m.stop()
+      return true
+    }
+
     // Item 9: the trace names launches, line kinds and the reason for every stop, and carries no secret.
     run {
       let (m, _, log) = followupHarness()

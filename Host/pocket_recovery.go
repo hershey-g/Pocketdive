@@ -13,7 +13,8 @@ import (
 // signaling room, ICE allocation or capture is needed while the phone sleeps.
 //
 // A trusted helper also keeps the long-lived trust mailbox (trust), derived
-// from T. It is polled for the whole helper lifetime and never written to.
+// from T. It is polled for the whole helper lifetime. The helper never writes
+// to it (see end); only the one-shot -forget mode does.
 type pocketRecovery struct {
 	room, previous *pocketRoom
 	trust          *pocketRoom
@@ -35,7 +36,8 @@ func (r *pocketRecovery) connected() {
 // nextPause is the wait before the next poll. The schedule (0.8 s, 3 s after
 // 15 s, 12 s after 2 min) runs from the first wait and is not reset by a failed
 // attempt. When every poll in a round failed (offline, 429, 5xx) the pause
-// doubles, up to a minute, and stays doubled until a poll succeeds.
+// doubles, up to 30 s (under the phone's 40 s trusted wake window), and stays
+// doubled until a poll succeeds.
 func (r *pocketRecovery) nextPause(failed bool) time.Duration {
 	if r.began.IsZero() {
 		r.began = time.Now()
@@ -49,17 +51,26 @@ func (r *pocketRecovery) nextPause(failed bool) time.Duration {
 	}
 	if failed {
 		r.errPause = max(2*r.errPause, 2*pause)
-		r.errPause = min(r.errPause, time.Minute)
+		r.errPause = min(r.errPause, maxErrorPause)
 	} else {
 		r.errPause = 0
 	}
 	return max(pause, r.errPause)
 }
 
+// The cap sits under the phone's 40 s trusted wake window, so a wake written
+// while the Mac was offline is still seen in time once the network is back.
+const maxErrorPause = 30 * time.Second
+
 var errPhoneClosed = errors.New("phone closed")
 
 // The phone chose "Forget this Mac": sealed close=end in the trust mailbox.
 var errTrustRevoked = errors.New("trust revoked")
+
+// The Mac chose "Forget this iPhone": sealed close=forgot in the trust mailbox.
+// The Mac already knows, so this never produces a `trust revoked` line. That
+// is intentional: the Mac deletes T itself on its own Forget.
+var errTrustForgot = errors.New("trust forgotten by the mac")
 
 func (r *pocketRecovery) isTrust(mailbox *pocketRoom) bool {
 	return r.trust != nil && mailbox.id == r.trust.id
@@ -72,11 +83,15 @@ func (r *pocketRecovery) setSeen(digest string) { r.seen = digest }
 func (r *pocketRecovery) request(mailbox *pocketRoom, reply pocketReply) (*pocketRoom, error) {
 	var value string
 	trust := r.isTrust(mailbox)
-	if reply.Closed != "" && mailbox.open("close", reply.Closed, &value) == nil && value == "end" {
-		if trust {
+	if reply.Closed != "" && mailbox.open("close", reply.Closed, &value) == nil {
+		switch {
+		case value == "end" && trust:
 			return nil, errTrustRevoked
+		case value == "end":
+			return nil, errPhoneClosed
+		case value == "forgot" && trust:
+			return nil, errTrustForgot
 		}
-		return nil, errPhoneClosed
 	}
 	if reply.Box == "" || mailbox.open("wake", reply.Box, &value) != nil || value == r.last {
 		return nil, nil
@@ -96,6 +111,7 @@ func (r *pocketRecovery) request(mailbox *pocketRoom, reply pocketReply) (*pocke
 		return nil, nil
 	}
 	r.last = value
+	trace("wake accepted trusted=%t", trust)
 	if trust {
 		// The trust mailbox never replaces the rotating one.
 		r.seen = digest
