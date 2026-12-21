@@ -18,11 +18,13 @@
 //   protocol TrustedItems: AnyObject {
 //     func exists(_ account: String) -> Bool
 //     func add(_ account: String, link: String, id: String) throws      // throws if the account exists
-//     func update(_ account: String, link: String, id: String) throws   // throws if the account is missing
 //     func delete(_ account: String)                                    // missing account is fine
 //     func rename(_ from: String, to: String) throws                    // throws if `to` exists or `from` is missing
 //   }
-//   MenuTrust.trustedAccount ("menu-trusted"), MenuTrust.stagingAccount ("menu-trusted-new")
+//   MenuTrust.trustedAccount ("menu-trusted"), MenuTrust.stagingAccount ("menu-trusted-new"),
+//   MenuTrust.backupAccount ("menu-trusted-old")
+//   MenuTrust.clearTrusted(in:) deletes all three accounts.
+//   MenuTrust.shouldAskReplace(welcomeKey:questionOpen:replacingKey:declinedKey:) -> Bool
 //   MenuTrust.swapTrusted(link: String, id: String, in items: TrustedItems) throws
 //       Puts the new trusted key in place. Must not lose the old one when an operation fails.
 import Foundation
@@ -43,10 +45,6 @@ private final class FakeItems: TrustedItems {
   func exists(_ account: String) -> Bool { items[account] != nil }
   func add(_ account: String, link: String, id: String) throws {
     if faulty() || items[account] != nil { throw FakeFault() }
-    items[account] = (link, id)
-  }
-  func update(_ account: String, link: String, id: String) throws {
-    if faulty() || items[account] == nil { throw FakeFault() }
     items[account] = (link, id)
   }
   func delete(_ account: String) {
@@ -170,19 +168,67 @@ extension TrustTests {
     }
     check("swap: single fault matrix ran", single == 20)
 
-    // Two failing operations (a failed rename and then a failed add, say): a key must still survive
-    // in the trusted slot or the staging slot. The old item is never deleted before the new one is held.
+    // Two failing operations: the trusted slot still holds the old key or the new one (never only a
+    // staging or backup copy), and success is only reported when the new key is in place.
     for n in 0..<10 {
       for m in (n + 1)..<10 {
         let items = fresh(withOld: true)
         items.faults = [n, m]
         let ok = run(items)
-        let anyKey = items.items[trusted] != nil || items.items[staging] != nil
-        check("swap: faults \(n)+\(m): a key survives", anyKey)
+        let held = items.items[trusted]
+        let isOld = held?.link == oldItem.link && held?.id == oldItem.id
+        let isNew = held?.link == newItem.link && held?.id == newItem.id
+        check("swap: faults \(n)+\(m): the trusted slot holds the old or the new key", isOld || isNew)
         if ok {
-          check("swap: faults \(n)+\(m): success means the new key is in place", items.items[trusted]?.id == newItem.id)
+          check("swap: faults \(n)+\(m): success means the new key is in place", isNew)
         }
       }
     }
+
+    // A swap that cannot add the new key puts the old one back and reports the failure.
+    do {
+      let items = fresh(withOld: true)
+      items.faults = [1]  // op 0 moves the old key aside, op 1 is the add
+      check("swap: failed add reports failure", !run(items))
+      check("swap: failed add restores exactly the old key",
+        items.items.count == 1 && items.items[trusted]?.id == oldItem.id)
+    }
+
+    // An interrupted swap left the old key only in the backup account: the next swap recovers it.
+    do {
+      let items = fresh(withOld: false)
+      items.items[MenuTrust.backupAccount] = oldItem
+      items.faults = [0]  // recovery rename works only if ops are numbered from the first mutation
+      _ = run(items)
+      let held = items.items[trusted]
+      check("swap: a stranded backup is never lost", held?.id == oldItem.id || held?.id == newItem.id)
+    }
+
+    // Forget leaves no copy of T in any account, even after a faulted swap.
+    for n in 0..<10 {
+      let items = fresh(withOld: true)
+      items.items[staging] = oldItem
+      items.faults = [n, n + 1]
+      _ = run(items)
+      items.faults = []
+      MenuTrust.clearTrusted(in: items)
+      check("clear: after faulted swap \(n) no account is left", items.items.isEmpty)
+    }
+
+    // Item 4 of the fix pass: a repeated welcome for the key a Replace is already saving must not
+    // raise the question again. Another key, or a key answered Keep, behaves as before.
+    let k = encode(keyBytes(40)), k2 = encode(keyBytes(41))
+    check("replace: asks on a first different key",
+      MenuTrust.shouldAskReplace(welcomeKey: k, questionOpen: false, replacingKey: nil, declinedKey: nil))
+    check("replace: not while a question is open",
+      !MenuTrust.shouldAskReplace(welcomeKey: k, questionOpen: true, replacingKey: nil, declinedKey: nil))
+    check("replace: not for the key being replaced right now",
+      !MenuTrust.shouldAskReplace(welcomeKey: k, questionOpen: false, replacingKey: k, declinedKey: nil))
+    check("replace: a different key is still asked while another replaces",
+      MenuTrust.shouldAskReplace(welcomeKey: k2, questionOpen: false, replacingKey: k, declinedKey: nil))
+    check("replace: not for a key answered Keep",
+      !MenuTrust.shouldAskReplace(welcomeKey: k, questionOpen: false, replacingKey: nil, declinedKey: k))
+    check("pair error: ended carries the close value",
+      { if case MenuPairError.ended("forgot") = MenuPairError.ended("forgot") { return true } else { return false } }())
   }
 }

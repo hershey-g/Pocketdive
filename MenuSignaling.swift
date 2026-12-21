@@ -86,7 +86,7 @@ struct MenuSignaling {
     if let closed = status.closed, let value = try? invite.open("close", closed, as: String.self),
       MenuTrust.closeMeansForgotten(value)
     {
-      throw MenuPairError.ended
+      throw MenuPairError.ended(value)
     }
     let key = MenuInvite.freshKey()
     guard let next = invite.rekey(key) else { throw MenuPairError.invalid }

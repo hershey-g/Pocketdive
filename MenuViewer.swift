@@ -79,6 +79,9 @@ final class MenuViewer: NSObject, ObservableObject, WKNavigationDelegate {
   private var savedTrustKey: String?
   /// The key whose Replace question was answered Keep on this session.
   private var declinedTrust: String?
+  /// The key a confirmed Replace is saving right now (Face ID read, then the save). The Mac repeats
+  /// its welcome meanwhile, and that must not raise the question again.
+  private var replacingKey: String?
   /// True once the current connection is a resume. The trusted confirmation is first-connection only.
   private var connectionResumed = false
   /// Bumped whenever the connection changes (suspend, reconnect, interruption, close).
@@ -225,8 +228,8 @@ final class MenuViewer: NSObject, ObservableObject, WKNavigationDelegate {
         let invite = try await MenuSignaling(invite: recovery).wake()
         try Task.checkCancellation()
         self?.begin(invite, resuming: true)
-      } catch MenuPairError.ended {
-        if !Task.isCancelled { self?.mailboxEnded(recovery) }
+      } catch MenuPairError.ended(let close) {
+        if !Task.isCancelled { self?.mailboxEnded(recovery, close: close) }
       } catch {
         if !Task.isCancelled { self?.interrupted("Could not reconnect.") }
       }
@@ -234,9 +237,9 @@ final class MenuViewer: NSObject, ObservableObject, WKNavigationDelegate {
   }
 
   /// The wake saw close=end or close=forgot. On the trusted mailbox that means the Mac forgot this phone.
-  private func mailboxEnded(_ mailbox: MenuInvite) {
+  private func mailboxEnded(_ mailbox: MenuInvite, close: String) {
     let onTrusted = trustedLink.map { mailbox.link == $0 } ?? false
-    let handling = MenuTrust.handleClose("forgot", mailboxIsTrusted: onTrusted)
+    let handling = MenuTrust.handleClose(close, mailboxIsTrusted: onTrusted)
     if handling.deleteTrusted {
       Vault.clearTrusted()
       canReconnect = false
@@ -272,7 +275,9 @@ final class MenuViewer: NSObject, ObservableObject, WKNavigationDelegate {
       let trusted = MenuTrust.invite(trust: value, origin: recovery.origin)
     else { return }
     // A Replace question is already open, or was answered Keep, for this key: do not ask again.
-    if pendingTrust != nil || declinedTrust == value { return }
+    guard MenuTrust.shouldAskReplace(
+      welcomeKey: value, questionOpen: pendingTrust != nil, replacingKey: replacingKey, declinedKey: declinedTrust)
+    else { return }
     if Vault.hasTrusted() {
       if !MenuTrust.needsReplaceConfirmation(savedID: Vault.trustedID() ?? "?", newID: trusted.id) {
         // The same Mac again: its saved key already works, nothing to write. Still confirm, so
@@ -306,6 +311,7 @@ final class MenuViewer: NSObject, ObservableObject, WKNavigationDelegate {
       try Vault.saveTrusted(trusted)
       trustedLink = trusted.link
       savedTrustKey = trusted.link.components(separatedBy: "#pocket=").last
+      pendingTrust = nil
       canReconnect = true
       confirmTrusted(saved: true)
       return true
@@ -324,6 +330,8 @@ final class MenuViewer: NSObject, ObservableObject, WKNavigationDelegate {
   func replaceTrust() {
     guard let trusted = pendingTrust else { return }
     pendingTrust = nil
+    let key = trusted.link.components(separatedBy: "#pocket=").last
+    replacingKey = key
     let generation = pendingGeneration
     func stillValid(_ viewer: MenuViewer) -> Bool {
       MenuTrust.replaceStillValid(
@@ -331,6 +339,8 @@ final class MenuViewer: NSObject, ObservableObject, WKNavigationDelegate {
         closed: viewer.closed, resumed: viewer.connectionResumed)
     }
     Task { @MainActor [weak self] in
+      // The key is held (savedTrustKey) or the Replace is over, so repeat welcomes are handled normally again.
+      defer { if self?.replacingKey == key { self?.replacingKey = nil } }
       let result = await Task.detached { Vault.readTrusted(reason: "Replace your trusted Mac") }.value
       var old: MenuInvite?
       switch result {

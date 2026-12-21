@@ -121,8 +121,8 @@ enum Vault {
 
   /// Saves the trusted invite behind Face ID or the passcode. Only a phone with no passcode set
   /// may fall back to a plain this-device-only item; any other failure throws and saves nothing.
-  /// MenuTrust.swapTrusted adds the new item under a staging account first and removes the old
-  /// one only after that worked, so a failed save never loses the old key.
+  /// MenuTrust.swapTrusted moves the old item to a backup account, adds the new one, and puts the
+  /// old one back if that fails, so a failed save never loses the old key.
   static func saveTrusted(_ invite: MenuInvite) throws {
     try MenuTrust.swapTrusted(link: invite.link, id: invite.id, in: KeychainTrustedItems())
   }
@@ -141,12 +141,6 @@ enum Vault {
 
     func add(_ account: String, link: String, id: String) throws {
       try Vault.addTrusted(Data(link.utf8), id: id, account: account)
-    }
-
-    func update(_ account: String, link: String, id: String) throws {
-      let values: [String: Any] = [kSecValueData as String: Data(link.utf8), kSecAttrLabel as String: "trusted:" + id]
-      guard SecItemUpdate(Vault.query(account) as CFDictionary, values as CFDictionary) == errSecSuccess
-      else { throw CocoaError(.fileWriteNoPermission) }
     }
 
     func delete(_ account: String) {
@@ -182,8 +176,9 @@ enum Vault {
     guard status == errSecSuccess else { throw CocoaError(.fileWriteNoPermission) }
   }
 
+  /// Deletes the trusted item and any staging or backup copy of it.
   static func clearTrusted() {
-    SecItemDelete(query(MenuTrust.trustedAccount) as CFDictionary)
+    MenuTrust.clearTrusted(in: KeychainTrustedItems())
   }
 
   private static func readData(_ account: String) throws -> Data? {

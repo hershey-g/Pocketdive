@@ -88,7 +88,8 @@ struct MenuInvite {
 }
 
 enum MenuPairError: LocalizedError {
-  case expired, used, unavailable, invalid, ended
+  /// `ended` carries the close value the mailbox held (`end` or `forgot`).
+  case expired, used, unavailable, invalid, ended(String)
 
   var errorDescription: String? {
     switch self {
@@ -129,7 +130,6 @@ enum MenuWelcomeTrust: Equatable { case ignore, save, resendAck }
 protocol TrustedItems: AnyObject {
   func exists(_ account: String) -> Bool
   func add(_ account: String, link: String, id: String) throws
-  func update(_ account: String, link: String, id: String) throws
   func delete(_ account: String)
   func rename(_ from: String, to: String) throws
 }
@@ -209,26 +209,50 @@ enum MenuTrust {
   }
 
   static let trustedAccount = "menu-trusted"
+  /// Left over from an older build that staged the new key here. Nothing reads it; only cleared.
   static let stagingAccount = "menu-trusted-new"
+  /// Where the old key waits while a swap is in flight.
+  static let backupAccount = "menu-trusted-old"
 
-  /// Puts the new trusted key in place without ever losing the old one. The new key is added under
-  /// the staging account first. The old key goes only once the new one is held, and the staging
-  /// item stays if the move into place fails so a key always survives.
+  /// Puts the new trusted key in place without ever losing the old one. The old item is moved to
+  /// the backup account (same access control, no Face ID), the new one is added with its full
+  /// access control, and only then does the backup go. If the add fails the old item is moved
+  /// back, so `trustedAccount` holds the old key on any failure. Never updates an item in place,
+  /// because an update keeps the existing item's weaker access class.
   static func swapTrusted(link: String, id: String, in items: TrustedItems) throws {
-    items.delete(stagingAccount)
-    try items.add(stagingAccount, link: link, id: id)
-    items.delete(trustedAccount)
-    do {
-      try items.rename(stagingAccount, to: trustedAccount)
-    } catch {
-      do {
-        try items.add(trustedAccount, link: link, id: id)
-      } catch {
-        // The old item may still be there (the delete did nothing). Replace it in place.
-        try items.update(trustedAccount, link: link, id: id)
-      }
-      items.delete(stagingAccount)
+    // An interrupted earlier swap may have left the old key only in the backup account.
+    if items.exists(backupAccount), !items.exists(trustedAccount) {
+      try? items.rename(backupAccount, to: trustedAccount)
     }
+    if items.exists(backupAccount), items.exists(trustedAccount) { items.delete(backupAccount) }
+
+    let hadOld = items.exists(trustedAccount)
+    if hadOld { try items.rename(trustedAccount, to: backupAccount) }
+    do {
+      try items.add(trustedAccount, link: link, id: id)
+    } catch {
+      if hadOld {
+        for _ in 0..<3 {
+          if (try? items.rename(backupAccount, to: trustedAccount)) != nil { break }
+        }
+      }
+      throw error
+    }
+    items.delete(backupAccount)
+  }
+
+  /// Forget: no copy of the trusted key may stay, in the real slot, the old staging slot or the backup.
+  static func clearTrusted(in items: TrustedItems) {
+    for account in [trustedAccount, stagingAccount, backupAccount] { items.delete(account) }
+  }
+
+  /// Whether a welcome's key should raise the Replace question. Not while a question is open, not
+  /// while a Replace for this same key is in flight (the Mac repeats its welcome every few
+  /// seconds and the phone has not saved the key yet), and not for a key answered Keep.
+  static func shouldAskReplace(welcomeKey: String, questionOpen: Bool, replacingKey: String?, declinedKey: String?)
+    -> Bool
+  {
+    !questionOpen && replacingKey != welcomeKey && declinedKey != welcomeKey
   }
 
   static func isKey(_ value: String) -> Bool {
