@@ -264,6 +264,7 @@ struct MicIO {
   /// restore when confirmed. Tells nobody else.
   func watchRelease() {
     trace("mic waiting for skydive")
+    notice = Model.waitingNotice
     listening.trace = { [weak self] in self?.trace($0) }
     listening.watchRelease(every: releaseWatchEvery) { [weak self] in
       // With "use the phone" off the phone's voice may still be live; the Mac mic still comes back.
