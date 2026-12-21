@@ -150,17 +150,14 @@ struct Panel: View {
     VStack(alignment: .leading, spacing: 12) {
       heading("Check your phone", "lock.iphone")
       detail("Enter the six digits on your own phone. Never use a code someone sent you.")
-      TextField("6-digit code", text: $m.phoneDigits)
+      TextField("123-456", text: $m.phoneField)
         .font(.system(size: 24, weight: .medium, design: .monospaced))
         .multilineTextAlignment(.center).textFieldStyle(.roundedBorder)
         .focused($codeFocused)
         // The digits go straight into the field, also from a remote-desktop keyboard.
         .onAppear { codeFocused = true }
         .onChange(of: m.codeFocus) { _, _ in codeFocused = true }
-        .onChange(of: m.phoneDigits) { _, digits in
-          let cleaned = String(digits.filter { $0.isASCII && $0.isNumber }.prefix(6))
-          if digits != cleaned { m.phoneDigits = cleaned }
-        }
+        .onSubmit { m.submitPhoneField() }
       detail(m.viewOnly ? "This phone can see all displays and show its camera on your Mac." :
         "This phone can see all displays, show its camera and give Skydive voice commands.")
       action("Connect my phone", "checkmark.shield") { m.approvePhone() }
@@ -175,7 +172,10 @@ struct Panel: View {
       Text(m.pairing ? "Connecting…" : "Scan with your iPhone camera").font(.system(size: 18, weight: .semibold))
       if let qr = m.qr {
         code(qr)
-        detail("Tap the link in Camera. You’ll enter the six digits from your phone here. Keep this code private.")
+        if m.showsPairCode { pairCodeView }
+        detail(m.showsPairCode
+          ? "Tap the link in Camera, then enter the six digits on your iPhone. Keep this code private."
+          : "Tap the link in Camera. You’ll enter the six digits from your phone here. Keep this code private.")
         HStack(spacing: 18) {
           Button { m.copyLink() } label: {
             Label(m.linkCopied ? "Copied" : "Copy link", systemImage: m.linkCopied ? "checkmark" : "doc.on.doc")
@@ -187,11 +187,25 @@ struct Panel: View {
         if m.linkCopied {
           detail("Away from your Mac? Paste it in the Pocketdive iPhone app. It works for a couple of minutes.")
         }
+      } else if m.showsPairCode {
+        pairCodeView
+        detail("Almost there. Your screen will show up on your iPhone.")
       } else {
         ProgressView().frame(height: 74)
         detail(m.pairing ? "Almost there. Your screen will show up on your iPhone." : "Creating a private connection…")
       }
     }.multilineTextAlignment(.center).frame(maxWidth: .infinity)
+  }
+
+  /// The six digits for the iPhone. Large, selectable text is off on purpose
+  /// and there is no copy button: the person reads it and types it on the phone.
+  private var pairCodeView: some View {
+    VStack(spacing: 2) {
+      Text(m.pairCodeText)
+        .font(.system(size: 34, weight: .semibold, design: .monospaced))
+        .accessibilityLabel("Pairing code " + m.pairCodeText.map(String.init).joined(separator: " "))
+      Text("Enter this on your iPhone").font(.footnote).foregroundStyle(.secondary)
+    }
   }
 
   private var live: some View {
