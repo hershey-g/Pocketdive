@@ -59,13 +59,19 @@ extension TrustTests {
       return (try? JSONSerialization.jsonObject(with: data) as? [String: Any]) ?? [:]
     }
     // Native declaration: only on the first join, never on a resume.
-    let first = json(MenuAnswer(nonce: "n", answer: description, native: MenuTrust.nativeFlag(resuming: false)))
+    let first = json(MenuAnswer(nonce: "n", answer: description, native: MenuTrust.nativeFlag(resuming: false), repeats: MenuTrust.repeatsFlag(resuming: false)))
     check("native: first join declares native true", first["native"] as? Bool == true)
     check("native: first join keeps nonce and answer",
       first["nonce"] as? String == "n" && (first["answer"] as? [String: String])?["type"] == "answer")
-    let resume = json(MenuAnswer(nonce: "n", answer: description, native: MenuTrust.nativeFlag(resuming: true)))
+    let resume = json(MenuAnswer(nonce: "n", answer: description, native: MenuTrust.nativeFlag(resuming: true), repeats: MenuTrust.repeatsFlag(resuming: true)))
     check("native: resume omits the field", resume["native"] == nil)
     check("native: resume keeps nonce and answer", resume["nonce"] as? String == "n" && resume["answer"] != nil)
+    // The Mac helper resends the trust welcome only when the answer says "repeats": true.
+    check("repeats: first join sends repeats true", first["repeats"] as? Bool == true)
+    check("repeats: resume omits the field", resume["repeats"] == nil)
+    check("repeats: sent exactly when native is",
+      (first["repeats"] != nil) == (first["native"] != nil) && (resume["repeats"] != nil) == (resume["native"] != nil))
+    check("repeats: flag values", MenuTrust.repeatsFlag(resuming: false) == true && MenuTrust.repeatsFlag(resuming: true) == nil)
     check("native: flag values", MenuTrust.nativeFlag(resuming: false) == true && MenuTrust.nativeFlag(resuming: true) == nil)
 
     // When to confirm {"type":"trusted"}.

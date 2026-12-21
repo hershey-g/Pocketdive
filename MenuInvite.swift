@@ -113,6 +113,9 @@ struct MenuAnswer: Encodable {
   let nonce: String
   let answer: MenuDescription
   var native: Bool?
+  /// True exactly when `native` is sent. Tells the Mac this phone build tolerates a repeated
+  /// trust welcome, so the helper may resend it. Absent on a resume and on older builds.
+  var repeats: Bool?
 }
 
 enum MenuHome: Equatable { case connect, pair, session }
@@ -179,6 +182,14 @@ enum MenuTrust {
   /// `"native": true` goes into the answer only on the first join, never on a resume.
   static func nativeFlag(resuming: Bool) -> Bool? { resuming ? nil : true }
 
+  /// `"repeats": true` is sent exactly when `native` is: first join only, never on a resume.
+  static func repeatsFlag(resuming: Bool) -> Bool? { nativeFlag(resuming: resuming) }
+
+  /// How long the phone waits for the digits to be typed on the Mac. The Mac waits 90 s from
+  /// `verify phone`, so the phone must outlast it and let the Mac's own failure arrive first.
+  static let digitWaitSeconds = 100
+  static let macDigitWaitSeconds = 90
+
   /// Confirm to the Mac with `{"type":"trusted"}` only when this welcome carried a trust key, the
   /// connection is not a resume, and the phone now holds that key (saved, or the same Mac was
   /// already saved). Never after a failed save or a declined Replace.
@@ -215,7 +226,8 @@ enum MenuTrust {
   static let backupAccount = "menu-trusted-old"
 
   /// Puts the new trusted key in place without ever losing the old one. The old item is moved to
-  /// the backup account (same access control, no Face ID), the new one is added with its full
+  /// the backup account (same access control; on a .userPresence item that may need the
+  /// caller's authenticated context, see Vault.saveTrusted), the new one is added with its full
   /// access control, and only then does the backup go. If the add fails the old item is moved
   /// back, so `trustedAccount` holds the old key on any failure. Never updates an item in place,
   /// because an update keeps the existing item's weaker access class.
@@ -239,6 +251,18 @@ enum MenuTrust {
       throw error
     }
     items.delete(backupAccount)
+  }
+
+  /// Run before any read of the trusted slot. If the app died between the rename and the add of a
+  /// swap, the old key sits only in the backup account: put it back. If both exist the swap
+  /// finished (or the new key is the live one), so the backup is stale and goes.
+  static func recoverTrusted(in items: TrustedItems) {
+    guard items.exists(backupAccount) else { return }
+    if items.exists(trustedAccount) {
+      items.delete(backupAccount)
+    } else {
+      try? items.rename(backupAccount, to: trustedAccount)
+    }
   }
 
   /// Forget: no copy of the trusted key may stay, in the real slot, the old staging slot or the backup.

@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: GPL-3.0-only
 import AVFAudio
 import AVFoundation
+import LocalAuthentication
 import SwiftUI
 import WebKit
 
@@ -306,9 +307,9 @@ final class MenuViewer: NSObject, ObservableObject, WKNavigationDelegate {
   }
 
   @discardableResult
-  private func persistTrust(_ trusted: MenuInvite) -> Bool {
+  private func persistTrust(_ trusted: MenuInvite, context: LAContext? = nil) -> Bool {
     do {
-      try Vault.saveTrusted(trusted)
+      try Vault.saveTrusted(trusted, context: context)
       trustedLink = trusted.link
       savedTrustKey = trusted.link.components(separatedBy: "#pocket=").last
       pendingTrust = nil
@@ -341,7 +342,9 @@ final class MenuViewer: NSObject, ObservableObject, WKNavigationDelegate {
     Task { @MainActor [weak self] in
       // The key is held (savedTrustKey) or the Replace is over, so repeat welcomes are handled normally again.
       defer { if self?.replacingKey == key { self?.replacingKey = nil } }
-      let result = await Task.detached { Vault.readTrusted(reason: "Replace your trusted Mac") }.value
+      // One authenticated context for the read and the swap's rename, so Face ID is asked once.
+      let context = LAContext()
+      let result = await Task.detached { Vault.readTrusted(reason: "Replace your trusted Mac", context: context) }.value
       var old: MenuInvite?
       switch result {
       case .cancelled: return
@@ -350,7 +353,7 @@ final class MenuViewer: NSObject, ObservableObject, WKNavigationDelegate {
       }
       // Face ID can take a while. Check again that nothing changed under us.
       guard let self, stillValid(self) else { return }
-      guard self.persistTrust(trusted) else { return }
+      guard self.persistTrust(trusted, context: context) else { return }
       if let old, old.id != trusted.id { await MenuSignaling(invite: old).revoke() }
     }
   }
@@ -427,8 +430,8 @@ final class MenuViewer: NSObject, ObservableObject, WKNavigationDelegate {
     case ("verify", .connecting):
       guard let value, value.range(of: "^[0-9]{6}$", options: .regularExpression) != nil else { return }
       phase = .verify(value)
-      // The Mac waits one minute for the digits.
-      arm(70, "The code wasn’t entered on your Mac in time. Scan the new QR.")
+      // The Mac waits 90 s from `verify phone`; stay up a little longer so its own answer wins.
+      arm(MenuTrust.digitWaitSeconds, "The code wasn’t entered on your Mac in time. Scan the new QR.")
     case ("approved", .verify), ("approved", .reconnecting):
       let updated = value.flatMap { invite?.rekey($0) }
       if recovery != nil && updated == nil {
