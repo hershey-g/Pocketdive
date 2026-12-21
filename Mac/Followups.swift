@@ -71,7 +71,7 @@ enum VerifyFailure: String {
     switch self {
     case .wrong: return "That code didn’t match. Scan a new code to try again."
     case .timeout: return "Took too long to enter the code. Scan a new code to try again."
-    case .left: return "Your iPhone left before the code was entered."
+    case .left: return "Your iPhone disconnected before the code was entered. Scan a new code to try again."
     }
   }
   static let generic = "The code didn’t match or pairing expired. Scan a new code to try again."
