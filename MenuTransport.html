@@ -7,7 +7,7 @@
 
 const report = (kind, value) => window.webkit.messageHandlers.menuViewer.postMessage({ kind, value })
 const channels = {}
-let peer, heartbeat, closeTimer
+let peer, heartbeat, closeTimer, routeTimer, routeFirst, lastRoute = null
 let ready = false, verified = false, approved = false, closed = false, resuming = false
 // Code entry: the Mac shows the code, the phone types it. The Mac's {"type":"entry"} is the positive signal that
 // it wants the code; a build 8 to 10 helper never sends it and fails ANY packet, so nothing goes out before it.
@@ -22,6 +22,8 @@ function close() {
   closed = true
   queued = null
   clearInterval(heartbeat)
+  clearInterval(routeTimer)
+  clearTimeout(routeFirst)
   clearTimeout(closeTimer)
   parts = []
   peer?.close()
@@ -41,6 +43,8 @@ function leave() {
       control.send("bye")
       closeTimer = setTimeout(close, 400)
       clearInterval(heartbeat)
+      clearInterval(routeTimer)
+      clearTimeout(routeFirst)
       return
     } catch { /* The channel closed before bye could be sent. */ }
   }
@@ -152,6 +156,8 @@ function controlMessage({ data }) {
       sync: voice && message.sync === true,
     }))
     report("approved", typeof message.resume === "string" ? message.resume : null)
+    // The Mac's name, for display only. Swift cleans it. Anything but a string is ignored, never fatal.
+    if (typeof message.name === "string") report("name", message.name)
     // Only the first, code-approved connection carries a trust key. Swift validates it.
     if (!resuming && typeof message.trust === "string") {
       welcomeTag = trustTag(message.trust)
@@ -170,6 +176,88 @@ function controlMessage({ data }) {
   }
 }
 
+// Where the Mac is reached from, as one word for the card: "local" or "internet". Display only. It reads the
+// Mac's selected candidate and reports only the word, never an address. Anything unclear reports nothing.
+function ipv4(text) {
+  const match = /^([0-9]{1,3})\.([0-9]{1,3})\.([0-9]{1,3})\.([0-9]{1,3})$/.exec(text)
+  if (!match) return null
+  const octets = match.slice(1).map(Number)
+  return octets.every(n => n <= 255) ? octets : null
+}
+
+function hostRoute(address) {
+  if (typeof address !== "string") return null
+  let text = address.toLowerCase().split("%")[0]
+  if (text.startsWith("::ffff:") && text.includes(".")) text = text.slice(7)
+  const v4 = ipv4(text)
+  if (v4) {
+    const [a, b] = v4
+    if (a === 10 || (a === 192 && b === 168) || (a === 172 && b >= 16 && b <= 31) || (a === 169 && b === 254)) return "local"
+    if (a === 100 && b >= 64 && b <= 127) return "internet"
+    return null
+  }
+  if (/^fe[89ab][0-9a-f]:/.test(text) || /^f[cd][0-9a-f]{2}:/.test(text)) return "local"
+  return null
+}
+
+// WebKit hides a host candidate's address in getStats (empty or missing), but the same candidate is in the
+// remote description. Match a=candidate lines on port + protocol + typ host and classify those addresses. The
+// address stays in the page: only the route word leaves it. Lines that disagree, or none, report nothing.
+function offerRoute(port, protocol) {
+  let sdp
+  try { sdp = peer?.remoteDescription?.sdp } catch { return null }
+  const wanted = Number(port)
+  if (typeof sdp !== "string" || sdp.length > 200000 || !Number.isInteger(wanted) || wanted < 1 || wanted > 65535 ||
+      typeof protocol !== "string" || protocol === "") return null
+  const proto = protocol.toLowerCase()
+  const found = new Set()
+  for (const line of sdp.split(/\r?\n/)) {
+    const match = /^a=candidate:\S+ [0-9]+ (\S+) [0-9]+ (\S+) ([0-9]+) typ (\S+)/i.exec(line)
+    if (!match || match[4].toLowerCase() !== "host" || match[1].toLowerCase() !== proto || Number(match[3]) !== wanted) continue
+    found.add(hostRoute(match[2]))
+  }
+  return found.size === 1 ? [...found][0] : null
+}
+
+function routeOf(stats) {
+  const byId = new Map()
+  let pair = null
+  stats.forEach((report, id) => {
+    byId.set(report?.id ?? id, report)
+    byId.set(id, report)
+  })
+  byId.forEach(report => {
+    if (!pair && report?.type === "transport" && typeof report.selectedCandidatePairId === "string") {
+      pair = byId.get(report.selectedCandidatePairId) ?? null
+    }
+  })
+  if (!pair) {
+    byId.forEach(report => {
+      if (!pair && report?.type === "candidate-pair" && (report.selected === true ||
+          (report.nominated === true && report.state === "succeeded"))) pair = report
+    })
+  }
+  const remote = pair?.type === "candidate-pair" ? byId.get(pair.remoteCandidateId) : null
+  if (!remote || remote.type !== "remote-candidate") return null
+  if (remote.candidateType === "srflx" || remote.candidateType === "relay") return "internet"
+  const address = remote.address || remote.ip
+  const hidden = typeof address !== "string" || address.trim() === ""
+  if (remote.candidateType === "host") return hidden ? offerRoute(remote.port, remote.protocol) : hostRoute(address)
+  // A peer-reflexive candidate is only known when it matches a host line of the offer.
+  if (remote.candidateType === "prflx") return offerRoute(remote.port, remote.protocol)
+  return null
+}
+
+async function checkRoute() {
+  if (closed || !approved) return
+  try {
+    const kind = routeOf(await peer.getStats())
+    if (closed || kind === null || kind === lastRoute) return
+    lastRoute = kind
+    report("route", kind)
+  } catch { /* Display only. A stats failure never ends the session. */ }
+}
+
 function requestFrame() {
   send("frame " + selected + (zoomDetail && wantsDetail ? " detail" : ""))
 }
@@ -183,6 +271,8 @@ function beginViewing() {
   send("ping")
   requestFrame()
   if (closed) return
+  routeFirst = setTimeout(checkRoute, 1000)
+  routeTimer = setInterval(checkRoute, 5000)
   heartbeat = setInterval(() => {
     const now = Date.now()
     if (now - lastPong > 15000 || now - lastFrame > 20000) return stop("connection")

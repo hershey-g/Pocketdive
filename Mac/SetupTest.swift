@@ -61,7 +61,7 @@ private func isClosed(_ pipe: Pipe) -> Bool {
 @MainActor extension Model {
   // Exercise the QR gate without asking macOS for a permission or making a room.
   func testSetup() -> Bool {
-    guard testMode, child == nil, testStopListening(), testRemotePair(), testTrust(), testTrustLifecycle(), testFollowups(), testPairCode(), testRemoteCode() else { return false }
+    guard testMode, child == nil, testStopListening(), testRemotePair(), testTrust(), testTrustLifecycle(), testFollowups(), testPairCode(), testRemoteCode(), testPairedCard(), testQAFixes() else { return false }
     let sample = Model(defaults: testDefaults())
     sample.testMode = true
     sample.continueWithoutVoice()
@@ -768,7 +768,7 @@ private func isClosed(_ pipe: Pipe) -> Bool {
     guard connecting.check(.start) == .confirmed else { return false }
     var unavailable = StopListening(starting: false)
     for _ in 0..<34 { guard unavailable.check(nil) == .wait else { return false } }
-    return true
+    return testMicRelease()
   }
 }
 
@@ -1890,5 +1890,1099 @@ private let followupOld = String(repeating: "C", count: 43)
       return bad("the trace carries the code: \(line)")
     }
     return true
+  }
+}
+
+// MARK: Paired card (spec-paired-card, Mac half)
+//
+// "Paired" means a trusted iPhone is stored and no Forget is waiting on a failed delete. Paired and idle, the
+// menu shows the paired card and the idle trusted listener keeps running: opening the menu never stops it and
+// never makes a code. Names are display text only. All state is in memory: a MemoryTrustStore, a throwaway
+// defaults suite, and a fake launcher. Set POCKETDIVE_RENDER_DIR to also write the panel states as PNG files.
+
+private func b64(_ text: String) -> String { Data(text.utf8).base64EncodedString() }
+
+/// Renders a panel the way SwiftUI would draw it, into `name` inside POCKETDIVE_RENDER_DIR (when set).
+@MainActor private func renderPanel(_ model: Model, name: String, confirmingForget: Bool = false) -> Bool {
+  // Always renders (a blank or failed render fails the test); the files are written only when a directory is set.
+  let dir = ProcessInfo.processInfo.environment["POCKETDIVE_RENDER_DIR"]
+  for scheme in [ColorScheme.light, .dark] {
+    let renderer = ImageRenderer(content: Panel(m: model, confirmingForget: confirmingForget).environment(\.colorScheme, scheme))
+    renderer.scale = 2
+    guard let image = renderer.nsImage, image.size.width == 358, image.size.height > 150,
+      let tiff = image.tiffRepresentation, let rep = NSBitmapImageRep(data: tiff),
+      let png = rep.representation(using: .png, properties: [:])
+    else { return false }
+    guard let dir else { continue }
+    let file = URL(fileURLWithPath: dir).appendingPathComponent("\(name)-\(scheme == .dark ? "dark" : "light").png")
+    do { try png.write(to: file) } catch { return false }
+  }
+  return true
+}
+
+@MainActor extension Model {
+  fileprivate func testPairedCard() -> Bool {
+    func bad(_ label: String) -> Bool { print("FAIL paired card: " + label); return false }
+    var passed = true
+    func run(_ block: @MainActor () -> Bool) { if !block() { passed = false } }
+    let site = pocketdiveSite.absoluteString
+    let old = followupOld
+    let key = String(repeating: "B", count: 43)
+    let forgetFailed = "Couldn't forget this iPhone. Try again."
+    func onlyListeners(_ log: LaunchLog) -> Bool { log.args.allSatisfy { $0.contains("-trusted") } }
+
+    // 1 and 2: opening the menu while paired leaves the idle listener alone, or starts one. Never a code.
+    run {
+      let (m, _, log) = followupHarness()
+      guard !m.listenerReady else { return bad("ready before any listener") }
+      m.opened()
+      guard log.args.count == 1, onlyListeners(log), m.trustedListening, m.listenerReady, !m.pocket, m.qr == nil,
+        m.showsPairedCard, m.paired
+      else { return bad("open with no listener starts one, no code") }
+      let first = m.child
+      for _ in 0..<3 { m.opened() }
+      guard log.args.count == 1, m.child === first, !isClosed(log.pipes[0]), m.listenerReady, !m.pocket
+      else { return bad("open must not stop the idle listener or make a code") }
+      m.dismissed()
+      m.opened()
+      guard log.args.count == 1, m.child === first, m.listenerReady else { return bad("close and open again") }
+      m.stop()
+      return true
+    }
+    // Not "Ready" until the listener is really up (a locked screen, no displays, a failed launch).
+    run {
+      let (m, _, log) = followupHarness()
+      m.screenLocked = true
+      m.opened()
+      guard log.args.isEmpty, m.showsPairedCard, !m.listenerReady else { return bad("ready without a listener") }
+      m.screenLocked = false
+      m.startTrustedListener()
+      guard m.listenerReady else { return bad("listener up") }
+      m.event("session trusted")
+      guard !m.listenerReady else { return bad("ready while connected") }
+      m.stop()
+      return true
+    }
+    // 3: not paired, the menu opens to a code, as before.
+    run {
+      let (m, _, log) = followupHarness(stored: nil)
+      m.opened()
+      guard !m.paired, log.args.count == 1, !onlyListeners(log), m.pocket, !m.showsPairedCard else { return bad("unpaired open") }
+      m.stop()
+      return true
+    }
+    // 1: after End, after the phone ends, after the helper exits: the paired card, never "Session closed".
+    run {
+      let (m, _, log) = followupHarness()
+      m.popoverOpen = true
+      m.startTrustedListener()
+      m.event("session trusted")
+      m.endSession()
+      guard m.ended, m.showsPairedCard, log.args.count == 2, m.listenerReady, !m.pocket else { return bad("after End") }
+      m.event("session trusted")
+      m.event("session -")
+      guard m.showsPairedCard, log.args.count == 3, m.listenerReady, !m.connected else { return bad("after the phone ends") }
+      m.helperExited(m.child!)
+      guard m.showsPairedCard, log.args.count == 4, m.listenerReady else { return bad("after helper exit") }
+      m.opened()
+      guard !m.ended, log.args.count == 4, onlyListeners(log) else { return bad("open after all that") }
+      m.stop()
+      return true
+    }
+    // End never unpairs.
+    run {
+      let (m, store, _) = followupHarness()
+      m.startTrustedListener()
+      m.event("session trusted")
+      m.endSession()
+      guard store.value == old, store.deletes == 0, m.paired else { return bad("End touched the trust key") }
+      m.stop()
+      return true
+    }
+    // 3: every local route to a code obeys the same rule while paired.
+    run {
+      let (m, _, log) = followupHarness()
+      m.popoverOpen = true
+      m.startTrustedListener()
+      m.newCode()
+      guard log.args.count == 1, !m.pocket, m.listenerReady else { return bad("New code while paired") }
+      m.continueWithoutVoice()
+      guard !m.pocket, onlyListeners(log), m.showsPairedCard else { return bad("continue without voice while paired") }
+      m.privateSharing(true)
+      guard !m.trustedListening, !m.pocket else { return bad("private on") }
+      m.privateSharing(false)
+      guard !m.pocket, m.trustedListening, onlyListeners(log), m.showsPairedCard else { return bad("private off while paired") }
+      m.codeExpired()
+      guard !m.pocket, m.trustedListening, onlyListeners(log), m.showsPairedCard else { return bad("code expired while paired") }
+      m.stop()
+      return true
+    }
+    // The same routes still make a code when nobody is paired.
+    run {
+      let (m, _, log) = followupHarness(stored: nil)
+      m.popoverOpen = true
+      m.newCode()
+      guard m.pocket, log.args.count == 1 else { return bad("New code unpaired") }
+      m.stop()
+      m.privateSharing(true)
+      m.privateSharing(false)
+      guard m.pocket else { return bad("private off unpaired") }
+      m.event("pocket " + site + "/#pocket=" + key)
+      m.codeExpired()
+      guard m.pocket, log.args.count == 3 else { return bad("code expired unpaired rotates") }
+      m.stop()
+      return true
+    }
+    // Remote pairing still works while paired, and its code can rotate.
+    run {
+      let (m, _, log) = followupHarness()
+      m.startTrustedListener()
+      RemotePair.handle("start", m)
+      guard m.pocket, m.remote, log.args.count == 2, !log.args[1].contains("-trusted"), !m.showsPairedCard
+      else { return bad("remote pairing while paired") }
+      m.popoverOpen = true
+      m.codeExpired()
+      guard m.pocket, m.remote, log.args.count == 3 else { return bad("remote code rotates") }
+      RemotePair.handle("stop", m)
+      guard !m.pocket, !m.remote, m.trustedListening, m.showsPairedCard else { return bad("remote stop") }
+      m.stop()
+      return true
+    }
+    // 4: Forget with the menu open goes straight to a code. A failed delete keeps today's behavior.
+    run {
+      let (m, store, log) = followupHarness()
+      m.popoverOpen = true
+      m.startTrustedListener()
+      m.forgetFromMenu()
+      guard store.value == nil, !m.paired, m.pocket, log.args.count == 2, !log.args[1].contains("-trusted"), !m.showsPairedCard
+      else { return bad("forget goes to pairing") }
+      m.stop()
+      let (n, nstore, nlog) = followupHarness()
+      n.popoverOpen = true
+      n.startTrustedListener()
+      nstore.failDelete = true
+      n.forgetFromMenu()
+      guard nstore.value == old, n.forgetPending, !n.paired, straight(n.notice) == forgetFailed, !n.showsPairedCard,
+        nlog.args.count == 2, !nlog.args[1].contains("-trusted")
+      else { return bad("failed forget keeps the notice") }
+      n.stop()
+      return true
+    }
+    // 5: Screen Recording missing is never "Ready". Voice not set up keeps the paired card, with a way in.
+    run {
+      let (m, _, log) = followupHarness()
+      m.screenOK = false
+      m.opened()
+      guard log.args.isEmpty, !m.showsPairedCard, m.pairedNeedsScreen, !m.listenerReady else { return bad("screen missing") }
+      m.screenOK = true
+      m.opened()
+      guard log.args.count == 1, m.showsPairedCard, !m.pairedNeedsScreen, m.listenerReady else { return bad("screen allowed") }
+      m.stop()
+      return true
+    }
+    run {
+      let (m, _, log) = followupHarness()
+      m.viewOnly = false
+      m.skydiveOK = false
+      m.driver = false
+      m.opened()
+      guard m.showsPairedCard, !m.voiceReady, log.args.count == 1, log.args[0].contains("-no-voice"), m.listenerReady
+      else { return bad("voice missing keeps the paired card") }
+      m.opened()
+      guard log.args.count == 1, m.showsPairedCard else { return bad("voice missing: second open") }
+      m.beginVoiceSetup()
+      guard m.voiceSetup, !m.showsPairedCard, m.child == nil, !m.trustedListening, !m.viewOnly, isClosed(log.pipes[0]),
+        m.paired, !m.pocket
+      else { return bad("voice setup steps aside for the listener") }
+      m.opened()  // still not ready: stays on the voice steps, no listener, no code
+      guard m.voiceSetup, log.args.count == 1, !m.pocket else { return bad("open during voice setup") }
+      // Back out without voice: paired card, listener running.
+      m.continueWithoutVoice()
+      guard !m.voiceSetup, m.showsPairedCard, log.args.count == 2, onlyListeners(log), m.listenerReady, !m.pocket
+      else { return bad("continue without voice from voice setup") }
+      m.stop()
+      // Finish voice setup: the next check brings the paired card back with a listener in full mode.
+      m.beginVoiceSetup()
+      m.skydiveOK = true
+      m.driver = true
+      m.accessOK = true
+      m.opened()
+      guard !m.voiceSetup, m.showsPairedCard, m.listenerReady, log.args.count == 3, !log.args[2].contains("-no-voice"), !m.pocket
+      else { return bad("voice setup done") }
+      m.dismissed()
+      guard !m.voiceSetup else { return bad("closing the menu leaves voice setup") }
+      m.stop()
+      return true
+    }
+    // The idle listener that fell back to view only goes back to full mode when the menu opens and voice is ready.
+    run {
+      let (m, _, log) = followupHarness()
+      m.viewOnly = false
+      m.skydiveOK = false
+      m.driver = false
+      m.startTrustedListener()
+      m.skydiveOK = true
+      m.driver = true
+      m.accessOK = true
+      m.opened()
+      guard log.args.count == 2, !log.args[1].contains("-no-voice"), m.listenerReady, !m.pocket else { return bad("recheck on open") }
+      m.stop()
+      return true
+    }
+    // Names. Display only: they come from `device <base64>` and are cleaned again here.
+    run {
+      let defaults = testDefaults()
+      let (m, store, log) = followupHarness(defaults: defaults)
+      var lines: [String] = []
+      m.traceSink = { lines.append($0) }
+      guard m.pairedName == "Your iPhone" else { return bad("name fallback") }
+      m.startTrustedListener()
+      // Before a session: held, not shown.
+      m.event("device " + b64("Dana\u{2019}s iPhone"))
+      guard m.pairedName == "Your iPhone" else { return bad("name shown before the session") }
+      m.event("session trusted")
+      guard m.pairedName == "Dana\u{2019}s iPhone", store.value == old else { return bad("trusted session saves the name") }
+      // A resume reports it again, and a new name replaces it (same trusted phone).
+      m.event("device " + b64("Dana Phone"))
+      guard m.pairedName == "Dana Phone" else { return bad("resume renames") }
+      // Junk never ends the session or changes anything.
+      for junk in ["device", "device !!!", "device " + b64("\u{202E}\n"), "device " + b64("   "),
+        "device " + String(repeating: "QUJD", count: 200)] {
+        m.event(junk)
+      }
+      guard m.connected, m.pairedName == "Dana Phone", store.value == old else { return bad("junk name") }
+      m.event("device " + b64("  Evil\u{202E}name\nline\u{0}  "))
+      guard m.pairedName == "Evilnameline" else { return bad("name cleaned again") }
+      m.event("device " + b64(String(repeating: "x", count: 200)))
+      guard m.pairedName == String(repeating: "x", count: 64) else { return bad("name capped") }
+      m.event("session -")
+      guard m.pairedName == String(repeating: "x", count: 64), m.paired else { return bad("end keeps the name") }
+      guard !lines.contains(where: { $0.contains("Dana") || $0.contains("xxxx") || $0.contains("Evil") || $0.contains("RGFu") }),
+        lines.contains("line device")
+      else { return bad("a name reached the trace") }
+      // The name never decides trust: it neither pairs, replaces nor revokes anything.
+      guard store.value == old, store.saves == 0, store.deletes == 0, log.args.allSatisfy({ $0.contains("-trusted") })
+      else { return bad("a name changed trust") }
+      // Forget clears it.
+      m.forgetTrustedIPhone()
+      guard m.pairedName == "Your iPhone", defaults.string(forKey: Model.phoneNameKey) == nil else { return bad("forget clears the name") }
+      return true
+    }
+    run {
+      // A name outside a session of the trusted phone is never kept.
+      let defaults = testDefaults()
+      let (m, _, _) = followupHarness(defaults: defaults)
+      m.event("device " + b64("Stranger"))
+      m.startTrustedListener()
+      m.event("device " + b64("Stranger"))
+      m.stop()
+      m.event("session trusted")
+      guard m.pairedName == "Your iPhone", defaults.string(forKey: Model.phoneNameKey) == nil else { return bad("stray name kept") }
+      return true
+    }
+    run {
+      // Code pairing: the name is kept only once this phone is the trusted one (trust stored).
+      let defaults = testDefaults()
+      defaults.set("Old Phone", forKey: Model.phoneNameKey)
+      let (m, store, _) = followupHarness(defaults: defaults)
+      @MainActor func pair(name: String?, stored: Bool) {
+        m.stop()
+        m.popoverOpen = true
+        m.startPocket()
+        m.event("pocket " + site + "/#pocket=" + key)
+        m.event("code 123456")
+        m.event("verify entry")
+        if let name { m.event("device " + b64(name)) }
+        m.event("session pocket")
+        if stored { m.event("trust stored") }
+      }
+      pair(name: "New Phone", stored: false)
+      guard m.connected, m.pairedName == "Old Phone", store.value == old else { return bad("a kept-current session renames the Mac's phone") }
+      m.event("device " + b64("Still New"))
+      guard m.pairedName == "Old Phone" else { return bad("resume of an unstored session renames") }
+      pair(name: "New Phone", stored: true)
+      guard m.pairedName == "New Phone", store.value != old else { return bad("trust stored saves the name") }
+      m.event("device " + b64("New Phone 2"))
+      guard m.pairedName == "New Phone 2" else { return bad("resume after trust stored") }
+      // A new trusted phone that sent no name leaves no stale name.
+      pair(name: nil, stored: true)
+      guard m.pairedName == "Your iPhone", defaults.string(forKey: Model.phoneNameKey) == nil else { return bad("stale name after a new phone") }
+      // Its revoke clears too.
+      m.stop()
+      m.startTrustedListener()
+      m.event("device " + b64("Again"))
+      m.event("session trusted")
+      guard m.pairedName == "Again" else { return bad("name again") }
+      m.event("trust revoked")
+      guard m.pairedName == "Your iPhone", !m.hasTrustedIPhone else { return bad("revoke clears the name") }
+      m.stop()
+      return true
+    }
+    // Name cleaning matches the helper.
+    run {
+      let cases: [(String, String)] = [
+        ("Dana\u{2019}s iPhone", "Dana\u{2019}s iPhone"), ("  a \n", "a"), ("line1\nline2", "line1line2"),
+        ("abc\u{202E}def\u{202C}", "abcdef"), ("x\u{2066}y\u{2069}z\u{200E}w\u{200F}", "xyzw"),
+        ("sep\u{2028}para\u{2029}end\u{85}", "sepparaend"), ("\u{202E}\u{202D}", ""), ("   \n\t ", ""),
+        ("\u{1F468}\u{200D}\u{1F4BB}", "\u{1F468}\u{200D}\u{1F4BB}"),
+      ]
+      for (raw, want) in cases where DeviceName.clean(raw) != want { return bad("clean \(raw.debugDescription)") }
+      guard DeviceName.clean(String(repeating: "\u{E9}", count: 200)).unicodeScalars.count == 64,
+        DeviceName.clean(String(repeating: "a", count: 63) + " b") == String(repeating: "a", count: 63),
+        DeviceName.shown(nil) == "Your iPhone", DeviceName.shown(" \n") == "Your iPhone", DeviceName.decode("%%%") == nil,
+        DeviceName.decode(b64("Dana")) == "Dana", !DeviceName.thisMac().hasSuffix(".local"),
+        !DeviceName.thisMac().contains("\n")
+      else { return bad("clean limits") }
+      return true
+    }
+    // The helper's `device` line is known to the trace, which keeps only the word.
+    run {
+      guard PairingTrace.lineKind("device " + b64("Dana")) == "device",
+        PairingTrace.lineKind("device") == "device"
+      else { return false }
+      return true
+    } 
+    // Copy: no em or en dashes, the new words, and the old ones gone.
+    run {
+      let bundle = [VerifyFailure.generic, VerifyFailure.couldNotPair, forgetFailedNotice]
+      guard bundle.allSatisfy({ !$0.contains("\u{2014}") && !$0.contains("\u{2013}") }) else { return bad("dash in copy") }
+      return true
+    }
+
+    // The panel, rendered in every paired state. With POCKETDIVE_RENDER_DIR set the images are written there.
+    run {
+      let dir = ProcessInfo.processInfo.environment["POCKETDIVE_RENDER_DIR"]
+      if let dir { try? FileManager.default.createDirectory(atPath: dir, withIntermediateDirectories: true) }
+      let defaults = testDefaults()
+      defaults.set("Dana\u{2019}s iPhone", forKey: Model.phoneNameKey)
+      let (ready, _, _) = followupHarness(defaults: defaults)
+      ready.menuHeight = 650
+      ready.opened()
+      guard ready.listenerReady, renderPanel(ready, name: "paired-ready") else { return bad("render ready") }
+      let host = NSHostingController(rootView: Panel(m: ready))
+      let size = host.sizeThatFits(in: CGSize(width: 358, height: ready.menuHeight))
+      guard size.height > 250, size.height < 520 else { return bad("paired card height \(size.height)") }
+      ready.stop()
+      let (starting, _, _) = followupHarness(defaults: defaults)
+      guard starting.showsPairedCard, !starting.listenerReady, renderPanel(starting, name: "paired-starting") else { return bad("render starting") }
+      guard renderPanel(starting, name: "paired-forget", confirmingForget: true) else { return bad("render forget") }
+      let (long, _, _) = followupHarness(defaults: testDefaults())
+      long.defaults.set(String(repeating: "Wide name ", count: 12), forKey: Model.phoneNameKey)
+      long.opened()
+      guard renderPanel(long, name: "paired-longname") else { return bad("render long name") }
+      long.stop()
+      let (voice, _, _) = followupHarness(defaults: defaults)
+      voice.viewOnly = false
+      voice.skydiveOK = false
+      voice.driver = false
+      voice.opened()
+      guard voice.showsPairedCard, !voice.voiceReady, renderPanel(voice, name: "paired-no-voice") else { return bad("render no voice") }
+      voice.beginVoiceSetup()
+      guard renderPanel(voice, name: "paired-voice-setup") else { return bad("render voice setup") }
+      voice.stop()
+      let (screen, _, _) = followupHarness(defaults: defaults)
+      screen.screenOK = false
+      screen.opened()
+      guard screen.pairedNeedsScreen, renderPanel(screen, name: "paired-no-screen") else { return bad("render no screen") }
+      let (fresh, _, _) = followupHarness(stored: nil, defaults: testDefaults())
+      guard renderPanel(fresh, name: "unpaired-setup") else { return bad("render unpaired") }
+      return true
+    }
+    return passed
+  }
+}
+
+// MARK: Mic release (mac-mic track). Simulated readers only: no real device, no real Skydive.
+@MainActor extension Model {
+  private func testMicRelease() -> Bool {
+    func bad(_ why: String) -> Bool { print("FAIL: mic release \(why)"); return false }
+    func proc(_ b: String?, _ input: Bool?, pid: Int32 = 10) -> AudioProcess { AudioProcess(bundle: b, pid: pid, input: input) }
+    let sky = "com.openai.sky.dive"
+    // Reading CoreAudio: only known idle counts as idle.
+    guard MicCapture.classify(nil, ownPID: 1) == .unknown else { return bad("api missing is unknown") }
+    guard MicCapture.classify([], ownPID: 1) == .idle else { return bad("no processes") }
+    guard MicCapture.classify([proc(sky, true)], ownPID: 1) == .capturing else { return bad("sky capturing") }
+    guard MicCapture.classify([proc(sky, false), proc("com.electron.wispr-flow.helper", true)], ownPID: 1) == .idle else { return bad("other app capturing") }
+    guard MicCapture.classify([proc("com.openai.codex.helper", true)], ownPID: 1) == .capturing else { return bad("any com.openai") }
+    guard MicCapture.classify([proc(sky, nil)], ownPID: 1) == .unknown else { return bad("read error") }
+    guard MicCapture.classify([proc(nil, false)], ownPID: 1) == .unknown else { return bad("unreadable process") }
+    guard MicCapture.classify([proc("", true)], ownPID: 1) == .unknown else { return bad("unnamed capturing process") }
+    guard MicCapture.classify([proc("", true, pid: 1)], ownPID: 1) == .idle else { return bad("own process") }
+    guard MicCapture.classify([proc(sky, true), proc("", nil)], ownPID: 1) == .capturing else { return bad("capturing beats unknown") }
+    // The evidence case: Skydive open, launcher shows no mic button, CoreAudio says idle.
+    // Each sample is 0.125 s after the last, like finish()'s loop.
+    var clock = 0.0
+    func sample(_ capture: Capture, button: Listening.Action? = nil, running: Bool = true, expand: Bool = false) -> MicRelease.Sample {
+      clock += 0.125
+      return .init(running: running, button: button, capture: capture, canExpand: expand, now: clock)
+    }
+    // CoreAudio idle must hold for at least 2 s (17 samples, 2.0 s apart first to last) before it confirms.
+    var evidence = MicRelease(starting: false)
+    for i in 1..<17 { guard evidence.check(sample(.idle)) == .wait else { return bad("evidence confirmed early at sample \(i)") } }
+    guard evidence.check(sample(.idle)) == .confirmed else { return bad("evidence confirms after 2 s") }
+    // The same idle, sampled slowly (the watch, once a second), also needs the 2 s, not a sample count.
+    var slow = MicRelease(starting: false)
+    var slowClock = 0.0
+    for i in 1...3 { slowClock += 0.5; guard slow.check(.init(running: true, button: nil, capture: .idle, canExpand: false, now: slowClock)) == .wait else { return bad("slow idle early \(i)") } }
+    slowClock += 1
+    guard slow.check(.init(running: true, button: nil, capture: .idle, canExpand: false, now: slowClock)) == .confirmed else { return bad("slow idle confirms after 2 s") }
+    // Skydive not running counts as stopped.
+    var closed = MicRelease(starting: false)
+    guard closed.check(sample(.unknown, running: false)) == .confirmed else { return bad("not running") }
+    // Unknown is never stopped, however long it lasts, and nothing is pressed.
+    var unknown = MicRelease(starting: false)
+    for _ in 0..<60 { guard unknown.check(sample(.unknown, expand: true)) == .wait else { return bad("unknown waits") } }
+    // One capturing sample in the middle restarts the count.
+    var flicker = MicRelease(starting: false)
+    for _ in 0..<12 { _ = flicker.check(sample(.idle)) }
+    guard flicker.check(sample(.capturing)) == .wait else { return bad("flicker") }
+    for _ in 0..<16 { guard flicker.check(sample(.idle)) == .wait else { return bad("flicker count restarts") } }
+    guard flicker.check(sample(.idle)) == .confirmed else { return bad("flicker then idle") }
+    // A starting connection waits at least as long.
+    var starting = MicRelease(starting: true)
+    for i in 1..<17 { guard starting.check(sample(.idle)) == .wait else { return bad("starting early \(i)") } }
+    guard starting.check(sample(.idle)) == .confirmed else { return bad("starting confirms") }
+    // Visible Mute or pending beats an idle CoreAudio reading: press it first, never confirm on CoreAudio.
+    var live = MicRelease(starting: false)
+    guard live.check(sample(.idle, button: .stop)) == .press else { return bad("mute pressed first") }
+    live.pressed(.stop)
+    for _ in 0..<20 { guard live.check(sample(.idle, button: .stop)) == .wait else { return bad("mute beats coreaudio") } }
+    for _ in 0..<3 { guard live.check(sample(.capturing, button: .start)) == .wait else { return bad("idle label count") } }
+    guard live.check(sample(.capturing, button: .start)) == .confirmed else { return bad("stable idle label confirms") }
+    var pending = MicRelease(starting: false)
+    guard pending.check(sample(.idle, button: .pending)) == .press else { return bad("pending pressed") }
+    // An idle label is never pressed.
+    var idleLabel = MicRelease(starting: false)
+    for _ in 0..<8 { guard idleLabel.check(sample(.capturing, button: .start)) != .press else { return bad("idle label pressed") } }
+    // Expand voice input: only while capturing, with no mute control, once.
+    var expand = MicRelease(starting: false)
+    guard expand.check(sample(.capturing, expand: true)) == .wait else { return bad("expand needs two samples") }
+    guard expand.check(sample(.capturing, expand: true)) == .expand else { return bad("expand while capturing") }
+    expand.expandedOnce()
+    for _ in 0..<10 { guard expand.check(sample(.capturing, expand: true)) == .wait else { return bad("expand once") } }
+    var calm = MicRelease(starting: false)
+    for _ in 0..<5 { guard calm.check(sample(.idle, expand: true)) != .expand else { return bad("expand while idle") } }
+    var noButton = MicRelease(starting: false)
+    for _ in 0..<5 { guard noButton.check(sample(.capturing, expand: false)) == .wait else { return bad("expand missing") } }
+    // Restoring the input.
+    func device(_ id: UInt32, _ uid: String, builtIn: Bool = false, input: Bool = true) -> InputDevice {
+      InputDevice(id: id, uid: uid, builtIn: builtIn, hasInput: input)
+    }
+    let cable: UInt32 = 5
+    let devices = [device(1, "BuiltIn", builtIn: true), device(5, "BlackHole"), device(7, "AirPods")]
+    guard InputRestore.decide(saved: "AirPods", current: cable, cable: cable, devices: devices) == .saved(7) else { return bad("restore saved") }
+    guard InputRestore.decide(saved: "Gone", current: cable, cable: cable, devices: devices) == .builtIn(1) else { return bad("saved device gone") }
+    guard InputRestore.decide(saved: InputRestore.builtInMarker, current: cable, cable: cable, devices: devices) == .builtIn(1) else { return bad("cable was already input") }
+    guard InputRestore.decide(saved: "AirPods", current: 7, cable: cable, devices: devices) == .keptChoice else { return bad("other input chosen") }
+    guard InputRestore.decide(saved: "AirPods", current: 1, cable: nil, devices: devices) == .keptChoice else { return bad("no cable") }
+    guard InputRestore.decide(saved: nil, current: cable, cable: cable, devices: devices) == .nothing else { return bad("nothing saved") }
+    guard InputRestore.decide(saved: "AirPods", current: cable, cable: cable, devices: [device(5, "BlackHole"), device(7, "AirPods", input: false)]) == .unavailable else { return bad("no built-in mic") }
+    guard InputRestore.decide(saved: "AirPods", current: cable, cable: cable, devices: [device(1, "BuiltIn", builtIn: true), device(7, "AirPods", input: false)]) == .builtIn(1) else { return bad("saved without input") }
+    guard InputRestore.decide(saved: "BlackHole", current: cable, cable: cable, devices: devices) == .builtIn(1) else { return bad("never back to the cable") }
+    for word in InputRestore.Outcome.allLines { guard !word.contains("\u{2013}"), !word.contains("\u{2014}") else { return bad("dash in trace") } }
+    guard !Model.waitingNotice.contains("\u{2013}"), !Model.waitingNotice.contains("\u{2014}"), !Model.restoreFailedNotice.contains("\u{2013}"), !Model.restoreFailedNotice.contains("\u{2014}") else { return bad("dash in notice") }
+    return testReleaseWatch(bad)
+  }
+
+  // The timing part, on injected readers and a tiny interval.
+  private func testReleaseWatch(_ bad: (String) -> Bool) -> Bool {
+    // One watch at a time, confirmed after the step says so, done runs once.
+    let watch = ReleaseWatch()
+    var steps = 0, done = 0, replaced = 0
+    watch.start(every: .milliseconds(5), step: { steps += 1; return steps >= 3 }, done: { done += 1 })
+    guard watch.active else { return bad("watch active") }
+    pump(0.25)
+    guard done == 1, steps == 3, !watch.active else { return bad("watch runs once (\(steps), \(done))") }
+    watch.start(every: .milliseconds(5), step: { false }, done: { replaced += 100 })
+    watch.start(every: .milliseconds(5), step: { true }, done: { replaced += 1 })
+    pump(0.15)
+    guard replaced == 1 else { return bad("second watch replaces the first (\(replaced))") }
+    var after = 0
+    watch.start(every: .milliseconds(5), step: { after += 1; return false }, done: { after += 1000 })
+    pump(0.05)
+    watch.cancel()
+    let seen = after
+    pump(0.1)
+    guard after == seen, after < 1000, !watch.active else { return bad("cancel stops the watch") }
+    // Listening on simulated readers. Unknown never confirms; a stop is confirmed only by idle held for 2 s.
+    // The fake clock moves 0.125 s per look, so a 4 second window takes milliseconds.
+    func fastListening() -> (Listening, () -> TimeInterval) {
+      let l = Listening()
+      l.sandboxed = true
+      l.runningReader = { true }
+      l.finishStep = .milliseconds(2)
+      var tick = 0.0
+      l.clock = { tick += 0.125; return tick }
+      return (l, { tick })
+    }
+    let (l, _) = fastListening()
+    var capture = Capture.unknown
+    l.captureReader = { capture }
+    var reports: [String] = []
+    l.report = { reports.append($0) }
+    var answered: [Bool] = []
+    l.finish(force: true) { answered.append($0) }
+    pump(1)
+    guard answered == [false], !l.stopping else { return bad("unknown answers not stopped (\(answered))") }
+    guard reports.last != Model.waitingNotice else { return bad("finish must not show the waiting notice itself") }
+    var released = 0
+    l.watchRelease(every: .milliseconds(5)) { released += 1 }
+    pump(0.3)
+    guard released == 0, l.watch.active else { return bad("keeps waiting on unknown") }
+    capture = .capturing
+    pump(0.3)
+    guard released == 0 else { return bad("keeps waiting while capturing") }
+    capture = .idle
+    pump(0.5)
+    guard released == 1, !l.watch.active, !l.managed else { return bad("released once capture is idle (\(released))") }
+    // Phone voice coming back on (remote start) cancels the watch before it can restore.
+    capture = .unknown
+    l.finish(force: true) { _ in }
+    pump(1)
+    var late = 0
+    l.watchRelease(every: .milliseconds(5)) { late += 1 }
+    l.start(remote: true)
+    capture = .idle
+    pump(0.5)
+    guard late == 0, !l.watch.active else { return bad("phone voice coming back cancels the watch (\(late))") }
+    l.work?.cancel()
+    // A hotkey start is the person's own: it must never strand the input on the cable. The watch keeps running.
+    capture = .unknown
+    l.finish(force: true) { _ in }
+    pump(1)
+    var hotkey = 0
+    l.watchRelease(every: .milliseconds(5)) { hotkey += 1 }
+    l.start(remote: false)
+    guard l.watch.active else { return bad("hotkey start must not cancel the watch") }
+    capture = .idle
+    pump(0.5)
+    guard hotkey == 1, !l.watch.active else { return bad("input comes back once Skydive stops after a hotkey start (\(hotkey))") }
+    l.work?.cancel()
+    // A hotkey (toggle or start) while finish() is still confirming does not drop its completion.
+    capture = .unknown
+    var during: [Bool] = []
+    l.finish(force: true) { during.append($0) }
+    guard l.stopping else { return bad("finish is confirming") }
+    l.toggle()
+    l.start(remote: false)
+    guard l.stopping else { return bad("a hotkey must not cancel the confirming stop") }
+    pump(1)
+    guard during == [false], !l.stopping else { return bad("completion survives a hotkey during finish (\(during))") }
+    // The evidence case end to end, on the real clock: no mic button, CoreAudio idle: stopped, but only after
+    // the 2 s hold, and still inside finish()'s 4 s window.
+    let e = Listening()
+    e.sandboxed = true
+    e.runningReader = { true }
+    e.captureReader = { .idle }
+    var stopped: [Bool] = []
+    let started = Date()
+    e.finish(force: true) { stopped.append($0) }
+    pump(1.5)
+    guard stopped.isEmpty else { return bad("idle confirmed before 2 s") }
+    pump(2)
+    let took = Date().timeIntervalSince(started)
+    guard stopped == [true], took < 4 else { return bad("evidence answers stopped inside the window (\(stopped))") }
+    // A Skydive that is still connecting (idle for 1.5 s, then capturing) never gets the Mac mic.
+    let (c, now) = fastListening()
+    var connecting = Capture.idle
+    c.captureReader = { connecting = now() > 1.6 ? .capturing : .idle; return connecting }
+    var connectingAnswer: [Bool] = []
+    c.finish(force: true) { connectingAnswer.append($0) }
+    pump(1)
+    guard connectingAnswer == [false] else { return bad("a connecting Skydive was called stopped (\(connectingAnswer))") }
+    // Launch recovery: waits for Skydive, restores once it is idle, never when unknown.
+    var restores = 0, lines: [String] = []
+    var launchTick = 0.0
+    func recover(running: @escaping () -> Bool, claimed: Bool = true, capture: @escaping () -> Capture, outcome: InputRestore.Outcome = .saved(1)) {
+      Model.releaseAtLaunch(
+        running: running, claimed: { claimed }, capture: capture, every: .milliseconds(5),
+        clock: { launchTick += 0.5; return launchTick },
+        restore: { restores += 1; return outcome }, log: { lines.append($0) })
+    }
+    recover(running: { false }, capture: { .unknown })
+    guard restores == 1, lines.last == "mic restored" else { return bad("launch restore when Skydive closed") }
+    recover(running: { false }, claimed: false, capture: { .idle })
+    guard restores == 1 else { return bad("launch restore needs a saved input") }
+    var launchCapture = Capture.unknown
+    recover(running: { true }, capture: { launchCapture })
+    pump(0.3)
+    guard restores == 1, Model.launchWatch.active else { return bad("launch waits on unknown") }
+    launchCapture = .capturing
+    pump(0.2)
+    guard restores == 1 else { return bad("launch waits while capturing") }
+    launchCapture = .idle
+    pump(0.3)
+    guard restores == 2, !Model.launchWatch.active else { return bad("launch restores once idle (\(restores))") }
+    launchCapture = .unknown
+    recover(running: { true }, capture: { launchCapture })
+    Model.launchWatch.cancel()
+    launchCapture = .idle
+    pump(0.2)
+    guard restores == 2 else { return bad("cancel stops the launch watch") }
+    Model.launchWatch.cancel()
+    return true
+  }
+}
+
+// MARK: QA fix pass. Fake audio and fake Skydive readers only: nothing real is read, pressed or changed.
+
+/// A stand-in for the Mac's input device and Pocketdive's claim on it.
+@MainActor private final class FakeMic {
+  var claimed = false
+  var cableCurrent = false
+  var noInput = false
+  var restores = 0
+  var activations = 0
+  func io() -> MicIO {
+    MicIO(
+      claimed: { self.claimed }, holdsCable: { self.claimed && self.cableCurrent },
+      restore: {
+        self.restores += 1
+        guard self.claimed else { return .nothing }
+        guard self.cableCurrent else { self.claimed = false; return .keptChoice }
+        if self.noInput { return .unavailable }
+        self.claimed = false
+        self.cableCurrent = false
+        return .saved(1)
+      },
+      activate: { self.activations += 1; self.claimed = true; self.cableCurrent = true; return true })
+  }
+}
+
+@MainActor private final class FakeSkydive {
+  var capture = Capture.unknown
+  var button: Listening.Action?
+}
+
+@MainActor extension Model {
+  /// A model whose mic glue runs for real against fakes. `sandboxed` keeps Skydive and the keyboard untouched.
+  private func micHarness(stored: String? = followupOld) -> (Model, FakeMic, FakeSkydive, LaunchLog) {
+    let (m, _, log) = followupHarness(stored: stored)
+    let mic = FakeMic()
+    let sky = FakeSkydive()
+    m.useMic(mic.io())
+    m.listening.sandboxed = true
+    m.listening.runningReader = { true }
+    m.listening.captureReader = { sky.capture }
+    m.listening.buttonReader = { sky.button.map { ($0, AXUIElementCreateSystemWide()) } }
+    m.listening.cableReader = { mic.cableCurrent }
+    m.listening.finishStep = .milliseconds(2)
+    var tick = 0.0
+    m.listening.clock = { tick += 0.125; return tick }
+    m.releaseWatchEvery = .milliseconds(5)
+    m.restoreRetryEvery = .milliseconds(20)
+    m.listening.report = { [weak m] text in m?.notice = text }
+    return (m, mic, sky, log)
+  }
+
+  fileprivate func testQAFixes() -> Bool {
+    func bad(_ label: String) -> Bool { print("FAIL qa fixes: " + label); return false }
+    var passed = true
+    func run(_ block: @MainActor () -> Bool) { if !block() { passed = false } }
+    let site = pocketdiveSite.absoluteString
+    let key = String(repeating: "B", count: 43)
+
+    // Item 8 glue: End -> finishListening -> watchRelease -> releaseInput.
+    run {
+      let (m, mic, sky, _) = micHarness()
+      m.startTrustedListener()
+      m.event("session trusted")
+      m.event("voice 1")
+      guard mic.claimed, mic.cableCurrent, mic.activations == 1 else { return bad("phone voice claims the cable") }
+      sky.capture = .unknown
+      m.endSession()
+      pump(0.6)
+      guard m.listening.watch.active, mic.claimed, m.notice == Model.waitingNotice else { return bad("End with Skydive unconfirmed keeps the cable and says so (\(m.notice))") }
+      sky.capture = .idle
+      pump(0.8)
+      guard !mic.claimed, mic.restores >= 1, m.notice.isEmpty, !m.listening.watch.active else { return bad("the input comes back once Skydive stops") }
+      guard m.listening.presses == 0 else { return bad("nothing pressed with no control on screen") }
+      m.stop()
+      return true
+    }
+    // End with Skydive already idle: back at once (after the 2 s hold), nothing pressed.
+    run {
+      let (m, mic, sky, _) = micHarness()
+      m.startTrustedListener()
+      m.event("voice 1")
+      sky.capture = .idle
+      m.endSession()
+      pump(0.6)
+      guard !mic.claimed, m.notice.isEmpty else { return bad("End with idle Skydive restores") }
+      m.stop()
+      return true
+    }
+    // A visible Mute is pressed first (Skydive was started by its own button while the phone was the mic).
+    run {
+      let (m, mic, sky, _) = micHarness()
+      m.startTrustedListener()
+      m.event("voice 1")
+      sky.capture = .capturing
+      sky.button = .stop
+      m.event("voice 0")
+      pump(0.3)
+      guard m.listening.presses >= 1, mic.claimed else { return bad("mute pressed, cable kept while capturing") }
+      m.stop()
+      return true
+    }
+    // Quit during a wait cancels it and leaves the cable for launch recovery.
+    run {
+      let (m, mic, sky, _) = micHarness()
+      m.startTrustedListener()
+      m.event("voice 1")
+      sky.capture = .unknown
+      m.event("voice 0")
+      pump(0.6)
+      guard m.listening.watch.active else { return bad("quit: a wait is pending") }
+      var quitDone = 0
+      _ = m.quit { quitDone += 1 }
+      pump(0.8)
+      sky.capture = .idle
+      pump(0.5)
+      guard !m.listening.watch.active, mic.claimed else { return bad("quit during a wait leaves the cable and stops watching") }
+    return true
+    }
+    // Hotkey during a wait: the watch keeps running, stops pressing Mute, and the input comes back after Skydive stops.
+    run {
+      let (m, mic, sky, _) = micHarness()
+      m.startTrustedListener()
+      m.event("voice 1")
+      sky.capture = .unknown
+      m.event("voice 0")
+      pump(0.6)
+      guard m.listening.watch.active else { return bad("hotkey: a wait is pending") }
+      m.listening.toggle()
+      guard m.listening.watch.active, mic.claimed else { return bad("a hotkey start must not cancel the wait") }
+      // The person's own Skydive session: a mute control is on screen and capturing. The watch must not press it.
+      sky.capture = .capturing
+      sky.button = .stop
+      let before = m.listening.presses
+      pump(0.3)
+      guard m.listening.presses == before, mic.claimed else { return bad("the watch pressed Mute in the person's own session") }
+      // They stop it themselves: idle label, no capture.
+      sky.button = .start
+      sky.capture = .idle
+      pump(0.6)
+      guard !mic.claimed, !m.listening.watch.active else { return bad("input restored after the person's own stop") }
+      m.stop()
+      return true
+    }
+    // Hotkey during finish()'s first seconds: ignored, and the completion still starts the watch.
+    run {
+      let (m, mic, sky, _) = micHarness()
+      m.startTrustedListener()
+      m.event("voice 1")
+      sky.capture = .unknown
+      m.event("voice 0")
+      guard m.listening.stopping else { return bad("finish is confirming") }
+      m.listening.toggle()
+      m.listening.start(remote: false)
+      guard m.listening.stopping else { return bad("hotkey cancelled the confirming stop") }
+      pump(0.6)
+      guard !m.listening.stopping, m.listening.watch.active, mic.claimed else { return bad("never on the cable with nothing watching") }
+      m.stop()
+      return true
+    }
+    // Phone voice coming back during a wait cancels it; no restore behind the live phone.
+    run {
+      let (m, mic, sky, _) = micHarness()
+      m.startTrustedListener()
+      m.event("voice 1")
+      sky.capture = .unknown
+      m.event("voice 0")
+      pump(0.6)
+      m.event("voice 1")
+      sky.capture = .idle
+      pump(0.6)
+      guard !m.listening.watch.active, mic.claimed, mic.cableCurrent else { return bad("voice back on cancels the wait") }
+      m.stop()
+      return true
+    }
+    // Item 3: no input to go back to. Keep retrying while the cable is the input; never press Mute for a leftover claim.
+    run {
+      let (m, mic, sky, _) = micHarness()
+      m.startTrustedListener()
+      m.event("voice 1")
+      mic.noInput = true
+      sky.capture = .idle
+      m.event("voice 0")
+      pump(0.6)
+      guard mic.claimed, m.notice == Model.restoreFailedNotice, m.restoreRetry.active else { return bad("no input: notice and retry") }
+      // A mic is plugged back in: the retry fixes it by itself.
+      mic.noInput = false
+      pump(0.3)
+      guard !mic.claimed, m.notice.isEmpty, !m.restoreRetry.active else { return bad("retry restores once an input is back") }
+      m.stop()
+      return true
+    }
+    run {
+      let (m, mic, sky, _) = micHarness()
+      m.startTrustedListener()
+      m.event("voice 1")
+      mic.noInput = true
+      sky.capture = .idle
+      m.event("voice 0")
+      pump(0.5)
+      guard mic.claimed else { return bad("leftover: claimed") }
+      // The person chose their own mic since: the claim is a leftover. A later stop must not press Mute.
+      mic.cableCurrent = false
+      sky.capture = .capturing
+      sky.button = .stop
+      let before = m.listening.presses
+      m.autoListen = false
+      pump(0.5)
+      guard m.listening.presses == before else { return bad("a leftover claim pressed Mute in a Skydive on the person's mic") }
+      pump(0.2)
+      guard !mic.claimed, !m.restoreRetry.active else { return bad("the leftover claim and its retry end once the cable is not the input") }
+      m.stop()
+      return true
+    }
+    // Item 3 at launch: still no input, keep trying.
+    run {
+      var calls = 0, results: [InputRestore.Outcome] = [.unavailable, .unavailable, .saved(1)]
+      Model.releaseAtLaunch(
+        running: { false }, claimed: { true }, capture: { .idle }, every: .milliseconds(5),
+        retryEvery: .milliseconds(10), clock: { 0 },
+        restore: { calls += 1; return results.isEmpty ? .saved(1) : results.removeFirst() }, log: { _ in })
+      guard calls == 1, Model.launchWatch.active else { return bad("launch: no input keeps trying") }
+      pump(0.3)
+      return calls == 3 && !Model.launchWatch.active ? true : bad("launch retry reached a restore (\(calls))")
+    }
+    // Item 6: "use the phone" off while the cable is claimed and current: not handed back without confirmation.
+    run {
+      let (m, mic, sky, _) = micHarness()
+      m.startTrustedListener()
+      m.event("voice 1")
+      sky.capture = .unknown
+      mic.restores = 0
+      m.automatic = false
+      pump(0.5)
+      guard mic.claimed, mic.restores == 0 else { return bad("automatic off handed the mic back unconfirmed") }
+      sky.capture = .idle
+      pump(0.8)
+      guard !mic.claimed else { return bad("automatic off restores after the same confirmation") }
+      m.stop()
+      return true
+    }
+
+    // Item 2: the paired card shows the notice, never a "scan a new code" line, and a normal session leaves none.
+    run {
+      let (m, _, _) = followupHarness()
+      m.startTrustedListener()
+      guard m.mainScreen == .pairedCard, m.pairedNotice.isEmpty else { return bad("paired card without a notice") }
+      m.notice = Model.waitingNotice
+      guard m.pairedNotice == Model.waitingNotice else { return bad("paired card shows the mic notice") }
+      m.notice = Model.restoreFailedNotice
+      guard m.pairedNotice == Model.restoreFailedNotice else { return bad("paired card shows the restore failure") }
+      for text in [VerifyFailure.generic, VerifyFailure.couldNotPair, VerifyFailure.wrong.notice, VerifyFailure.timeout.notice, VerifyFailure.left.notice] {
+        m.notice = text
+        guard m.pairedNotice.isEmpty else { return bad("paired card shows a scan-a-new-code notice") }
+      }
+      m.stop()
+      return true
+    }
+    run {
+      // A code session that ends normally (the phone ends it) and then its helper exits: no failure notice.
+      let (m, _, _) = followupHarness(stored: nil)
+      m.popoverOpen = true
+      m.startPocket()
+      let helper = m.child!
+      m.event("pocket " + site + "/#pocket=" + key)
+      m.event("code 123456")
+      m.event("verify entry")
+      m.event("session pocket")
+      m.event("trust stored")
+      m.event("session -")
+      m.helperExited(helper)
+      guard m.notice.isEmpty, m.paired else { return bad("a normal session left a notice (\(m.notice))") }
+      // And a pairing that never joined still says so.
+      let (n, _, _) = followupHarness(stored: nil)
+      n.popoverOpen = true
+      n.startPocket()
+      let nh = n.child!
+      n.event("pocket " + site + "/#pocket=" + key)
+      n.event("verify entry")
+      n.helperExited(nh)
+      guard n.notice == VerifyFailure.generic else { return bad("a failed pairing keeps its notice") }
+      return true
+    }
+    // Item 8: the paired card's text and what must not show while paired.
+    run {
+      let (m, _, _) = followupHarness()
+      guard Model.pairedHeading == "Paired iPhone", Model.pairedReadyLine == "Ready. Tap Start session on your iPhone.",
+        Model.pairedStartingLine == "Getting ready…"
+      else { return bad("paired card copy") }
+      m.menuHeight = 650
+      guard m.mainScreen == .pairedCard, m.pairedStatusLine == Model.pairedStartingLine else { return bad("getting ready line") }
+      m.opened()
+      guard m.mainScreen == .pairedCard, m.pairedStatusLine == Model.pairedReadyLine, m.qr == nil, !m.pocket else { return bad("ready line") }
+      m.endSession()
+      guard m.ended, m.mainScreen == .pairedCard else { return bad("after End the card, not Session closed") }
+      m.event("session trusted")
+      m.event("session -")
+      guard m.mainScreen == .pairedCard else { return bad("after the phone ends") }
+      m.helperExited(m.child!)
+      guard m.mainScreen == .pairedCard, m.mainScreen != .sessionClosed, m.mainScreen != .pairing else { return bad("after helper exit") }
+      m.stop()
+      let (u, _, _) = followupHarness(stored: nil)
+      u.ended = true
+      guard u.mainScreen == .sessionClosed else { return bad("unpaired still says Session closed") }
+      guard renderPanel(m, name: "qa-paired") else { return bad("panel renders") }
+      return true
+    }
+    // Item 4: Decline and Disconnect voice while paired bring the listener back.
+    run {
+      let (m, _, log) = followupHarness()
+      m.startTrustedListener()
+      m.stop()
+      let before = log.args.count
+      m.child = Process()
+      m.input = Pipe()
+      m.pocket = true
+      m.verifyingPhone = true
+      m.declinePhone()
+      guard log.args.count == before + 1, log.args[before].contains("-trusted"), m.trustedListening, !m.pocket,
+        m.mainScreen == .pairedCard
+      else { return bad("decline while paired restarts the listener") }
+      m.stop()
+      let (b, _, blog) = followupHarness()
+      b.child = Process()
+      b.input = Pipe()
+      b.browser = true
+      b.disconnectBrowser()
+      guard blog.args.count == 1, blog.args[0].contains("-trusted"), b.trustedListening, !b.browser, b.mainScreen == .pairedCard
+      else { return bad("disconnect voice while paired restarts the listener") }
+      b.stop()
+      let (u, _, ulog) = followupHarness(stored: nil)
+      u.child = Process()
+      u.input = Pipe()
+      u.browser = true
+      u.disconnectBrowser()
+      guard ulog.args.isEmpty, u.ended else { return bad("unpaired disconnect starts nothing") }
+      return true
+    }
+    // Gate fix 1: the menu is reopened during a mic install on a paired Mac. When the install ends the
+    // listener comes back (exactly one launch), whatever the menu is doing.
+    run {
+      let (m, _, log) = followupHarness()
+      m.viewOnly = false
+      m.driver = false
+      m.popoverOpen = true
+      var release: CheckedContinuation<Void, Never>?
+      m.installer = {
+        await withCheckedContinuation { (c: CheckedContinuation<Void, Never>) in release = c }
+        return .installed
+      }
+      m.installDriver()
+      pump(0.1)
+      guard m.installingMic, release != nil else { return bad("install did not start") }
+      m.dismissed()
+      m.opened()
+      guard log.args.isEmpty, !m.trustedListening else { return bad("a listener under an install") }
+      release?.resume()
+      pump(0.4)
+      guard !m.installingMic, log.args.count == 1, log.args[0].contains("-trusted"), m.listenerReady, m.mainScreen == .pairedCard
+      else { return bad("listener not back after an install with the menu open (\(log.args.count))") }
+      m.stop()
+      return true
+    }
+    // Gate fix 2: "use the phone" off, the cable still claimed from the last session, phone voice comes on.
+    // The confirmed hand back completes; Skydive is not started on the cable.
+    run {
+      let (m, mic, sky, _) = micHarness()
+      m.startTrustedListener()
+      m.automatic = false
+      mic.claimed = true
+      mic.cableCurrent = true
+      sky.capture = .unknown
+      sky.button = .start
+      m.event("voice 1")
+      guard m.listening.stopping else { return bad("voice on with automatic off: the confirming stop was cancelled") }
+      pump(0.8)
+      // The idle control is only read: the stop confirms, the Mac mic comes back, nothing is pressed.
+      guard m.listening.presses == 0, !mic.claimed, m.notice.isEmpty else { return bad("Skydive was started on the cable or the hand back did not complete (presses \(m.listening.presses), claimed \(mic.claimed))") }
+      // With "use the phone" on, voice on still starts Skydive (a visible idle control is pressed).
+      let (n, nmic, nsky, _) = micHarness()
+      n.startTrustedListener()
+      nsky.button = .start
+      n.event("voice 1")
+      pump(0.4)
+      guard nmic.claimed, n.listening.presses >= 1 else { return bad("automatic on no longer starts Skydive") }
+      n.stop()
+      m.stop()
+      return true
+    }
+    // Gate fix 3: the waiting notice only shows while a release watch really runs.
+    run {
+      let (m, mic, sky, _) = micHarness()
+      m.startTrustedListener()
+      m.event("session trusted")
+      m.viewOnly = false
+      sky.capture = .unknown
+      m.event("stop-listening 7")
+      guard m.listening.stopping else { return bad("a phone stop request starts a confirming stop") }
+      pump(0.6)
+      guard !m.listening.watch.active, !mic.claimed, m.notice != Model.waitingNotice else { return bad("waiting notice with no release watch (\(m.notice))") }
+      m.stop()
+      // And with the cable held it does show, and clears.
+      let (h, hmic, hsky, _) = micHarness()
+      h.startTrustedListener()
+      h.event("voice 1")
+      hsky.capture = .unknown
+      h.event("voice 0")
+      pump(0.6)
+      guard h.notice == Model.waitingNotice, h.listening.watch.active else { return bad("notice while watching") }
+      hsky.capture = .idle
+      pump(0.8)
+      guard h.notice.isEmpty, !hmic.claimed else { return bad("notice clears") }
+      h.stop()
+      return true
+    }
+    // Item 5: voice setup.
+    run {
+      let (m, _, log) = followupHarness()
+      m.viewOnly = false
+      m.skydiveOK = false
+      m.driver = false
+      m.startTrustedListener()
+      m.event("session trusted")
+      m.beginVoiceSetup()
+      guard !m.voiceSetup, !m.canBeginVoiceSetup, m.connected, log.args.count == 1 else { return bad("no voice setup during a live session") }
+      m.stop()
+      m.startTrustedListener()
+      guard m.canBeginVoiceSetup else { return bad("voice setup possible when idle") }
+      m.beginVoiceSetup()
+      guard m.voiceSetup, m.child == nil else { return bad("voice setup steps in") }
+      m.stop()
+      guard !m.voiceSetup else { return bad("stop leaves voiceSetup stale") }
+      // Behind the steps nothing starts: unlock, a display change, a listener call.
+      m.startTrustedListener()
+      m.beginVoiceSetup()
+      let count = log.args.count
+      m.displayProvider = { [1] }
+      m.displayDebounce = 0.02
+      m.screenDidUnlock()
+      m.displaysChanged()
+      m.startTrustedListener()
+      pump(0.2)
+      guard m.voiceSetup, log.args.count == count, m.child == nil, !m.trustedListening else { return bad("a listener started behind the voice steps") }
+      // The menu closes: the card's listener comes back.
+      m.dismissed()
+      guard !m.voiceSetup, log.args.count == count + 1, m.trustedListening else { return bad("closing the menu brings the listener back") }
+      m.stop()
+      // The steps finish while the menu is open: the card and a listener come back.
+      m.popoverOpen = true
+      m.startTrustedListener()
+      m.beginVoiceSetup()
+      m.skydiveOK = true
+      m.driver = true
+      m.accessOK = true
+      let again = log.args.count
+      m.voiceSetupProgress()
+      guard !m.voiceSetup, log.args.count == again + 1, m.listenerReady, m.mainScreen == .pairedCard else { return bad("finishing voice setup brings the listener back") }
+      m.stop()
+      return true
+    }
+    return passed
   }
 }

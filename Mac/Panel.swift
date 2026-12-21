@@ -13,7 +13,13 @@ struct Panel: View {
   @State private var advanced = false
   @State private var terms = false
   @State private var accessHelp = false
+  @State private var confirmForget = false
   @FocusState private var codeFocused: Bool
+
+  init(m: Model, confirmingForget: Bool = false) {
+    _m = ObservedObject(wrappedValue: m)
+    _confirmForget = State(initialValue: confirmingForget)
+  }
 
   var body: some View {
     ViewThatFits(in: .vertical) {
@@ -21,12 +27,15 @@ struct Panel: View {
       ScrollView { menu }.frame(height: m.menuHeight)
     }.frame(width: 358).frame(maxHeight: m.menuHeight)
       .fixedSize(horizontal: false, vertical: true).background(ink)
-      .onDisappear { pair = false; settings = false; advanced = false; terms = false; accessHelp = false }
+      .onDisappear {
+        pair = false; settings = false; advanced = false; terms = false; accessHelp = false; confirmForget = false
+      }
       .onChange(of: m.running) { _, _ in pair = false }
       .task {
         while !Task.isCancelled && !m.testMode {
           do { try await Task.sleep(for: .seconds(1)) } catch { return }
-          if !settings && !m.ended && !m.readyForQR { m.checkSetup() }
+          if !settings && (!m.ended || m.paired) && !m.readyForQR { m.checkSetup() }
+          if !settings && m.voiceSetup { m.voiceSetupProgress() }
         }
       }
   }
@@ -48,20 +57,22 @@ struct Panel: View {
           advancedSettings
         } else if settings {
           preferences
-        } else if m.running || m.privateMode {
-          privateViewer
-        } else if m.browser || m.connected {
-          live
-        } else if m.ended {
-          Text("Session closed").font(.title3.bold())
-          if !m.notice.isEmpty { detail(m.notice) }
-          action("New pairing code", "arrow.clockwise") { m.opened() }
-        } else if m.verifyingPhone {
-          verification
-        } else if m.pocket {
-          pairing
         } else {
-          setup
+          switch m.mainScreen {
+          case .privateViewer: privateViewer
+          case .live: live
+          case .pairedNeedsScreen:
+            // Missing Screen Recording is never "Ready", paired or not.
+            screenStep
+          case .pairedCard: pairedCard
+          case .sessionClosed:
+            Text("Session closed").font(.title3.bold())
+            if !m.notice.isEmpty { detail(m.notice) }
+            action("New pairing code", "arrow.clockwise") { m.opened() }
+          case .verification: verification
+          case .pairing: pairing
+          case .setup: setup
+          }
         }
         if !settings && !m.ended && !m.notice.isEmpty && (m.connected || m.running) {
           Text(m.notice).foregroundStyle(.orange).fixedSize(horizontal: false, vertical: true)
@@ -85,6 +96,48 @@ struct Panel: View {
       .toggleStyle(.switch).controlSize(.small).tint(blue)
   }
 
+  /// A trusted iPhone is saved: the Mac waits for Start session on the phone. No code, no QR.
+  private var pairedCard: some View {
+    VStack(alignment: .leading, spacing: 12) {
+      heading(Model.pairedHeading, "iphone.gen3")
+      Text(m.pairedName).font(.system(size: 15, weight: .medium)).lineLimit(1).truncationMode(.tail)
+        .accessibilityLabel("Paired iPhone " + m.pairedName)
+      HStack(alignment: .firstTextBaseline, spacing: 8) {
+        Circle().fill(m.listenerReady ? Color.mint : Color.orange).frame(width: 8, height: 8)
+        Text(m.pairedStatusLine)
+          .font(.system(size: 13)).foregroundStyle(Color.white.opacity(0.86))
+          .fixedSize(horizontal: false, vertical: true)
+      }
+      if !m.pairedNotice.isEmpty { Text(m.pairedNotice).font(.system(size: 13)).foregroundStyle(.orange).fixedSize(horizontal: false, vertical: true) }
+      if !m.voiceReady {
+        HStack(spacing: 6) {
+          Text("Voice isn’t set up.").font(.system(size: 12)).foregroundStyle(Color.white.opacity(0.6))
+          Button("Set up voice") { m.beginVoiceSetup() }.buttonStyle(.plain).foregroundStyle(blue)
+            .font(.system(size: 12, weight: .medium))
+        }
+      }
+      if confirmForget {
+        VStack(alignment: .leading, spacing: 8) {
+          detail("Forget this iPhone? It will need a new code to pair again.")
+          HStack(spacing: 18) {
+            Button("Forget") { confirmForget = false; m.forgetFromMenu() }
+              .buttonStyle(.plain).foregroundStyle(Color(red: 1, green: 0.5, blue: 0.45))
+            Button("Cancel") { confirmForget = false }.buttonStyle(.plain).foregroundStyle(blue)
+          }.font(.system(size: 13, weight: .medium))
+        }.padding(12).background(.white.opacity(0.07), in: .rect(cornerRadius: 12))
+      } else {
+        Button("Forget this iPhone") { confirmForget = true }
+          .buttonStyle(.plain).foregroundStyle(Color.white.opacity(0.72)).font(.system(size: 12))
+      }
+    }
+  }
+
+  @ViewBuilder private var screenStep: some View {
+    heading("Show your Mac on your phone", "display")
+    detail("Allow Screen Recording to see all your displays.")
+    action("Allow screen access", "display") { m.permissions(false, fromSetup: true) }
+  }
+
   @ViewBuilder private var setup: some View {
     if m.installingMic {
       HStack(spacing: 10) {
@@ -96,9 +149,7 @@ struct Panel: View {
       detail("Select Skydive in the ChatGPT sidebar on this Mac.")
       action("Open ChatGPT", "arrow.up.right") { m.openSkydiveSetup() }
     } else if !m.screenOK {
-      heading("Show your Mac on your phone", "display")
-      detail("Allow Screen Recording to see all your displays.")
-      action("Allow screen access", "display") { m.permissions(false, fromSetup: true) }
+      screenStep
     } else if m.needsRestart {
       heading("Restart to enable voice", "arrow.clockwise")
       detail("Your microphone is installed. Restart your Mac when you’re ready.")
@@ -116,6 +167,8 @@ struct Panel: View {
           NSWorkspace.shared.activateFileViewerSelecting([Bundle.main.bundleURL])
         }
       }
+    } else if m.paired {
+      action("Done", "checkmark") { m.opened() }
     } else {
       action("Show pairing code", "qrcode") { m.opened() }
     }
@@ -164,7 +217,7 @@ struct Panel: View {
         "This phone can see all displays, show its camera and give Skydive voice commands.")
       action("Connect my phone", "checkmark.shield") { m.approvePhone() }
         .disabled(!m.canApprove).opacity(m.canApprove ? 1 : 0.5)
-      Button("Decline") { m.stop(); m.ended = true }
+      Button("Decline") { m.declinePhone() }
         .buttonStyle(.plain).foregroundStyle(blue).frame(maxWidth: .infinity)
     }
   }
@@ -182,7 +235,7 @@ struct Panel: View {
           Button { m.copyLink() } label: {
             Label(m.linkCopied ? "Copied" : "Copy link", systemImage: m.linkCopied ? "checkmark" : "doc.on.doc")
           }.buttonStyle(.plain).foregroundStyle(blue)
-          Button { m.startPocket() } label: {
+          Button { m.newCode() } label: {
             Label("New code", systemImage: "arrow.clockwise")
           }.buttonStyle(.plain).foregroundStyle(blue)
         }
@@ -216,7 +269,7 @@ struct Panel: View {
     VStack(alignment: .leading, spacing: 14) {
       heading(m.recovering ? "Reconnecting…" : m.connected ? "iPhone connected" : "Connecting…", "iphone.gen3")
       if m.recovering {
-        detail(m.trustedListening ? "Sharing is paused. Open Pocketdive on your iPhone and tap Connect to your Mac." :
+        detail(m.trustedListening ? "Sharing is paused. Open Pocketdive on your iPhone and tap Start session." :
           "Sharing is paused. Return to the same tab on your iPhone to reconnect.")
       } else if m.pocket || m.trustedListening {
         detail(m.offeredDisplays == 1 ? "Your Mac display is visible on your phone." :
@@ -231,8 +284,7 @@ struct Panel: View {
         if m.pocket || m.trustedListening {
           m.endSession()
         } else {
-          m.stop()
-          m.ended = true
+          m.disconnectBrowser()
         }
       }
     }
@@ -256,17 +308,18 @@ struct Panel: View {
     heading("Settings", "gearshape")
     setting("Open at login", "Start Pocketdive when you sign in to this Mac.",
       Binding(get: { m.login }, set: { m.setLogin($0) }))
-    if m.viewOnly && m.child == nil {
-      action("Set up voice", "mic") { m.viewOnly = false; settings = false; m.opened() }
+    if m.paired && !m.remote ? (!m.voiceReady && m.canBeginVoiceSetup) : (m.viewOnly && m.child == nil) {
+      action("Set up voice", "mic") { settings = false; m.beginVoiceSetup() }
     }
     if !m.notice.isEmpty { detail(m.notice) }
     if m.hasTrustedIPhone {
       Divider()
       HStack {
-        Label("Trusted iPhone", systemImage: "iphone.gen3")
+        Label("Paired iPhone", systemImage: "iphone.gen3")
         Spacer()
         Button("Forget") { m.forgetTrustedIPhone() }.buttonStyle(.plain).foregroundStyle(blue)
       }.font(.system(size: 13, weight: .medium))
+      Text(m.pairedName).font(.system(size: 13)).foregroundStyle(Color.white.opacity(0.76)).lineLimit(1)
       detail("Your iPhone reconnects with one tap, no code. Forget it if you lose the phone.")
     }
     Divider()
