@@ -68,7 +68,8 @@ var errPhoneClosed = errors.New("phone closed")
 var errTrustRevoked = errors.New("trust revoked")
 
 // The Mac chose "Forget this iPhone": sealed close=forgot in the trust mailbox.
-// The Mac already knows, so this never produces a `trust revoked` line.
+// The Mac already knows, so this never produces a `trust revoked` line. That
+// is intentional: the Mac deletes T itself on its own Forget.
 var errTrustForgot = errors.New("trust forgotten by the mac")
 
 func (r *pocketRecovery) isTrust(mailbox *pocketRoom) bool {

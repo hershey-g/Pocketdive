@@ -121,6 +121,8 @@ func main() {
 		err := runForget(ctx, os.Stdin, pocketOrigin(*demo && *local))
 		cancel()
 		if err != nil {
+			// -forget never runs with -panel, so emit prints nothing here: the
+			// exit status is the whole answer, and the Mac reads only that.
 			emit("error", "forget")
 			os.Exit(1)
 		}

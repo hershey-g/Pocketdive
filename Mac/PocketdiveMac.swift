@@ -228,13 +228,25 @@ func makeCode(_ invitation: String) -> NSImage? {
   private var launchedDisplays: [UInt32] = []
   private var displayTask: Task<Void, Never>?
   private var forgetting = false
+  /// A Keychain delete failed. T is still stored, but the person (or the phone)
+  /// forgot it: no listener may start with it. Cleared only by a delete that
+  /// worked, or by a new T replacing it.
+  private(set) var forgetPending = false
+  /// How many empty-display looks the wait makes before it gives up. A later
+  /// display change starts it again.
+  var displayRetryCap = 600
   /// Why the helper's six-digit check failed, from `verify failed <reason>`. Per attempt.
   private var verifyFailure: VerifyFailure?
   /// The code-pairing helper that just exited without a phone, and whether its
   /// reason line may still be in the pipe.
   private weak var exitedPocket: Process?
 
+  /// A key trace line: notice level, so it persists and `log show` prints it.
   func trace(_ line: String) {
+    if let traceSink { traceSink(line) } else { PairingTrace.logger.notice("\(line, privacy: .public)") }
+  }
+  /// A chatty trace line: info level (shown with `log show --info`, not kept).
+  func traceInfo(_ line: String) {
     if let traceSink { traceSink(line) } else { PairingTrace.logger.info("\(line, privacy: .public)") }
   }
   func helperStderr(_ line: String) {
@@ -244,7 +256,7 @@ func makeCode(_ invitation: String) -> NSImage? {
   /// Everything except permissions: nothing else runs and nobody is mid-pairing.
   var shouldListenTrusted: Bool {
     child == nil && !trustedListening && !pocket && !browser && !running && !connected && !privateMode
-      && !remote && !screenLocked && !installingMic && !quitting && !forgetting && qr == nil && hasTrustedIPhone
+      && !remote && !screenLocked && !installingMic && !quitting && !forgetting && !forgetPending && qr == nil && hasTrustedIPhone
   }
   var webReady = false
   func refresh() {
@@ -339,7 +351,7 @@ func makeCode(_ invitation: String) -> NSImage? {
       return
     }
     cancelPermissionWait()
-    notice = ""
+    notice = forgetPending ? forgetFailedNotice : ""
     ended = false
     pocket = true
     verifyFailure = nil
@@ -389,7 +401,7 @@ func makeCode(_ invitation: String) -> NSImage? {
     // display. Wait and look again.
     let displays = displayList()
     guard !displays.isEmpty else {
-      trace("no displays, waiting")
+      traceInfo("no displays, waiting")
       scheduleDisplayCheck()
       return
     }
@@ -441,10 +453,12 @@ func makeCode(_ invitation: String) -> NSImage? {
     trustedRetry = nil
     guard trustStore.clear() else {
       trace("forget delete failed")
+      forgetPending = true
       notice = forgetFailedNotice
       trustRevision += 1
       return
     }
+    forgetPending = false
     lastSeen = nil
     if notice == forgetFailedNotice { notice = "" }
     trustRevision += 1
@@ -457,8 +471,13 @@ func makeCode(_ invitation: String) -> NSImage? {
   /// of notifications is one restart. A connected session is left alone.
   func displaysChanged() {
     trace("displays changed")
-    guard trustedListening, !connected else { return }
-    scheduleDisplayCheck()
+    // An idle listener is checked against the new list. With no listener and
+    // nothing else running, start one: an earlier wait may have given up.
+    if trustedListening, !connected {
+      scheduleDisplayCheck()
+    } else if shouldListenTrusted {
+      scheduleDisplayCheck()
+    }
   }
   private func scheduleDisplayCheck() {
     displayTask?.cancel()
@@ -476,7 +495,7 @@ func makeCode(_ invitation: String) -> NSImage? {
           // None right now: keep the listener we have and look again.
           if now.isEmpty {
             tries += 1
-            if tries > 600 { return }
+            if tries > self.displayRetryCap { self.trace("display wait gave up"); return }
             continue
           }
           if now == self.launchedDisplays { return }
@@ -488,7 +507,7 @@ func makeCode(_ invitation: String) -> NSImage? {
         let now = self.displayList()
         if now.isEmpty {
           tries += 1
-          if tries > 600 { return }
+          if tries > self.displayRetryCap { self.trace("display wait gave up"); return }
           continue
         }
         self.displayTask = nil
@@ -631,7 +650,7 @@ func makeCode(_ invitation: String) -> NSImage? {
       startTrustedListener()
       return
     }
-    notice = ""
+    notice = forgetPending ? forgetFailedNotice : ""
     browser = true
     launch(["-panel", "-web-voice"] + (testMode ? ["-demo"] : []), key: key)
   }
@@ -794,7 +813,7 @@ func makeCode(_ invitation: String) -> NSImage? {
     clearSession()
   }
   func share(_ on: Bool) {
-    notice = ""
+    notice = forgetPending ? forgetFailedNotice : ""
     guard on else {
       stop("sharing-off")
       return
@@ -902,7 +921,11 @@ func makeCode(_ invitation: String) -> NSImage? {
     return VerifyFailure(rawValue: reason)
   }
   func event(_ line: String) {
-    trace("line " + PairingTrace.lineKind(line))
+    let kind = PairingTrace.lineKind(line)
+    if !PairingTrace.noisyKinds.contains(kind) {
+      let word = String(kind.split(separator: " ").first ?? "")
+      if PairingTrace.chattyKinds.contains(word) { traceInfo("line " + kind) } else { trace("line " + kind) }
+    }
     let parts = line.split(separator: " ", maxSplits: 1)
     guard parts.count == 2 else { return }
     let value = String(parts[1])
@@ -1036,7 +1059,7 @@ func makeCode(_ invitation: String) -> NSImage? {
       case "pair": notice = "This connection expired or was interrupted. Try a fresh code."
       case "audio": notice = "Voice is unavailable. Finish microphone setup and restart your Mac."
       case "access": notice = "Allow Pocketdive in Accessibility, then retry."
-      case "trust": notice = ""
+      case "trust": notice = forgetPending ? forgetFailedNotice : ""
       default: notice = "Allow Pocketdive in Screen Recording, then quit and reopen Pocketdive."
       }
     default: break
@@ -1052,6 +1075,7 @@ func makeCode(_ invitation: String) -> NSImage? {
       // then does the candidate become the trusted key. A browser never confirms.
       guard pocket, connected, !trustedListening, let candidate = candidateTrust else { return }
       trustStore.save(candidate)
+      if trustStore.load() == candidate { forgetPending = false }
       pairedHoldsTrust = true
       candidateTrust = nil
       lastSeen = nil
@@ -1070,10 +1094,12 @@ func makeCode(_ invitation: String) -> NSImage? {
     // A delete that fails keeps the row and says so. Nothing is relaunched with
     // a key the phone no longer holds, and nothing looks forgotten.
     if trustStore.clear() {
+      forgetPending = false
       lastSeen = nil
       if notice == forgetFailedNotice { notice = "" }
     } else {
       trace("revoke delete failed")
+      forgetPending = true
       notice = forgetFailedNotice
     }
     trustRevision += 1

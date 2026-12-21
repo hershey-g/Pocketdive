@@ -140,6 +140,8 @@ func withTrustWatch(ctx context.Context, room func() *pocketRoom, every time.Dur
 	case "end":
 		return errTrustRevoked
 	case "forgot":
+		// Intentionally no `trust revoked`: the Mac itself deleted T when it
+		// chose Forget, so there is nothing left for the app to delete.
 		return errTrustForgot
 	}
 	return err

@@ -3,18 +3,30 @@ import AppKit
 import Foundation
 import os
 
-/// The pairing trace: `log show --predicate 'subsystem == "local.pocketdive.mac"' --last 30m`.
+/// The pairing trace. Key lines are logged at notice level, so they persist and
+/// `log show` prints them by default:
+///   log show --predicate 'subsystem == "local.pocketdive.mac"' --last 30m
+/// Chatty lines are info level: they show only with `--info` and are not kept.
+///   log show --info --predicate 'subsystem == "local.pocketdive.mac"' --last 30m
+///   log stream --level info --predicate 'subsystem == "local.pocketdive.mac"'
 /// Lines are short words, counts and reasons. Never a link, key, digit, digest or T.
 enum PairingTrace {
   static let logger = Logger(subsystem: "local.pocketdive.mac", category: "pairing")
   private static let keyLike = try! NSRegularExpression(pattern: "[A-Za-z0-9_+/=-]{32,}")
+  private static let digitRun = try! NSRegularExpression(pattern: "[0-9]{6,}")
+  /// Per-packet and per-frame lines: never traced, they would flood the log.
+  static let noisyKinds: Set<String> = ["peak", "photo", "delay"]
+  /// Kinds that repeat during a session. Logged at info level only.
+  static let chattyKinds: Set<String> = ["web", "ice", "transport", "path"]
 
   /// A helper stderr line is forwarded only if it starts with "trace " and
   /// carries nothing key-like. Everything else the helper prints is dropped.
   static func helperLine(_ line: String) -> String? {
     guard line.hasPrefix("trace "), line.utf8.count <= 240 else { return nil }
     let text = String(line.dropFirst(6))
-    guard keyLike.firstMatch(in: text, range: NSRange(text.startIndex..., in: text)) == nil,
+    let whole = NSRange(text.startIndex..., in: text)
+    guard keyLike.firstMatch(in: text, range: whole) == nil,
+      digitRun.firstMatch(in: text, range: whole) == nil,
       !text.contains("#pocket=")
     else { return nil }
     return "helper " + text
@@ -33,7 +45,7 @@ enum PairingTrace {
     let fixed: [String: Set<String>] = [
       "trust": ["seen", "revoked", "stored"],
       "verify": ["phone", "failed"],
-      "error": ["pair", "audio", "access", "trust", "screen", "forget"],
+      "error": ["pair", "audio", "access", "trust", "screen"],  // `error forget` is never printed (-forget has no panel)
       "session": ["-", "pocket", "trusted"],
       "recovering": ["0", "1"],
       "pairing": ["1"],
