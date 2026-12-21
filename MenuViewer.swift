@@ -234,9 +234,16 @@ final class MenuViewer: NSObject, ObservableObject, WKNavigationDelegate {
   /// A first join is waiting for the code from the Mac menu (shown while connecting in parallel). A legacy
   /// helper's `verify` moves the phase on to the digits screen, which ends this.
   var showsCodeEntry: Bool {
-    guard !closed, !connectionResumed, recovery == nil else { return false }
-    if case .connecting = phase { return true }
-    return false
+    var connecting = false
+    if case .connecting = phase { connecting = true }
+    return MenuCodeEntry.showsField(
+      closed: closed, resumed: connectionResumed, hasRecovery: recovery != nil, connecting: connecting)
+  }
+
+  /// The deadline now covers a first join waiting on the Mac, not the person typing.
+  private var entryStage: MenuCodeEntry.Stage {
+    guard showsCodeEntry else { return .connecting }
+    return codeOut ? .codeSent : .fieldShowing
   }
 
   /// Return or Connect with the code. One attempt per QR; the page sends it once the Mac asks.
@@ -267,6 +274,14 @@ final class MenuViewer: NSObject, ObservableObject, WKNavigationDelegate {
       // False means the page refused it (a legacy verify won, or the session is over). Let the person try again
       // only while the field is still the screen.
       if (result as? Bool) != true, self.showsCodeEntry { self.codeSubmitted = false }
+    }
+  }
+
+  private var approvalSource: MenuCodeEntry.ApprovalFrom {
+    switch phase {
+    case .connecting: return .connecting
+    case .verify: return .verify
+    default: return .reconnecting
     }
   }
 
@@ -348,7 +363,11 @@ final class MenuViewer: NSObject, ObservableObject, WKNavigationDelegate {
     view.navigationDelegate = self
     view.isUserInteractionEnabled = false
     webView = view
-    arm(attemptSeconds(resuming ? 35 : 45), "Your Mac didn’t answer. Open the Pocketdive menu, keep it open and scan the new QR.")
+    let stage = resuming ? MenuCodeEntry.Stage.connecting : .fieldShowing
+    let base = attemptSeconds(resuming ? 35 : 45)
+    arm(MenuCodeEntry.deadlineSeconds(stage: stage, base: base), MenuCodeEntry.timeoutText(
+      stage: stage,
+      fallback: "Your Mac didn’t answer. Open the Pocketdive menu, keep it open and scan the new QR."))
     view.loadFileURL(document, allowingReadAccessTo: document)
   }
 
@@ -610,9 +629,10 @@ final class MenuViewer: NSObject, ObservableObject, WKNavigationDelegate {
       arm(MenuTrust.digitWaitSeconds, "The code wasn’t entered on your Mac in time. Scan the new QR.")
     case ("codeSent", .connecting):
       codeOut = true
+      arm(MenuCodeEntry.deadlineSeconds(stage: .codeSent, base: 45), MenuCodeEntry.timeoutMessage)
     case ("approved", .verify), ("approved", .reconnecting), ("approved", .connecting):
       // Entry flow: the Mac approves straight after the code, with no verify. Only once the page sent it.
-      if case .connecting = phase, !codeOut { return }
+      if !MenuCodeEntry.acceptsApproval(from: approvalSource, codeSent: codeOut) { return }
       clearCodeEntry()
       let updated = value.flatMap { invite?.rekey($0) }
       if recovery != nil && updated == nil {
@@ -637,7 +657,7 @@ final class MenuViewer: NSObject, ObservableObject, WKNavigationDelegate {
     case ("trust", .approved):
       storeTrust(value)
     case ("capabilities", .verify), ("capabilities", .reconnecting), ("capabilities", .connecting):
-      if case .connecting = phase, !codeOut { return }
+      if !MenuCodeEntry.acceptsApproval(from: approvalSource, codeSent: codeOut) { return }
       guard let data = value?.data(using: .utf8),
         let offered = try? JSONDecoder().decode(MenuCapabilities.self, from: data),
         (1...16).contains(offered.count)
@@ -681,7 +701,7 @@ final class MenuViewer: NSObject, ObservableObject, WKNavigationDelegate {
       case "host":
         if recovery != nil {
           fail(macEndedMessage)
-        } else if let wrong = MenuCodeEntry.endedMessage(codeSent: codeOut, approved: everApproved) {
+        } else if let wrong = MenuCodeEntry.endedMessage(codeSent: codeOut, approved: everApproved, reason: "host") {
           fail(wrong)
         } else {
           fail(MenuPairingLifecycle.endedMessage(reason: "host", pairing: .verifying, wasAway: awayDuringPairing)
@@ -692,9 +712,7 @@ final class MenuViewer: NSObject, ObservableObject, WKNavigationDelegate {
       default:
         // The Mac closes right after a rejected code, so "host" can be lost.
         // Decided before fail(), which ends the pairing and clears the away flag.
-        if recovery == nil, let wrong = MenuCodeEntry.endedMessage(codeSent: codeOut, approved: everApproved) {
-          fail(wrong)
-        } else if let said = MenuPairingLifecycle.endedMessage(
+        if let said = MenuPairingLifecycle.endedMessage(
           reason: value, pairing: pairingPhase, wasAway: awayDuringPairing)
         {
           fail(said)
@@ -1462,13 +1480,15 @@ struct MenuCodeField: View {
           .submitLabel(.go)
           .focused($focused)
           .privacySensitive()
-          .onChange(of: text) {
-            let shown = MenuCodeEntry.field(text)
-            if shown != text { text = shown }
+          .onChange(of: text) { old, new in
+            let shown = MenuCodeEntry.field(new)
+            if shown != new { text = shown }
+            // The number pad has no Return: the sixth digit (typed or pasted) connects, once.
+            if MenuCodeEntry.shouldAutoSubmit(old: old, new: new, alreadySent: viewer.codeSubmitted) { submit(new) }
           }
-          .onSubmit(submit)
+          .onSubmit { submit(text) }
           .padding(.horizontal, 24)
-        Button(action: submit) {
+        Button { submit(text) } label: {
           Text("Connect").font(.headline).foregroundStyle(.white)
             .padding(.horizontal, 28).frame(height: 44)
             .background(MenuCodeEntry.canSubmit(text, alreadySent: viewer.codeSubmitted) ? Color.blue : Color.gray,
@@ -1481,8 +1501,8 @@ struct MenuCodeField: View {
     .onAppear { focused = true }
   }
 
-  private func submit() {
-    guard let code = MenuCodeEntry.submission(text) else { return }
+  private func submit(_ typed: String) {
+    guard let code = MenuCodeEntry.submission(typed) else { return }
     viewer.submitCode(code)
     // The field is gone once submitted; do not keep the digits on screen or in state.
     text = ""

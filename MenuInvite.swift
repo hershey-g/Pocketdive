@@ -579,4 +579,44 @@ enum MenuCodeEntry {
   static func endedMessage(codeSent: Bool, approved: Bool) -> String? {
     codeSent && !approved ? wrongCode : nil
   }
+
+  /// Same, but only for the Mac ending the session itself (`host`). A dropped `connection` is not a verdict on the
+  /// code: it goes through the lost and lost-while-away messages instead.
+  static func endedMessage(codeSent: Bool, approved: Bool, reason: String?) -> String? {
+    reason == "host" ? endedMessage(codeSent: codeSent, approved: approved) : nil
+  }
+
+  /// Where a first join stands, for its deadline.
+  enum Stage: Equatable { case connecting, fieldShowing, codeSent }
+
+  static let timeoutMessage =
+    "Your Mac didn\u{2019}t confirm the code in time. Open the Pocketdive menu for a new code."
+
+  /// The 45 s connect deadline must not cover typing. Once the code field is up, and again once the code went out,
+  /// the phone waits as long as it does for legacy digits (the Mac's verify window is 90 s).
+  static func deadlineSeconds(stage: Stage, base: Int) -> Int {
+    stage == .connecting ? base : MenuTrust.digitWaitSeconds
+  }
+
+  /// What the deadline says. `fallback` is the plain "your Mac didn't answer" text for the connecting stage.
+  static func timeoutText(stage: Stage, fallback: String) -> String {
+    stage == .connecting ? fallback : timeoutMessage
+  }
+
+  /// Auto-submit the moment the sixth digit is in (the number pad has no Return), once.
+  static func shouldAutoSubmit(old: String, new: String, alreadySent: Bool) -> Bool {
+    !alreadySent && isComplete(new) && !isComplete(old)
+  }
+
+  enum ApprovalFrom: Equatable { case connecting, verify, reconnecting }
+
+  /// An approval or capabilities message straight from `connecting` is only valid once the page sent the code.
+  static func acceptsApproval(from: ApprovalFrom, codeSent: Bool) -> Bool {
+    from != .connecting || codeSent
+  }
+
+  /// The code field is for a first join that is still connecting. Never on a resume, a recovery or once closed.
+  static func showsField(closed: Bool, resumed: Bool, hasRecovery: Bool, connecting: Bool) -> Bool {
+    connecting && !closed && !resumed && !hasRecovery
+  }
 }

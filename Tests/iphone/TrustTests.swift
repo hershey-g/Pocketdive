@@ -131,6 +131,7 @@ struct TrustTests {
     backgroundFixes()
     backgroundWinddown()
     entry()
+    entryFix()
 
     if failures > 0 {
       print("\(failures) failure(s)")
