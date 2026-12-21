@@ -234,7 +234,9 @@ func (r *pocketRoom) negotiate(ctx context.Context, qr string, bind func(*webrtc
 	}
 	servers := []webrtc.ICEServer{{URLs: []string{"stun:stun.cloudflare.com:3478", "stun:stun.l.google.com:19302"}}}
 	var extra []webrtc.ICEServer
-	if created.Turn {
+	if !created.Turn {
+		trace("turn not granted")
+	} else {
 		reply, err := r.api(ctx, "turn", "", "")
 		if errors.Is(err, errTurnWait) {
 			// A newly written hello can take a moment to reach the serving instance.
@@ -246,14 +248,20 @@ func (r *pocketRoom) negotiate(ctx context.Context, qr string, bind func(*webrtc
 			reply, err = r.api(ctx, "turn", "", "")
 		}
 		if err == nil {
+			urls := 0
 			for _, server := range reply.ICEServers {
 				for _, url := range server.URLs {
 					if !cloudflareICE.MatchString(url) {
+						trace("turn rejected: unexpected server url")
 						return nil, pairingFailed
 					}
+					urls++
 				}
 				extra = append(extra, server)
 			}
+			trace("turn servers=%d urls=%d", len(extra), urls)
+		} else {
+			trace("turn unavailable: %s", errKind(err))
 		}
 	}
 	var settings webrtc.SettingEngine
@@ -274,6 +282,7 @@ func (r *pocketRoom) negotiate(ctx context.Context, qr string, bind func(*webrtc
 	if e != nil {
 		return nil, e
 	}
+	traceTransports(pc)
 	success := false
 	defer func() {
 		if !success {
@@ -291,9 +300,12 @@ func (r *pocketRoom) negotiate(ctx context.Context, qr string, bind func(*webrtc
 	if e = pc.SetLocalDescription(desc); e != nil {
 		return nil, e
 	}
+	gatherStart := time.Now()
 	select {
 	case <-gathered:
+		trace("gather wait done after %dms", time.Since(gatherStart).Milliseconds())
 	case <-time.After(4 * time.Second):
+		trace("gather wait timed out after %dms", time.Since(gatherStart).Milliseconds())
 	case <-ctx.Done():
 		return nil, ctx.Err()
 	}
@@ -307,6 +319,7 @@ func (r *pocketRoom) negotiate(ctx context.Context, qr string, bind func(*webrtc
 	if e = pc.SetRemoteDescription(answer.Answer); e != nil {
 		return nil, e
 	}
+	traceCandidates(pc.LocalDescription().SDP, answer.Answer.SDP)
 	r.native = answer.Native
 	r.repeats = answer.Repeats
 	success = true
