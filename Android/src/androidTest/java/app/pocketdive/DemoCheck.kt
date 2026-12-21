@@ -52,20 +52,44 @@ class DemoCheck : Instrumentation() {
             val input = File(targetContext.filesDir, "demo")
             val peer = try { Peer.parse(input.readText()) } finally { input.delete() }
             check(peer.ip == "127.0.0.1" && peer.name == "Test Mac")
+            val activity = startActivitySync(Intent(targetContext, MainActivity::class.java)
+                .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK))
+            val listing = Listing(activity)
+            waitFor(activity, "Pair a computer")
+            runOnMainSync {
+                listing.screen("home")
+                listing.branding()
+            }
+            waitFor(activity, "Pair a computer", true)
+            waitFor(activity, "Scan QR code")
+            runOnMainSync { listing.screen("pair") }
+            waitFor(activity, "Cancel", true)
+            waitFor(activity, "Try a sample desktop", true)
+            waitFor(activity, "Exit sample")
+            waitForIdleSync()
+            var gestureError: Throwable? = null
+            runOnMainSync {
+                gestureError = runCatching {
+                    listing.screen("sample")
+                    listing.gestures()
+                }.exceptionOrNull()
+            }
+            check(gestureError == null) { "Offline sample gesture test failed" }
             vault.save(listOf(peer))
             seeded = true
             check(vault.load().single().invitation == peer.invitation)
-            val activity = startActivitySync(Intent(targetContext, MainActivity::class.java)
-                .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK))
+            waitFor(activity, "Exit sample", true)
             waitFor(activity, "Test Mac", true)
             waitFor(activity, "Unmute", true)
             waitFor(activity, "Mute")
             SystemClock.sleep(500)
             waitFor(activity, "Mute", true)
-            waitFor(activity, "Unmute")
+            waitFor(activity, "Unmute", true)
+            waitFor(activity, "Mute")
             waitFor(activity, "Disconnect", true)
             waitFor(activity, "Test Mac", true)
-            waitFor(activity, "Unmute")
+            waitFor(activity, "Unmute", true)
+            waitFor(activity, "Mute")
             runOnMainSync { activity.moveTaskToBack(true) }
             var disconnected = false
             for (attempt in 1..100) {
@@ -77,7 +101,7 @@ class DemoCheck : Instrumentation() {
             }
             check(disconnected) { "Connection persisted in background" }
             status = Activity.RESULT_OK
-            result.putString("stream", "PASS: vault, JPEG, mic, mute, reconnect, background")
+            result.putString("stream", "PASS: sample gestures, vault, JPEG, mic, mute, reconnect, background")
         } catch (e: Exception) {
             result.putString("stream", "Failed: " + (if (e is IllegalStateException) e.message else e.javaClass.simpleName))
         } finally {

@@ -21,6 +21,7 @@ internal fun connect(peer: Peer, listener: WebSocketListener): WebSocket {
         .followSslRedirects(false)
         .retryOnConnectionFailure(false)
         .connectTimeout(8, TimeUnit.SECONDS)
+        .webSocketCloseTimeout(2, TimeUnit.SECONDS)
         .build()
     val request = Request.Builder().url("wss://${peer.ip}:49721/session")
         .header("Authorization", "Bearer ${peer.bearer}").build()
@@ -30,17 +31,18 @@ internal fun connect(peer: Peer, listener: WebSocketListener): WebSocket {
 // Serialize mic, PCM and mute so a late read can't leak into a subsequent turn.
 internal class Session(private val socket: WebSocket) {
     private var turn: Any? = null
+    private var closed = false
 
-    fun frame() = socket.send("""{"op":"frame"}""")
+    @Synchronized fun frame() = !closed && socket.send("""{"op":"frame"}""")
 
     @Synchronized fun start(token: Any): Boolean {
-        if (turn != null || !socket.send("""{"op":"mic"}""")) return false
+        if (closed || turn != null || !socket.send("""{"op":"mic"}""")) return false
         turn = token
         return true
     }
 
     @Synchronized fun audio(token: Any, samples: ShortArray, count: Int): Boolean {
-        if (turn !== token || count !in 1..480) return false
+        if (turn !== token || count !in 1..minOf(samples.size, 480)) return false
         if (socket.queueSize() >= 3840) return true // Drop stale audio under backpressure.
         val pcm = ByteArray(count * 2)
         repeat(count) {
@@ -56,8 +58,11 @@ internal class Session(private val socket: WebSocket) {
         if (!socket.send("""{"op":"mute"}""")) socket.cancel()
     }
 
-    fun close() {
+    @Synchronized fun close() {
+        if (closed) return
+        closed = true
         mute()
-        socket.cancel() // The host also stops audio on transport loss.
+        // Flush mute before closing. OkHttp bounds the close handshake to two seconds.
+        if (!socket.close(1000, null)) socket.cancel()
     }
 }

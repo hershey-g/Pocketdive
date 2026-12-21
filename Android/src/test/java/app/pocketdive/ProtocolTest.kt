@@ -18,7 +18,7 @@ class ProtocolTest {
     private fun encode(data: ByteArray) = Base64.getUrlEncoder().withoutPadding().encodeToString(data)
     private val token = encode(ByteArray(32))
     private val name = encode("Office".toByteArray())
-    private val code = "R1:10.0.0.1:darwin:$name:$token:$token"
+    private val code = listOf("R1", "10.0.0.1", "darwin", name, token, token).joinToString(":")
 
     @Test fun parseBothHosts() {
         assertEquals("Office", Peer.parse(" $code\n").name)
@@ -63,8 +63,8 @@ class ProtocolTest {
             override fun queueSize() = 0L
             override fun send(text: String) = sent.add(text)
             override fun send(bytes: ByteString) = sent.add(bytes.hex())
-            override fun close(code: Int, reason: String?) = true
-            override fun cancel() {}
+            override fun close(code: Int, reason: String?) = sent.add("close $code")
+            override fun cancel() = error("Unexpected hard cancel")
         }
         val session = Session(socket)
         val first = Any()
@@ -77,8 +77,11 @@ class ProtocolTest {
         session.start(Any())
         assertFalse(session.audio(first, pcm, 2))
         session.close()
+        session.close()
+        assertFalse(session.start(Any()))
+        assertFalse(session.frame())
         assertEquals(listOf("""{"op":"frame"}""", """{"op":"mic"}""", "3412feff",
-            """{"op":"mute"}""", """{"op":"mic"}""", """{"op":"mute"}"""), sent)
+            """{"op":"mute"}""", """{"op":"mic"}""", """{"op":"mute"}""", "close 1000"), sent)
     }
 
     private class Probe : WebSocketListener() {

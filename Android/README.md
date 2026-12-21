@@ -40,3 +40,9 @@ python3 check-demo.py
 ```
 
 On a physical Android device, check real QR focus and rotation, mic permission denial and recovery, pinch and pan, lock and network loss, audio timing, mute and computer input restoration. Confirm real speech and Windows VB-CABLE routing independently. Synthetic frames and simulated audio cannot verify either.
+
+## Beta and Play
+
+The home screen includes an offline sample and local privacy and license text. The sample uses the same gesture viewer as a live connection and needs no permissions. The debug instrumentation renders the empty list, pairing instructions and sample for the listing before seeding the synthetic invitation. It leaves production screenshot protection enabled.
+
+Build the separate direct-install beta with `gradle assembleBeta` and the Play app bundle with `gradle bundleRelease`. Both outputs require signing outside the checkout. The beta uses `app.pocketdive.beta` and separate storage. No pairing information migrates between the two apps. See [Play checklist](play/checklist.md) and [listing text](play/listing.md).

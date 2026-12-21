@@ -37,7 +37,7 @@ try:
             host.terminate()
             host.wait()
         logs = host.stderr.read()
-        if b"simulated mic" not in logs or b"simulated mute" not in logs:
-            raise SystemExit("Host did not observe mic and mute")
+        if logs.count(b"simulated mic") != 3 or logs.count(b"simulated mute") != 3:
+            raise SystemExit("Host did not observe all three mic and mute pairs")
 finally:
     run("reverse", "--remove", port)

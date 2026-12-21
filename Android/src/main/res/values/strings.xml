@@ -1,4 +1,5 @@
 <resources>
+    <string name="app_name" translatable="false">Pocketdive</string>
     <string name="mute">Mute</string>
     <string name="unmute">Unmute</string>
 </resources>

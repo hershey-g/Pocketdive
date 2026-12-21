@@ -30,6 +30,7 @@ class MainActivity : ComponentActivity() {
     private lateinit var talk: Button
     private lateinit var root: FrameLayout
     private var pairing = false
+    private var preview = false
     private val accent = Color.rgb(105, 231, 200)
     private val ink = Color.rgb(12, 20, 27)
     private val muted = Color.rgb(179, 197, 206)
@@ -63,7 +64,7 @@ class MainActivity : ComponentActivity() {
             when {
                 session != null -> disconnect()
                 scanner != null -> pair()
-                pairing -> home()
+                pairing || preview -> home()
                 else -> finish()
             }
         }
@@ -118,6 +119,7 @@ class MainActivity : ComponentActivity() {
 
     private fun home(error: String? = null) {
         pairing = false
+        preview = false
         stopScan()
         page("Pocketdive") {
             if (error != null) addView(label(error, 16, Color.rgb(255, 177, 157)))
@@ -149,7 +151,40 @@ class MainActivity : ComponentActivity() {
             }
             gap()
             addView(button("Pair a computer", true) { pair() })
+            gap()
+            addView(button("Try a sample desktop") { sample() })
+            gap()
+            val links = panel(true)
+            links.share(button("Privacy") { document("Privacy policy", "privacy.txt") })
+            links.addView(Space(context), dp(8), 1)
+            links.share(button("Licenses") {
+                AlertDialog.Builder(this@MainActivity).setTitle("Open source licenses")
+                    .setItems(arrayOf("Pocketdive · GPL v3", "Android libraries · Apache 2.0")) { _, index ->
+                        if (index == 0) document("Pocketdive", "GPL-3.0.txt")
+                        else document("AndroidX, Kotlin, OkHttp, Okio and ZXing", "Apache-2.0.txt")
+                    }.show()
+            })
+            addView(links)
         }
+    }
+
+    private fun document(title: String, file: String) {
+        val body = assets.open(file).bufferedReader().use { it.readText() }
+        AlertDialog.Builder(this).setTitle(title).setMessage(body)
+            .setPositiveButton("Close", null).show()
+    }
+
+    private fun sample() {
+        preview = true
+        val desktop = Desktop(this).apply { tag = "offline-sample"; show(sampleDesktop()) }
+        show(panel().apply {
+            addView(label("Sample desktop", 20, Color.WHITE).apply { gravity = Gravity.CENTER })
+            addView(desktop, LinearLayout.LayoutParams(-1, 0, 1f))
+            addView(label("Pinch to zoom, drag to pan or double-tap to fill.").apply {
+                gravity = Gravity.CENTER
+            })
+            addView(button("Exit sample", true) { home() })
+        })
     }
 
     private fun save(updated: List<Peer>) {
@@ -172,7 +207,7 @@ class MainActivity : ComponentActivity() {
             addView(button("Scan QR code", true) { cameraPermission.launch(CAMERA) })
             gap()
             addView(button("Paste R1 invitation") {
-                val clip = getSystemService(ClipboardManager::class.java).primaryClip
+                val clip = runCatching { getSystemService(ClipboardManager::class.java).primaryClip }.getOrNull()
                 review(clip?.getItemAt(0)?.text?.toString().orEmpty())
             })
             gap()
