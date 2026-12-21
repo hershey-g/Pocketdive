@@ -105,7 +105,7 @@ struct Home: View {
         }
       ) { pairing }
       .alert(
-        "Pocketdive", isPresented: Binding(get: { !link.alert.isEmpty }, set: { _ in link.alert = "" })
+        "Pocketdive", isPresented: Binding(get: { !link.alert.isEmpty && !Home.hidesAlerts }, set: { _ in link.alert = "" })
       ) {
         Button("OK") { link.alert = "" }
       } message: {
@@ -181,6 +181,15 @@ struct Home: View {
       return args[i + 1]
     }
   #endif
+
+  /// Debug home screenshots hide the simulator's "Unlock the phone" Keychain alert, which has no passcode.
+  static var hidesAlerts: Bool {
+    #if DEBUG
+      return shot?.hasPrefix("home-") == true
+    #else
+      return false
+    #endif
+  }
 
   /// The saved Mac's trust, name and last connection, for the card. Display only.
   private func refreshTrusted() {
