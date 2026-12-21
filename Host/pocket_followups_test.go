@@ -353,6 +353,12 @@ func TestHelperTraceCarriesNoSecret(t *testing.T) {
 	if out != "" {
 		lines = strings.Split(out, "\n")
 	}
+	if len(lines) == 0 {
+		t.Fatal("no trace lines were captured: the no-secret check would pass on nothing")
+	}
+	if !strings.Contains(out, "trace wake accepted trusted=true") {
+		t.Fatalf("expected the wake-accepted trace line, got %q", out)
+	}
 	secrets := map[string]string{
 		"T": trust, "wake room key 1": b64.EncodeToString(keyFrom(60)), "wake room key 2": b64.EncodeToString(keyFrom(61)),
 		"sealed wake 1": wake1, "sealed wake 2": wake2,
@@ -657,6 +663,56 @@ func TestTrustWelcomeResentUntilPhoneConfirms(t *testing.T) {
 				"T": trust, "digits": code, "pairing key": b64.EncodeToString(key)})
 		})
 	}
+}
+
+// A phone that does not declare "repeats" (TestFlight build 8) ends the session with `protocol` on
+// a second welcome, so it gets the welcome that carries T exactly once, however long it waits.
+func TestTrustWelcomeSentOnceWithoutRepeats(t *testing.T) {
+	setDurations(t, 20*time.Second, 20*time.Second, 400*time.Millisecond)
+	sink := captureTrace(t)
+	key := keyFrom(12)
+	trust := b64.EncodeToString(keyFrom(78))
+	srv, _ := newFakeSignal(t)
+	room := roomForKey(srv.URL, key)
+	ctx, cancel := context.WithTimeout(context.Background(), 40*time.Second)
+	defer cancel()
+	phone := startFakePhone(t, ctx, srv.URL, key, time.Now()) // no repeats
+	approvals := make(chan string)
+	go func() {
+		_ = connectPocket(ctx, room, srv.URL+"/#pocket="+b64.EncodeToString(key), "resume", approvals,
+			func(context.Context) error { return nil }, func() {}, false, true, []uint32{1}, &pocketVoice{},
+			func() string { return trust }, func() {})
+	}()
+	code := phone.verifyCode(t, ctx)
+	select {
+	case approvals <- code:
+	case <-time.After(5 * time.Second):
+		t.Fatal("digits not accepted")
+	}
+	welcomes, withTrust := 0, 0
+	// Longer than 3 resend intervals (3 x 400 ms): a repeating helper would have sent 4.
+	deadline := time.After(5*400*time.Millisecond + 1500*time.Millisecond)
+collect:
+	for {
+		select {
+		case msg := <-phone.messages:
+			var m map[string]any
+			if json.Unmarshal([]byte(msg), &m) != nil || m["type"] != "welcome" {
+				continue
+			}
+			welcomes++
+			if m["trust"] == trust {
+				withTrust++
+			}
+		case <-deadline:
+			break collect
+		}
+	}
+	if welcomes != 1 || withTrust != 1 {
+		t.Fatalf("got %d welcomes, %d with trust, want exactly 1 and 1", welcomes, withTrust)
+	}
+	assertNoSecrets(t, "connectPocket trace", sink.String(), map[string]string{
+		"T": trust, "digits": code, "pairing key": b64.EncodeToString(key)})
 }
 
 // ---- item 12: why verification failed ----

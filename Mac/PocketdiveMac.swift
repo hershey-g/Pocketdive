@@ -214,7 +214,8 @@ func makeCode(_ invitation: String) -> NSImage? {
   var hasTrustedIPhone: Bool { trustStore.load() != nil }
 
   // Follow-ups: test seams and state. See the header of SetupTest's followups block.
-  /// Seals close=forgot into the T mailbox before T is deleted. Tests replace it.
+  /// Seals close=forgot into the T mailbox with the T captured before the delete
+  /// (T is already gone from the Keychain when this runs). Tests replace it.
   var forgetSealer: (@MainActor (String) async -> Bool)?
   /// Replaces the real display list. Tests use it.
   var displayProvider: (() -> [UInt32])?
