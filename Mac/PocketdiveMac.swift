@@ -147,7 +147,7 @@ func makeCode(_ invitation: String) -> NSImage? {
   @Published var autoListen = true {
     didSet {
       defaults.set(autoListen, forKey: "autoListen")
-      if !autoListen { finishListening() } else if voice { listening.start(remote: true) }
+      if !autoListen { finishListening() } else if voice { startSkydiveForVoice() }
     }
   }
   @Published var voice = false
@@ -792,9 +792,9 @@ func makeCode(_ invitation: String) -> NSImage? {
       installFailed = result == .failed || (result == .installed && !driver && !needsRestart)
       trace("mic install finished")
       if !popoverOpen && !driver && result != .cancelled { showSetup?() }
-      // Whatever happened, a menu that is closed leaves nobody listening
-      // unless the listener comes back.
-      if !popoverOpen { startTrustedListener() }
+      // Whatever happened, nobody may be left without a listener: it comes back whether or not the
+      // menu is open (it was reopened during the install), unless the voice steps are showing.
+      startTrustedListener()
     }
   }
   func openPocketdive() {
@@ -866,6 +866,13 @@ func makeCode(_ invitation: String) -> NSImage? {
   let restoreRetry = ReleaseWatch()
   /// How often a pending hand back looks at Skydive again.
   var releaseWatchEvery: Duration = .seconds(1)
+  /// Phone voice is live and "sync Skydive" is on: start Skydive listening. Not while "use the phone"
+  /// is off and the cable is still held from the last session: that hand back is confirming a stop,
+  /// and starting Skydive would put it on the cable.
+  private func startSkydiveForVoice() {
+    guard micGlue, autoListen, automatic || !mic.holdsCable() else { return }
+    listening.start(remote: true)
+  }
   func route() {
     guard micGlue else { return }
     if !voice { finishListening(); return }
@@ -1268,10 +1275,10 @@ func makeCode(_ invitation: String) -> NSImage? {
       voice = value == "1"
       level = 0
       route()
-      if voice && autoListen && !testMode { listening.start(remote: true) }
+      if voice { startSkydiveForVoice() }
       updateIcon?()
     case "stop-listening":
-      guard pocket || trustedListening, connected, !recovering, !viewOnly, !testMode, !voice, autoListen,
+      guard pocket || trustedListening, connected, !recovering, !viewOnly, micGlue, !voice, autoListen,
         let number = UInt32(value), number > 0, String(number) == value else { return }
       stopRequest = value
       finishListening()

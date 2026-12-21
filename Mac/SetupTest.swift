@@ -2424,7 +2424,7 @@ private func b64(_ text: String) -> String { Data(text.utf8).base64EncodedString
     l.finish(force: true) { answered.append($0) }
     pump(1)
     guard answered == [false], !l.stopping else { return bad("unknown answers not stopped (\(answered))") }
-    guard reports.last == Model.waitingNotice else { return bad("waiting notice") }
+    guard reports.last != Model.waitingNotice else { return bad("finish must not show the waiting notice itself") }
     var released = 0
     l.watchRelease(every: .milliseconds(5)) { released += 1 }
     pump(0.3)
@@ -2859,6 +2859,83 @@ private func b64(_ text: String) -> String { Data(text.utf8).base64EncodedString
       u.browser = true
       u.disconnectBrowser()
       guard ulog.args.isEmpty, u.ended else { return bad("unpaired disconnect starts nothing") }
+      return true
+    }
+    // Gate fix 1: the menu is reopened during a mic install on a paired Mac. When the install ends the
+    // listener comes back (exactly one launch), whatever the menu is doing.
+    run {
+      let (m, _, log) = followupHarness()
+      m.viewOnly = false
+      m.driver = false
+      m.popoverOpen = true
+      var release: CheckedContinuation<Void, Never>?
+      m.installer = {
+        await withCheckedContinuation { (c: CheckedContinuation<Void, Never>) in release = c }
+        return .installed
+      }
+      m.installDriver()
+      pump(0.1)
+      guard m.installingMic, release != nil else { return bad("install did not start") }
+      m.dismissed()
+      m.opened()
+      guard log.args.isEmpty, !m.trustedListening else { return bad("a listener under an install") }
+      release?.resume()
+      pump(0.4)
+      guard !m.installingMic, log.args.count == 1, log.args[0].contains("-trusted"), m.listenerReady, m.mainScreen == .pairedCard
+      else { return bad("listener not back after an install with the menu open (\(log.args.count))") }
+      m.stop()
+      return true
+    }
+    // Gate fix 2: "use the phone" off, the cable still claimed from the last session, phone voice comes on.
+    // The confirmed hand back completes; Skydive is not started on the cable.
+    run {
+      let (m, mic, sky, _) = micHarness()
+      m.startTrustedListener()
+      m.automatic = false
+      mic.claimed = true
+      mic.cableCurrent = true
+      sky.capture = .unknown
+      sky.button = .start
+      m.event("voice 1")
+      guard m.listening.stopping else { return bad("voice on with automatic off: the confirming stop was cancelled") }
+      pump(0.8)
+      // The idle control is only read: the stop confirms, the Mac mic comes back, nothing is pressed.
+      guard m.listening.presses == 0, !mic.claimed, m.notice.isEmpty else { return bad("Skydive was started on the cable or the hand back did not complete (presses \(m.listening.presses), claimed \(mic.claimed))") }
+      // With "use the phone" on, voice on still starts Skydive (a visible idle control is pressed).
+      let (n, nmic, nsky, _) = micHarness()
+      n.startTrustedListener()
+      nsky.button = .start
+      n.event("voice 1")
+      pump(0.4)
+      guard nmic.claimed, n.listening.presses >= 1 else { return bad("automatic on no longer starts Skydive") }
+      n.stop()
+      m.stop()
+      return true
+    }
+    // Gate fix 3: the waiting notice only shows while a release watch really runs.
+    run {
+      let (m, mic, sky, _) = micHarness()
+      m.startTrustedListener()
+      m.event("session trusted")
+      m.viewOnly = false
+      sky.capture = .unknown
+      m.event("stop-listening 7")
+      guard m.listening.stopping else { return bad("a phone stop request starts a confirming stop") }
+      pump(0.6)
+      guard !m.listening.watch.active, !mic.claimed, m.notice != Model.waitingNotice else { return bad("waiting notice with no release watch (\(m.notice))") }
+      m.stop()
+      // And with the cable held it does show, and clears.
+      let (h, hmic, hsky, _) = micHarness()
+      h.startTrustedListener()
+      h.event("voice 1")
+      hsky.capture = .unknown
+      h.event("voice 0")
+      pump(0.6)
+      guard h.notice == Model.waitingNotice, h.listening.watch.active else { return bad("notice while watching") }
+      hsky.capture = .idle
+      pump(0.8)
+      guard h.notice.isEmpty, !hmic.claimed else { return bad("notice clears") }
+      h.stop()
       return true
     }
     // Item 5: voice setup.

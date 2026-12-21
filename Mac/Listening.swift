@@ -263,7 +263,8 @@ import Carbon
       managed = !confirmed
       listening = false
       pendingCheck = confirmed ? nil : check
-      report?(confirmed ? "" : Model.waitingNotice)
+      // The waiting notice is the Model's to show, and only while a release watch really runs.
+      if confirmed { report?("") }
       completion(confirmed)
     }
   }
