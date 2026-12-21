@@ -116,6 +116,9 @@ struct MenuAnswer: Encodable {
   /// True exactly when `native` is sent. Tells the Mac this phone build tolerates a repeated
   /// trust welcome, so the helper may resend it. Absent on a resume and on older builds.
   var repeats: Bool?
+  /// True exactly when `native` is sent. Tells the Mac this phone enters the code shown in the Mac
+  /// menu instead of showing digits. Absent on a resume and on older builds (old helpers ignore it).
+  var entry: Bool?
 }
 
 enum MenuHome: Equatable { case connect, pair, session }
@@ -184,6 +187,9 @@ enum MenuTrust {
 
   /// `"repeats": true` is sent exactly when `native` is: first join only, never on a resume.
   static func repeatsFlag(resuming: Bool) -> Bool? { nativeFlag(resuming: resuming) }
+
+  /// `"entry": true` is sent exactly when `native` is: first join only, never on a resume.
+  static func entryFlag(resuming: Bool) -> Bool? { nativeFlag(resuming: resuming) }
 
   /// How long the phone waits for the digits to be typed on the Mac. The Mac waits 90 s from
   /// `verify phone`, so the phone must outlast it and let the Mac's own failure arrive first.
@@ -523,4 +529,54 @@ struct MenuApprovalWinddown: Equatable {
 
   /// The app came back, the viewer closed or suspended some other way.
   mutating func reset() { step = .idle }
+}
+
+/// What the phone does when a legacy helper (build 8 to 10) sends `verify` anyway.
+struct MenuVerifyHandling: Equatable {
+  var showDigits: Bool
+  var discardTypedCode: Bool
+}
+
+/// The code the person reads in the Mac menu and types on the phone. Pure logic, no UIKit. The code is
+/// never logged, traced or stored here.
+enum MenuCodeEntry {
+  static let prompt = "Enter the code shown in the Pocketdive menu on your Mac."
+  static let checking = "Checking\u{2026}"
+  static let wrongCode = "That code didn\u{2019}t match. Open the Pocketdive menu for a new code."
+
+  /// ASCII 0-9 only, the first six kept.
+  static func digits(_ raw: String) -> String {
+    String(String.UnicodeScalarView(raw.unicodeScalars.filter { $0.value >= 0x30 && $0.value <= 0x39 }.prefix(6)))
+  }
+
+  /// "123-456": the hyphen only once a 4th digit exists.
+  static func field(_ raw: String) -> String {
+    let all = digits(raw)
+    guard all.count > 3 else { return all }
+    return all.prefix(3) + "-" + all.dropFirst(3)
+  }
+
+  static func isComplete(_ raw: String) -> Bool { digits(raw).count == 6 }
+
+  /// Return or Go: the six digits when complete, else nil.
+  static func submission(_ raw: String) -> String? { isComplete(raw) ? digits(raw) : nil }
+
+  /// One attempt per QR: complete and nothing sent yet.
+  static func canSubmit(_ raw: String, alreadySent: Bool) -> Bool { !alreadySent && isComplete(raw) }
+
+  /// The data channel message, exactly `{"type":"code","code":"NNNNNN"}`.
+  static func message(_ typed: String) -> String? {
+    guard let code = submission(typed) else { return nil }
+    return #"{"type":"code","code":"\#(code)"}"#
+  }
+
+  /// A legacy `verify` shows today's digits screen and drops anything typed.
+  static func onVerify(declaredEntry: Bool) -> MenuVerifyHandling {
+    MenuVerifyHandling(showDigits: true, discardTypedCode: declaredEntry)
+  }
+
+  /// A session that ends after a code went out and before approval means the Mac refused it.
+  static func endedMessage(codeSent: Bool, approved: Bool) -> String? {
+    codeSent && !approved ? wrongCode : nil
+  }
 }

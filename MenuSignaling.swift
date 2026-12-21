@@ -141,7 +141,7 @@ struct MenuSignaling {
         guard description.type == "answer", !description.sdp.isEmpty else { throw MenuPairError.invalid }
         let sealed = try invite.seal(
           "answer", MenuAnswer(nonce: nonce, answer: description, native: MenuTrust.nativeFlag(resuming: resuming),
-            repeats: MenuTrust.repeatsFlag(resuming: resuming)))
+            repeats: MenuTrust.repeatsFlag(resuming: resuming), entry: MenuTrust.entryFlag(resuming: resuming)))
         // Resending the identical answer is idempotent on the server.
         let send = Request(action: "send", id: invite.id, slot: "answer", box: sealed)
         for attempt in 0... {
