@@ -6,7 +6,7 @@ import AppKit
 /// session; the pairing link is written to a file only this user can read,
 /// and the six digits from the phone are entered with a second command:
 ///
-///   Pocketdive --remote-pair            start, then print the link file path
+///   Pocketdive --remote-pair            start, then print the link file path and the code to enter on the iPhone
 ///   Pocketdive --remote-approve 123456  enter the phone's six digits
 ///   Pocketdive --remote-stop            end a session that hasn't connected
 ///
@@ -14,13 +14,29 @@ import AppKit
 /// come only from the phone that opened it.
 enum RemotePair {
   static let name = Notification.Name("local.pocketdive.mac.remote")
-  static var file: URL {
-    FileManager.default.urls(for: .applicationSupportDirectory, in: .userDomainMask)[0]
-      .appendingPathComponent("Pocketdive/remote-link")
+  /// Tests point this at a scratch folder so they never touch real files.
+  nonisolated(unsafe) static var directoryOverride: URL?
+  static var directory: URL {
+    directoryOverride ?? FileManager.default.urls(for: .applicationSupportDirectory, in: .userDomainMask)[0]
+      .appendingPathComponent("Pocketdive")
+  }
+  static var file: URL { directory.appendingPathComponent("remote-link") }
+  /// The six digits for the iPhone, next to the link. Same folder, same 0600.
+  /// Written only in remote mode and removed when the pairing ends. Never traced.
+  static var codeFile: URL { directory.appendingPathComponent("remote-code") }
+
+  static func saveCode(_ digits: String) {
+    try? FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true,
+      attributes: [.posixPermissions: 0o700])
+    clearCode()
+    FileManager.default.createFile(atPath: codeFile.path, contents: Data((digits + "\n").utf8),
+      attributes: [.posixPermissions: 0o600])
   }
 
+  static func clearCode() { try? FileManager.default.removeItem(at: codeFile) }
+
   static func save(_ link: String) {
-    let dir = file.deletingLastPathComponent()
+    let dir = directory
     try? FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true,
       attributes: [.posixPermissions: 0o700])
     clear()
@@ -81,8 +97,8 @@ enum RemotePair {
     if !model.readyForQR && model.screenOK { model.viewOnly = true }
     let status = "screen=\(model.screenOK) skydive=\(model.skydiveOK) mic=\(model.driver) accessibility=\(model.accessOK) viewOnly=\(model.viewOnly)\n"
     if !model.testMode {
-      try? FileManager.default.createDirectory(at: file.deletingLastPathComponent(), withIntermediateDirectories: true)
-      try? Data(status.utf8).write(to: file.deletingLastPathComponent().appendingPathComponent("remote-status"))
+      try? FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
+      try? Data(status.utf8).write(to: directory.appendingPathComponent("remote-status"))
     }
     model.startPocket()
     if model.child == nil { model.remote = false }
@@ -103,12 +119,18 @@ enum RemotePair {
     }
     if args.contains("--remote-pair") {
       clear()
+      clearCode()
       post("start")
       for _ in 0..<60 where !FileManager.default.fileExists(atPath: file.path) {
         Thread.sleep(forTimeInterval: 0.5)
       }
       if FileManager.default.fileExists(atPath: file.path) {
         print(file.path)
+        // An entry phone asks for the digits the Mac shows. Printed after the link path.
+        if let raw = try? String(contentsOf: codeFile, encoding: .utf8) {
+          let shown = PairCode.display(raw.trimmingCharacters(in: .whitespacesAndNewlines))
+          if !shown.isEmpty { print("Code for your iPhone: " + shown) }
+        }
       } else {
         FileHandle.standardError.write(Data("No link yet. Is Pocketdive running with its permissions granted?\n".utf8))
       }

@@ -30,5 +30,12 @@ enum PairCode {
     return String(d.prefix(3)) + "-" + String(d.dropFirst(3))
   }
 
+  /// The line under the code. Neutral until the phone has said which check it does.
+  static func label(entry: Bool) -> String {
+    entry ? "Enter this on your iPhone" : "Your iPhone will ask for this code."
+  }
+  /// Shown with the legacy field, where the person types a code on the Mac.
+  static let legacyWarning = "Only type a code your own iPhone is showing."
+
   static func isComplete(_ raw: String) -> Bool { digits(raw).count == 6 }
 }

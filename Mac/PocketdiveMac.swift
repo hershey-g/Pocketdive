@@ -810,7 +810,7 @@ func makeCode(_ invitation: String) -> NSImage? {
   }
   func stop(_ reason: String = "unspecified") {
     trace("stop \(reason)")
-    if remote { remote = false; RemotePair.clear() }
+    if remote { remote = false; RemotePair.clear(); RemotePair.clearCode() }
     displayTask?.cancel()
     displayTask = nil
     verifyFailure = nil
@@ -993,6 +993,8 @@ func makeCode(_ invitation: String) -> NSImage? {
       // Consumed here. The digits are never traced or logged.
       guard pocket, value.utf8.count == 6, value.utf8.allSatisfy({ (48...57).contains($0) }) else { return }
       pairCode = value
+      // Remote mode has nobody at the Mac: the digits go to a 0600 file next to the link. Never traced.
+      if remote { RemotePair.saveCode(value) }
     case "verify":
       // The helper says why the check failed just before it exits.
       if let reason = Model.verifyFailure(line) {
@@ -1007,7 +1009,6 @@ func makeCode(_ invitation: String) -> NSImage? {
         pairing = true
         codeEntry = true
         if remote { RemotePair.clear() }
-        if !attending { openPopover?() }
         return
       }
       guard pocket, !connected, !submitted, !verifyingPhone, !codeEntry, value == "phone"
@@ -1015,6 +1016,7 @@ func makeCode(_ invitation: String) -> NSImage? {
       qr = nil
       pairing = true
       pairCode = nil
+      if remote { RemotePair.clearCode() }
       verifyingPhone = true
       if remote { RemotePair.clear() }
       // Bring the code field back if the menu was closed while the phone
@@ -1077,6 +1079,7 @@ func makeCode(_ invitation: String) -> NSImage? {
         if pocket {
           guard submitted || codeEntry, value == "pocket" else { stop("unexpected-session"); return }
           pairCode = nil
+          if remote { RemotePair.clearCode() }
           connected = true
           qr = nil
           pairing = false

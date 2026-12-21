@@ -150,6 +150,8 @@ struct Panel: View {
     VStack(alignment: .leading, spacing: 12) {
       heading("Check your phone", "lock.iphone")
       detail("Enter the six digits on your own phone. Never use a code someone sent you.")
+      Text(PairCode.legacyWarning).font(.footnote.weight(.semibold)).foregroundStyle(.orange)
+        .fixedSize(horizontal: false, vertical: true)
       TextField("123-456", text: $m.phoneField)
         .font(.system(size: 24, weight: .medium, design: .monospaced))
         .multilineTextAlignment(.center).textFieldStyle(.roundedBorder)
@@ -174,7 +176,7 @@ struct Panel: View {
         code(qr)
         if m.showsPairCode { pairCodeView }
         detail(m.showsPairCode
-          ? "Tap the link in Camera, then enter the six digits on your iPhone. Keep this code private."
+          ? "Tap the link in Camera. Keep this code private."
           : "Tap the link in Camera. You’ll enter the six digits from your phone here. Keep this code private.")
         HStack(spacing: 18) {
           Button { m.copyLink() } label: {
@@ -204,7 +206,9 @@ struct Panel: View {
       Text(m.pairCodeText)
         .font(.system(size: 34, weight: .semibold, design: .monospaced))
         .accessibilityLabel("Pairing code " + m.pairCodeText.map(String.init).joined(separator: " "))
-      Text("Enter this on your iPhone").font(.footnote).foregroundStyle(.secondary)
+      // Until the phone says which check it does, the label stays neutral.
+      Text(PairCode.label(entry: m.codeEntry))
+        .font(.footnote).foregroundStyle(.secondary)
     }
   }
 
