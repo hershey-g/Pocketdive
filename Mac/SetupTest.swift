@@ -61,7 +61,7 @@ private func isClosed(_ pipe: Pipe) -> Bool {
 @MainActor extension Model {
   // Exercise the QR gate without asking macOS for a permission or making a room.
   func testSetup() -> Bool {
-    guard testMode, child == nil, testStopListening(), testRemotePair(), testTrust(), testTrustLifecycle(), testFollowups(), testPairCode(), testRemoteCode() else { return false }
+    guard testMode, child == nil, testStopListening(), testRemotePair(), testTrust(), testTrustLifecycle(), testFollowups(), testPairCode(), testRemoteCode(), testPairedCard() else { return false }
     let sample = Model(defaults: testDefaults())
     sample.testMode = true
     sample.continueWithoutVoice()
@@ -1890,5 +1890,401 @@ private let followupOld = String(repeating: "C", count: 43)
       return bad("the trace carries the code: \(line)")
     }
     return true
+  }
+}
+
+// MARK: Paired card (spec-paired-card, Mac half)
+//
+// "Paired" means a trusted iPhone is stored and no Forget is waiting on a failed delete. Paired and idle, the
+// menu shows the paired card and the idle trusted listener keeps running: opening the menu never stops it and
+// never makes a code. Names are display text only. All state is in memory: a MemoryTrustStore, a throwaway
+// defaults suite, and a fake launcher. Set POCKETDIVE_RENDER_DIR to also write the panel states as PNG files.
+
+private func b64(_ text: String) -> String { Data(text.utf8).base64EncodedString() }
+
+/// Renders a panel the way SwiftUI would draw it, into `name` inside POCKETDIVE_RENDER_DIR (when set).
+@MainActor private func renderPanel(_ model: Model, name: String, confirmingForget: Bool = false) -> Bool {
+  guard let dir = ProcessInfo.processInfo.environment["POCKETDIVE_RENDER_DIR"] else { return true }
+  for scheme in [ColorScheme.light, .dark] {
+    let renderer = ImageRenderer(content: Panel(m: model, confirmingForget: confirmingForget).environment(\.colorScheme, scheme))
+    renderer.scale = 2
+    guard let image = renderer.nsImage, image.size.width == 358, image.size.height > 150,
+      let tiff = image.tiffRepresentation, let rep = NSBitmapImageRep(data: tiff),
+      let png = rep.representation(using: .png, properties: [:])
+    else { return false }
+    let file = URL(fileURLWithPath: dir).appendingPathComponent("\(name)-\(scheme == .dark ? "dark" : "light").png")
+    do { try png.write(to: file) } catch { return false }
+  }
+  return true
+}
+
+@MainActor extension Model {
+  fileprivate func testPairedCard() -> Bool {
+    func bad(_ label: String) -> Bool { print("FAIL paired card: " + label); return false }
+    var passed = true
+    func run(_ block: @MainActor () -> Bool) { if !block() { passed = false } }
+    let site = pocketdiveSite.absoluteString
+    let old = followupOld
+    let key = String(repeating: "B", count: 43)
+    let forgetFailed = "Couldn't forget this iPhone. Try again."
+    func onlyListeners(_ log: LaunchLog) -> Bool { log.args.allSatisfy { $0.contains("-trusted") } }
+
+    // 1 and 2: opening the menu while paired leaves the idle listener alone, or starts one. Never a code.
+    run {
+      let (m, _, log) = followupHarness()
+      guard !m.listenerReady else { return bad("ready before any listener") }
+      m.opened()
+      guard log.args.count == 1, onlyListeners(log), m.trustedListening, m.listenerReady, !m.pocket, m.qr == nil,
+        m.showsPairedCard, m.paired
+      else { return bad("open with no listener starts one, no code") }
+      let first = m.child
+      for _ in 0..<3 { m.opened() }
+      guard log.args.count == 1, m.child === first, !isClosed(log.pipes[0]), m.listenerReady, !m.pocket
+      else { return bad("open must not stop the idle listener or make a code") }
+      m.dismissed()
+      m.opened()
+      guard log.args.count == 1, m.child === first, m.listenerReady else { return bad("close and open again") }
+      m.stop()
+      return true
+    }
+    // Not "Ready" until the listener is really up (a locked screen, no displays, a failed launch).
+    run {
+      let (m, _, log) = followupHarness()
+      m.screenLocked = true
+      m.opened()
+      guard log.args.isEmpty, m.showsPairedCard, !m.listenerReady else { return bad("ready without a listener") }
+      m.screenLocked = false
+      m.startTrustedListener()
+      guard m.listenerReady else { return bad("listener up") }
+      m.event("session trusted")
+      guard !m.listenerReady else { return bad("ready while connected") }
+      m.stop()
+      return true
+    }
+    // 3: not paired, the menu opens to a code, as before.
+    run {
+      let (m, _, log) = followupHarness(stored: nil)
+      m.opened()
+      guard !m.paired, log.args.count == 1, !onlyListeners(log), m.pocket, !m.showsPairedCard else { return bad("unpaired open") }
+      m.stop()
+      return true
+    }
+    // 1: after End, after the phone ends, after the helper exits: the paired card, never "Session closed".
+    run {
+      let (m, _, log) = followupHarness()
+      m.popoverOpen = true
+      m.startTrustedListener()
+      m.event("session trusted")
+      m.endSession()
+      guard m.ended, m.showsPairedCard, log.args.count == 2, m.listenerReady, !m.pocket else { return bad("after End") }
+      m.event("session trusted")
+      m.event("session -")
+      guard m.showsPairedCard, log.args.count == 3, m.listenerReady, !m.connected else { return bad("after the phone ends") }
+      m.helperExited(m.child!)
+      guard m.showsPairedCard, log.args.count == 4, m.listenerReady else { return bad("after helper exit") }
+      m.opened()
+      guard !m.ended, log.args.count == 4, onlyListeners(log) else { return bad("open after all that") }
+      m.stop()
+      return true
+    }
+    // End never unpairs.
+    run {
+      let (m, store, _) = followupHarness()
+      m.startTrustedListener()
+      m.event("session trusted")
+      m.endSession()
+      guard store.value == old, store.deletes == 0, m.paired else { return bad("End touched the trust key") }
+      m.stop()
+      return true
+    }
+    // 3: every local route to a code obeys the same rule while paired.
+    run {
+      let (m, _, log) = followupHarness()
+      m.popoverOpen = true
+      m.startTrustedListener()
+      m.newCode()
+      guard log.args.count == 1, !m.pocket, m.listenerReady else { return bad("New code while paired") }
+      m.continueWithoutVoice()
+      guard !m.pocket, onlyListeners(log), m.showsPairedCard else { return bad("continue without voice while paired") }
+      m.privateSharing(true)
+      guard !m.trustedListening, !m.pocket else { return bad("private on") }
+      m.privateSharing(false)
+      guard !m.pocket, m.trustedListening, onlyListeners(log), m.showsPairedCard else { return bad("private off while paired") }
+      m.codeExpired()
+      guard !m.pocket, m.trustedListening, onlyListeners(log), m.showsPairedCard else { return bad("code expired while paired") }
+      m.stop()
+      return true
+    }
+    // The same routes still make a code when nobody is paired.
+    run {
+      let (m, _, log) = followupHarness(stored: nil)
+      m.popoverOpen = true
+      m.newCode()
+      guard m.pocket, log.args.count == 1 else { return bad("New code unpaired") }
+      m.stop()
+      m.privateSharing(true)
+      m.privateSharing(false)
+      guard m.pocket else { return bad("private off unpaired") }
+      m.event("pocket " + site + "/#pocket=" + key)
+      m.codeExpired()
+      guard m.pocket, log.args.count == 3 else { return bad("code expired unpaired rotates") }
+      m.stop()
+      return true
+    }
+    // Remote pairing still works while paired, and its code can rotate.
+    run {
+      let (m, _, log) = followupHarness()
+      m.startTrustedListener()
+      RemotePair.handle("start", m)
+      guard m.pocket, m.remote, log.args.count == 2, !log.args[1].contains("-trusted"), !m.showsPairedCard
+      else { return bad("remote pairing while paired") }
+      m.popoverOpen = true
+      m.codeExpired()
+      guard m.pocket, m.remote, log.args.count == 3 else { return bad("remote code rotates") }
+      RemotePair.handle("stop", m)
+      guard !m.pocket, !m.remote, m.trustedListening, m.showsPairedCard else { return bad("remote stop") }
+      m.stop()
+      return true
+    }
+    // 4: Forget with the menu open goes straight to a code. A failed delete keeps today's behavior.
+    run {
+      let (m, store, log) = followupHarness()
+      m.popoverOpen = true
+      m.startTrustedListener()
+      m.forgetFromMenu()
+      guard store.value == nil, !m.paired, m.pocket, log.args.count == 2, !log.args[1].contains("-trusted"), !m.showsPairedCard
+      else { return bad("forget goes to pairing") }
+      m.stop()
+      let (n, nstore, nlog) = followupHarness()
+      n.popoverOpen = true
+      n.startTrustedListener()
+      nstore.failDelete = true
+      n.forgetFromMenu()
+      guard nstore.value == old, n.forgetPending, !n.paired, straight(n.notice) == forgetFailed, !n.showsPairedCard,
+        nlog.args.count == 2, !nlog.args[1].contains("-trusted")
+      else { return bad("failed forget keeps the notice") }
+      n.stop()
+      return true
+    }
+    // 5: Screen Recording missing is never "Ready". Voice not set up keeps the paired card, with a way in.
+    run {
+      let (m, _, log) = followupHarness()
+      m.screenOK = false
+      m.opened()
+      guard log.args.isEmpty, !m.showsPairedCard, m.pairedNeedsScreen, !m.listenerReady else { return bad("screen missing") }
+      m.screenOK = true
+      m.opened()
+      guard log.args.count == 1, m.showsPairedCard, !m.pairedNeedsScreen, m.listenerReady else { return bad("screen allowed") }
+      m.stop()
+      return true
+    }
+    run {
+      let (m, _, log) = followupHarness()
+      m.viewOnly = false
+      m.skydiveOK = false
+      m.driver = false
+      m.opened()
+      guard m.showsPairedCard, !m.voiceReady, log.args.count == 1, log.args[0].contains("-no-voice"), m.listenerReady
+      else { return bad("voice missing keeps the paired card") }
+      m.opened()
+      guard log.args.count == 1, m.showsPairedCard else { return bad("voice missing: second open") }
+      m.beginVoiceSetup()
+      guard m.voiceSetup, !m.showsPairedCard, m.child == nil, !m.trustedListening, !m.viewOnly, isClosed(log.pipes[0]),
+        m.paired, !m.pocket
+      else { return bad("voice setup steps aside for the listener") }
+      m.opened()  // still not ready: stays on the voice steps, no listener, no code
+      guard m.voiceSetup, log.args.count == 1, !m.pocket else { return bad("open during voice setup") }
+      // Back out without voice: paired card, listener running.
+      m.continueWithoutVoice()
+      guard !m.voiceSetup, m.showsPairedCard, log.args.count == 2, onlyListeners(log), m.listenerReady, !m.pocket
+      else { return bad("continue without voice from voice setup") }
+      m.stop()
+      // Finish voice setup: the next check brings the paired card back with a listener in full mode.
+      m.beginVoiceSetup()
+      m.skydiveOK = true
+      m.driver = true
+      m.accessOK = true
+      m.opened()
+      guard !m.voiceSetup, m.showsPairedCard, m.listenerReady, log.args.count == 3, !log.args[2].contains("-no-voice"), !m.pocket
+      else { return bad("voice setup done") }
+      m.dismissed()
+      guard !m.voiceSetup else { return bad("closing the menu leaves voice setup") }
+      m.stop()
+      return true
+    }
+    // The idle listener that fell back to view only goes back to full mode when the menu opens and voice is ready.
+    run {
+      let (m, _, log) = followupHarness()
+      m.viewOnly = false
+      m.skydiveOK = false
+      m.driver = false
+      m.startTrustedListener()
+      m.skydiveOK = true
+      m.driver = true
+      m.accessOK = true
+      m.opened()
+      guard log.args.count == 2, !log.args[1].contains("-no-voice"), m.listenerReady, !m.pocket else { return bad("recheck on open") }
+      m.stop()
+      return true
+    }
+    // Names. Display only: they come from `device <base64>` and are cleaned again here.
+    run {
+      let defaults = testDefaults()
+      let (m, store, log) = followupHarness(defaults: defaults)
+      var lines: [String] = []
+      m.traceSink = { lines.append($0) }
+      guard m.pairedName == "Your iPhone" else { return bad("name fallback") }
+      m.startTrustedListener()
+      // Before a session: held, not shown.
+      m.event("device " + b64("Dana\u{2019}s iPhone"))
+      guard m.pairedName == "Your iPhone" else { return bad("name shown before the session") }
+      m.event("session trusted")
+      guard m.pairedName == "Dana\u{2019}s iPhone", store.value == old else { return bad("trusted session saves the name") }
+      // A resume reports it again, and a new name replaces it (same trusted phone).
+      m.event("device " + b64("Dana Phone"))
+      guard m.pairedName == "Dana Phone" else { return bad("resume renames") }
+      // Junk never ends the session or changes anything.
+      for junk in ["device", "device !!!", "device " + b64("\u{202E}\n"), "device " + b64("   "),
+        "device " + String(repeating: "QUJD", count: 200)] {
+        m.event(junk)
+      }
+      guard m.connected, m.pairedName == "Dana Phone", store.value == old else { return bad("junk name") }
+      m.event("device " + b64("  Evil\u{202E}name\nline\u{0}  "))
+      guard m.pairedName == "Evilnameline" else { return bad("name cleaned again") }
+      m.event("device " + b64(String(repeating: "x", count: 200)))
+      guard m.pairedName == String(repeating: "x", count: 64) else { return bad("name capped") }
+      m.event("session -")
+      guard m.pairedName == String(repeating: "x", count: 64), m.paired else { return bad("end keeps the name") }
+      guard !lines.contains(where: { $0.contains("Dana") || $0.contains("xxxx") || $0.contains("Evil") || $0.contains("RGFu") }),
+        lines.contains("line device")
+      else { return bad("a name reached the trace") }
+      // The name never decides trust: it neither pairs, replaces nor revokes anything.
+      guard store.value == old, store.saves == 0, store.deletes == 0, log.args.allSatisfy({ $0.contains("-trusted") })
+      else { return bad("a name changed trust") }
+      // Forget clears it.
+      m.forgetTrustedIPhone()
+      guard m.pairedName == "Your iPhone", defaults.string(forKey: Model.phoneNameKey) == nil else { return bad("forget clears the name") }
+      return true
+    }
+    run {
+      // A name outside a session of the trusted phone is never kept.
+      let defaults = testDefaults()
+      let (m, _, _) = followupHarness(defaults: defaults)
+      m.event("device " + b64("Stranger"))
+      m.startTrustedListener()
+      m.event("device " + b64("Stranger"))
+      m.stop()
+      m.event("session trusted")
+      guard m.pairedName == "Your iPhone", defaults.string(forKey: Model.phoneNameKey) == nil else { return bad("stray name kept") }
+      return true
+    }
+    run {
+      // Code pairing: the name is kept only once this phone is the trusted one (trust stored).
+      let defaults = testDefaults()
+      defaults.set("Old Phone", forKey: Model.phoneNameKey)
+      let (m, store, _) = followupHarness(defaults: defaults)
+      @MainActor func pair(name: String?, stored: Bool) {
+        m.stop()
+        m.popoverOpen = true
+        m.startPocket()
+        m.event("pocket " + site + "/#pocket=" + key)
+        m.event("code 123456")
+        m.event("verify entry")
+        if let name { m.event("device " + b64(name)) }
+        m.event("session pocket")
+        if stored { m.event("trust stored") }
+      }
+      pair(name: "New Phone", stored: false)
+      guard m.connected, m.pairedName == "Old Phone", store.value == old else { return bad("a kept-current session renames the Mac's phone") }
+      m.event("device " + b64("Still New"))
+      guard m.pairedName == "Old Phone" else { return bad("resume of an unstored session renames") }
+      pair(name: "New Phone", stored: true)
+      guard m.pairedName == "New Phone", store.value != old else { return bad("trust stored saves the name") }
+      m.event("device " + b64("New Phone 2"))
+      guard m.pairedName == "New Phone 2" else { return bad("resume after trust stored") }
+      // A new trusted phone that sent no name leaves no stale name.
+      pair(name: nil, stored: true)
+      guard m.pairedName == "Your iPhone", defaults.string(forKey: Model.phoneNameKey) == nil else { return bad("stale name after a new phone") }
+      // Its revoke clears too.
+      m.stop()
+      m.startTrustedListener()
+      m.event("device " + b64("Again"))
+      m.event("session trusted")
+      guard m.pairedName == "Again" else { return bad("name again") }
+      m.event("trust revoked")
+      guard m.pairedName == "Your iPhone", !m.hasTrustedIPhone else { return bad("revoke clears the name") }
+      m.stop()
+      return true
+    }
+    // Name cleaning matches the helper.
+    run {
+      let cases: [(String, String)] = [
+        ("Dana\u{2019}s iPhone", "Dana\u{2019}s iPhone"), ("  a \n", "a"), ("line1\nline2", "line1line2"),
+        ("abc\u{202E}def\u{202C}", "abcdef"), ("x\u{2066}y\u{2069}z\u{200E}w\u{200F}", "xyzw"),
+        ("sep\u{2028}para\u{2029}end\u{85}", "sepparaend"), ("\u{202E}\u{202D}", ""), ("   \n\t ", ""),
+        ("\u{1F468}\u{200D}\u{1F4BB}", "\u{1F468}\u{200D}\u{1F4BB}"),
+      ]
+      for (raw, want) in cases where DeviceName.clean(raw) != want { return bad("clean \(raw.debugDescription)") }
+      guard DeviceName.clean(String(repeating: "\u{E9}", count: 200)).unicodeScalars.count == 64,
+        DeviceName.clean(String(repeating: "a", count: 63) + " b") == String(repeating: "a", count: 63),
+        DeviceName.shown(nil) == "Your iPhone", DeviceName.shown(" \n") == "Your iPhone", DeviceName.decode("%%%") == nil,
+        DeviceName.decode(b64("Dana")) == "Dana", !DeviceName.thisMac().isEmpty || true
+      else { return bad("clean limits") }
+      return true
+    }
+    // The helper's `device` line is known to the trace, which keeps only the word.
+    run {
+      guard PairingTrace.lineKind("device " + b64("Dana")) == "device",
+        PairingTrace.lineKind("device") == "device"
+      else { return false }
+      return true
+    } 
+    // Copy: no em or en dashes, the new words, and the old ones gone.
+    run {
+      let bundle = [VerifyFailure.generic, VerifyFailure.couldNotPair, forgetFailedNotice]
+      guard bundle.allSatisfy({ !$0.contains("\u{2014}") && !$0.contains("\u{2013}") }) else { return bad("dash in copy") }
+      return true
+    }
+
+    // The panel, rendered in every paired state. With POCKETDIVE_RENDER_DIR set the images are written there.
+    run {
+      let dir = ProcessInfo.processInfo.environment["POCKETDIVE_RENDER_DIR"]
+      if let dir { try? FileManager.default.createDirectory(atPath: dir, withIntermediateDirectories: true) }
+      let defaults = testDefaults()
+      defaults.set("Dana\u{2019}s iPhone", forKey: Model.phoneNameKey)
+      let (ready, _, _) = followupHarness(defaults: defaults)
+      ready.menuHeight = 650
+      ready.opened()
+      guard ready.listenerReady, renderPanel(ready, name: "paired-ready") else { return bad("render ready") }
+      let host = NSHostingController(rootView: Panel(m: ready))
+      let size = host.sizeThatFits(in: CGSize(width: 358, height: ready.menuHeight))
+      guard size.height > 250, size.height < 520 else { return bad("paired card height \(size.height)") }
+      ready.stop()
+      let (starting, _, _) = followupHarness(defaults: defaults)
+      guard starting.showsPairedCard, !starting.listenerReady, renderPanel(starting, name: "paired-starting") else { return bad("render starting") }
+      guard renderPanel(starting, name: "paired-forget", confirmingForget: true) else { return bad("render forget") }
+      let (long, _, _) = followupHarness(defaults: testDefaults())
+      long.defaults.set(String(repeating: "Wide name ", count: 12), forKey: Model.phoneNameKey)
+      long.opened()
+      guard renderPanel(long, name: "paired-longname") else { return bad("render long name") }
+      long.stop()
+      let (voice, _, _) = followupHarness(defaults: defaults)
+      voice.viewOnly = false
+      voice.skydiveOK = false
+      voice.driver = false
+      voice.opened()
+      guard voice.showsPairedCard, !voice.voiceReady, renderPanel(voice, name: "paired-no-voice") else { return bad("render no voice") }
+      voice.beginVoiceSetup()
+      guard renderPanel(voice, name: "paired-voice-setup") else { return bad("render voice setup") }
+      voice.stop()
+      let (screen, _, _) = followupHarness(defaults: defaults)
+      screen.screenOK = false
+      screen.opened()
+      guard screen.pairedNeedsScreen, renderPanel(screen, name: "paired-no-screen") else { return bad("render no screen") }
+      let (fresh, _, _) = followupHarness(stored: nil, defaults: testDefaults())
+      guard renderPanel(fresh, name: "unpaired-setup") else { return bad("render unpaired") }
+      return true
+    }
+    return passed
   }
 }

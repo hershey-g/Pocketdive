@@ -97,6 +97,9 @@ final class KeychainTrustStore: TrustStore {
 }
 
 extension Model {
+  /// This Mac's display name, read once, for the helper's POCKETDIVE_NAME.
+  static let macName = DeviceName.thisMac()
+
   /// A fresh trust key: 32 random bytes, base64url without padding (43 characters), like a pocket key.
   static func makeTrustKey() -> String {
     var bytes = [UInt8](repeating: 0, count: 32)
