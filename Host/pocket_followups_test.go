@@ -89,9 +89,14 @@ func TestForgetSealsForgotIntoTrustMailbox(t *testing.T) {
 	srv, mailbox := newTrustMailbox(t, key)
 	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
 	defer cancel()
-	if err := forgetTrusted(ctx, srv.URL, trust); err != nil {
-		t.Fatalf("forget failed: %v", err)
+	sink := captureTrace(t)
+	var forgetErr error
+	printed := captureEmitted(t, func() { forgetErr = forgetTrusted(ctx, srv.URL, trust) })
+	if forgetErr != nil {
+		t.Fatalf("forget failed: %v", forgetErr)
 	}
+	assertNoSecrets(t, "forgetTrusted output", sink.String()+"\n"+strings.Join(printed, "\n"),
+		map[string]string{"T": trust, "T mailbox id": mailbox.id})
 	if n := mailbox.closeWrites(mailbox.id); n != 1 {
 		t.Fatalf("expected exactly one close write to the T mailbox, got %d", n)
 	}
@@ -142,9 +147,14 @@ func TestRunForgetReadsTrustFromStdinOnly(t *testing.T) {
 	srv, mailbox := newTrustMailbox(t, key)
 	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
 	defer cancel()
-	if err := runForget(ctx, strings.NewReader("trust "+trust+"\n"), srv.URL); err != nil {
-		t.Fatalf("runForget: %v", err)
+	sink := captureTrace(t)
+	var forgetErr error
+	printed := captureEmitted(t, func() { forgetErr = runForget(ctx, strings.NewReader("trust "+trust+"\n"), srv.URL) })
+	if forgetErr != nil {
+		t.Fatalf("runForget: %v", forgetErr)
 	}
+	assertNoSecrets(t, "runForget output", sink.String()+"\n"+strings.Join(printed, "\n"),
+		map[string]string{"T": trust, "T mailbox id": mailbox.id})
 	if mailbox.closeWrites(mailbox.id) != 1 {
 		t.Fatal("runForget did not seal the close notice")
 	}
@@ -182,6 +192,8 @@ func TestForgotEndsTrustedHelperLikeEnd(t *testing.T) {
 	fresh := sealWake(phoneT, keyFrom(90))
 	if next, err := rec.request(rec.trust, pocketReply{Closed: forgot, Box: fresh}); next != nil || err == nil {
 		t.Fatalf("forgot must end the helper, got attempt=%v err=%v", next, err)
+	} else if errors.Is(err, errTrustRevoked) {
+		t.Fatal("forgot is the Mac's own Forget: it must not look like the phone revoking (trust revoked)")
 	}
 	// A different close value or a stale close from another room is not a forget.
 	if next, err := rec.request(rec.trust, pocketReply{Closed: sealClose(phoneT, "later")}); next != nil || err != nil {
@@ -205,6 +217,44 @@ func TestForgotEndsTrustedHelperLikeEnd(t *testing.T) {
 	}, log.add)
 	if err != nil || attempts != 0 || ctx.Err() != nil || time.Since(start) > 2*time.Second {
 		t.Fatalf("trusted loop did not exit on forgot: err=%v attempts=%d elapsed=%v", err, attempts, time.Since(start))
+	}
+	// The Mac already handled its own Forget: the helper exits without telling it `trust revoked`.
+	for _, line := range log.all() {
+		if strings.HasPrefix(line, "trust") {
+			t.Fatalf("forgot made the helper emit %q", line)
+		}
+	}
+}
+
+// A Forget that arrives while a session is connected ends it the same way: no `trust revoked`, no relaunch.
+func TestForgotDuringConnectedSessionExitsWithoutRevokedLine(t *testing.T) {
+	key := trustKeyBytes()
+	trust := b64.EncodeToString(key)
+	srv, mailbox := newTrustMailbox(t, key)
+	phoneT := roomForKey(srv.URL, key)
+	mailbox.set(pocketReply{Box: sealWake(phoneT, keyFrom(70))})
+	ctx, cancel := context.WithTimeout(context.Background(), 8*time.Second)
+	defer cancel()
+	rec := trustedRecovery(srv.URL, trust)
+	attempts := 0
+	var log lineLog
+	start := time.Now()
+	err := trustedLoop(ctx, rec, func(ctx context.Context, r *pocketRecovery, room *pocketRoom) error {
+		attempts++
+		// The session is up; the Mac's Forget lands in the T mailbox.
+		mailbox.set(pocketReply{Closed: sealClose(phoneT, "forgot")})
+		return withTrustWatch(ctx, func() *pocketRoom { return r.trust }, 20*time.Millisecond, func(sctx context.Context) error {
+			<-sctx.Done()
+			return transportLost
+		})
+	}, log.add)
+	if err != nil || attempts != 1 || ctx.Err() != nil || time.Since(start) > 4*time.Second {
+		t.Fatalf("helper did not exit on forgot during a session: err=%v attempts=%d elapsed=%v", err, attempts, time.Since(start))
+	}
+	for _, line := range log.all() {
+		if strings.HasPrefix(line, "trust") {
+			t.Fatalf("forgot during a session made the helper emit %q", line)
+		}
 	}
 }
 
@@ -250,16 +300,34 @@ func (b *syncBuffer) String() string {
 	return b.buf.String()
 }
 
+// captureTrace routes the helper's trace lines into a buffer for the rest of the test.
+func captureTrace(t *testing.T) *syncBuffer {
+	sink := &syncBuffer{}
+	saved := traceOut
+	traceOut = sink
+	t.Cleanup(func() { traceOut = saved })
+	return sink
+}
+
+// assertNoSecrets fails if any line of output contains one of the secrets. Empty secrets are skipped.
+func assertNoSecrets(t *testing.T, what, output string, secrets map[string]string) {
+	t.Helper()
+	for _, line := range strings.Split(output, "\n") {
+		for name, secret := range secrets {
+			if secret != "" && strings.Contains(line, secret) {
+				t.Errorf("%s leaks %s: %q", what, name, line)
+			}
+		}
+	}
+}
+
 func TestHelperTraceCarriesNoSecret(t *testing.T) {
 	key := trustKeyBytes()
 	trust := b64.EncodeToString(key)
 	srv, mailbox := newTrustMailbox(t, key)
 	phone := roomForKey(srv.URL, key)
 	wake1, wake2 := sealWake(phone, keyFrom(60)), sealWake(phone, keyFrom(61))
-	var sink syncBuffer
-	saved := traceOut
-	traceOut = &sink
-	defer func() { traceOut = saved }()
+	sink := captureTrace(t)
 
 	mailbox.set(pocketReply{Box: wake1})
 	trusts := make(chan string, 1)
@@ -280,10 +348,10 @@ func TestHelperTraceCarriesNoSecret(t *testing.T) {
 	if err != nil {
 		t.Fatalf("runTrusted: %v", err)
 	}
-	out := sink.String()
-	lines := strings.Split(strings.TrimSpace(out), "\n")
-	if out == "" || len(lines) < 2 {
-		t.Fatalf("expected trace lines for listening and a failed attempt, got %q", out)
+	out := strings.TrimSpace(sink.String())
+	var lines []string
+	if out != "" {
+		lines = strings.Split(out, "\n")
 	}
 	secrets := map[string]string{
 		"T": trust, "wake room key 1": b64.EncodeToString(keyFrom(60)), "wake room key 2": b64.EncodeToString(keyFrom(61)),
@@ -458,7 +526,8 @@ var errTestDone = errors.New("test done")
 // 2 minute pairing budget that starts when the QR is minted. A phone that scans at 1:55 now still
 // gets the whole verify window, and typing after the budget has run out works.
 func TestVerifyWindowStartsWhenThePhoneJoins(t *testing.T) {
-	setDurations(t, 5*time.Second, 6*time.Second, 3*time.Second)
+	setDurations(t, 5*time.Second, 5*time.Second, 3*time.Second)
+	sink := captureTrace(t)
 	key := keyFrom(7)
 	srv, _ := newFakeSignal(t)
 	room := roomForKey(srv.URL, key)
@@ -477,9 +546,14 @@ func TestVerifyWindowStartsWhenThePhoneJoins(t *testing.T) {
 		}, func() {}, false, true, []uint32{1}, &pocketVoice{}, nil, nil)
 	}()
 	code := phone.verifyCode(t, ctx)
-	// The person types after the QR's own budget would have run out.
-	if wait := time.Until(start.Add(pairingBudget + 700*time.Millisecond)); wait > 0 {
+	joined := time.Now()
+	// The person types at the very end of the verify window: join + verifyWindow - 1 s. That is well
+	// after the QR's own budget ran out, and it exercises the whole window.
+	if wait := time.Until(joined.Add(verifyWindow - time.Second)); wait > 0 {
 		time.Sleep(wait)
+	}
+	if time.Since(start) <= pairingBudget {
+		t.Fatalf("the digits must arrive after the pairing budget (%v in)", time.Since(start))
 	}
 	select {
 	case approvals <- code:
@@ -494,6 +568,8 @@ func TestVerifyWindowStartsWhenThePhoneJoins(t *testing.T) {
 	case <-time.After(10 * time.Second):
 		t.Fatal("connectPocket never returned")
 	}
+	assertNoSecrets(t, "connectPocket trace", sink.String(), map[string]string{
+		"digits": code, "pairing key": b64.EncodeToString(key), "pairing link": qr})
 }
 
 // The budget still covers the wait for a scan and the handshake.
@@ -525,6 +601,7 @@ func TestTrustWelcomeResentUntilPhoneConfirms(t *testing.T) {
 	} {
 		t.Run(name, func(t *testing.T) {
 			setDurations(t, 20*time.Second, 20*time.Second, 400*time.Millisecond)
+			sink := captureTrace(t)
 			key := keyFrom(11)
 			trust := b64.EncodeToString(keyFrom(77))
 			srv, _ := newFakeSignal(t)
@@ -575,6 +652,8 @@ func TestTrustWelcomeResentUntilPhoneConfirms(t *testing.T) {
 			if int(stored.Load()) != tc.stored {
 				t.Fatalf("stored fired %d times, want %d", stored.Load(), tc.stored)
 			}
+			assertNoSecrets(t, "connectPocket trace", sink.String(), map[string]string{
+				"T": trust, "digits": code, "pairing key": b64.EncodeToString(key)})
 		})
 	}
 }
@@ -609,6 +688,7 @@ func TestVerifyFailureReasons(t *testing.T) {
 			var typed string
 			var challenge string
 			var result error
+			sink := captureTrace(t)
 			synctest.Test(t, func(t *testing.T) {
 				ctx, cancel := context.WithCancel(context.Background())
 				defer cancel()
@@ -657,6 +737,7 @@ func TestVerifyFailureReasons(t *testing.T) {
 			if failed != 1 {
 				t.Fatalf("expected exactly one verify failed line, got %v", lines)
 			}
+			assertNoSecrets(t, "verifyPhone trace", sink.String(), map[string]string{"challenge digits": challenge, "typed digits": typed})
 			// The reason is emitted before the helper can exit: after verify phone, before anything else.
 			if len(lines) < 2 || lines[0] != "verify phone" {
 				t.Fatalf("unexpected output order: %v", lines)

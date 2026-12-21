@@ -1111,6 +1111,7 @@ private let followupOld = String(repeating: "C", count: 43)
       m.event("session trusted")
       guard has(mark, "session") else { return bad("trace: session line kind") }
       let hex1 = String(repeating: "ab", count: 32)
+      mark = lines.count
       m.event("trust seen " + hex1)
       guard has(mark, "trust") else { return bad("trace: trust line kind") }
       m.event("session -")
@@ -1232,6 +1233,45 @@ private let followupOld = String(repeating: "C", count: 43)
       // Without a reason the old generic notice stays.
       guard let f = scenario(nil, digits: true), f.0 == generic else { return bad("verify notice: no reason arrived") }
       guard let g = scenario(nil, digits: false), g.0 == generic else { return bad("verify notice: no reason, no digits") }
+      // The helper prints the reason and exits: the exit may be handled before the line is read.
+      for (reason, text) in [("timeout", timeout), ("wrong", wrong), ("left", left)] {
+        let (m, _, _) = followupHarness()
+        m.popoverOpen = true
+        m.startPocket()
+        guard m.pocket, let p = m.child else { return bad("late verify reason: start (\(reason))") }
+        m.event("pocket " + site + "/#pocket=" + String(repeating: "B", count: 43))
+        m.event("verify phone")
+        if reason == "wrong" {
+          m.phoneDigits = "123456"
+          m.approvePhone()
+        }
+        m.helperExited(p)
+        _ = m.take("verify failed " + reason, from: p)
+        guard straight(m.notice) == text else { return bad("late verify reason: \(reason): \(m.notice)") }
+        m.stop()
+      }
+      // A reason from one attempt never colours the next one that ends without a reason.
+      do {
+        let (m, _, _) = followupHarness()
+        m.popoverOpen = true
+        m.startPocket()
+        guard m.pocket, let p1 = m.child else { return bad("stale reason: first start") }
+        m.event("pocket " + site + "/#pocket=" + String(repeating: "B", count: 43))
+        m.event("verify phone")
+        m.phoneDigits = "123456"
+        m.approvePhone()
+        m.event("verify failed wrong")
+        m.helperExited(p1)
+        guard straight(m.notice) == wrong else { return bad("stale reason: first attempt") }
+        m.popoverOpen = true
+        m.startPocket()
+        guard m.pocket, let p2 = m.child, p2 !== p1 else { return bad("stale reason: second start") }
+        m.event("pocket " + site + "/#pocket=" + String(repeating: "B", count: 43))
+        m.event("verify phone")
+        m.helperExited(p2)
+        guard straight(m.notice) == generic else { return bad("stale reason leaked into the next attempt: \(m.notice)") }
+        m.stop()
+      }
       // A phone that never reached the digits and a helper that dies: not a reason notice.
       for (_, m) in [a, b, c, d, e, f, g] { m.stop() }
       return true
