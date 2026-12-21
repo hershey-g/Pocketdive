@@ -1308,7 +1308,7 @@ private let followupOld = String(repeating: "C", count: 43)
     run {
       let wrong = "That code didn't match. Scan a new code to try again."
       let timeout = "Took too long to enter the code. Scan a new code to try again."
-      let left = "Your iPhone left before the code was entered."
+      let left = "Your iPhone disconnected before the code was entered. Scan a new code to try again."
       let generic = "The code didn't match or pairing expired. Scan a new code to try again."
       @MainActor func scenario(_ reason: String?, digits: Bool) -> (String, Model)? {
         let (m, _, _) = followupHarness()
