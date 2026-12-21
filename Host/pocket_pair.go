@@ -43,6 +43,8 @@ type pocketRoom struct {
 	// shows (new native builds). Set by negotiate. Old phones omit it and
 	// keep the legacy check where the phone shows the code.
 	entry bool
+	// The phone's display name from its sealed answer, already cleaned. Display only.
+	device string
 	// The six digits minted for this fresh pairing. Shown only on the Mac
 	// (pipe event `code`), never in the link, the QR, the Worker or a trace.
 	code string
@@ -57,6 +59,8 @@ type pocketAnswer struct {
 	Native  bool `json:"native"`
 	Repeats bool `json:"repeats"`
 	Entry   bool `json:"entry"`
+	// Display name of the phone (UIDevice name). Untrusted text: cleaned on receipt, never traced.
+	Device string `json:"device"`
 }
 type pocketReply struct {
 	Box        string
@@ -493,6 +497,7 @@ func (r *pocketRoom) negotiate(ctx context.Context, qr string, bind func(*webrtc
 	r.native = answer.Native
 	r.repeats = answer.Repeats
 	r.entry = answer.Entry
+	r.device = cleanName(answer.Device)
 	success = true
 	return pc, nil
 }

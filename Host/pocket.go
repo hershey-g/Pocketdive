@@ -303,6 +303,11 @@ func connectPocket(parent context.Context, room *pocketRoom, qr, secret string, 
 		}
 		trace("verify ok after %dms", time.Since(verifying).Milliseconds())
 	}
+	// Display only, and only after the phone passed the check: the phone's name goes to the menu
+	// just before the session event. Never traced.
+	if value := deviceEvent(room.device); value != "" {
+		emit("device", value)
+	}
 	if err := onReady(ctx); err != nil {
 		trace("not armed: %s", errKind(err))
 		return err
@@ -323,7 +328,7 @@ func connectPocket(parent context.Context, room *pocketRoom, qr, secret string, 
 			}
 		}
 	}
-	err = servePocket(ctx, cancel, demo, viewOnly, ids, channel, pictures, packets, photos, secret, welcome, voice, confirmed, stored, room.repeats)
+	err = servePocket(ctx, cancel, demo, viewOnly, ids, channel, pictures, packets, photos, secret, welcome, voice, confirmed, stored, room.repeats, room.device != "")
 	cancel()
 	if !errors.Is(err, transportLost) || parent.Err() != nil {
 		// Tell Safari that an intentional stop must not start a recovery.
@@ -457,7 +462,7 @@ func sendPicture(dc *webrtc.DataChannel, id int, b []byte) error {
 	return nil
 }
 
-func servePocket(ctx context.Context, cancel context.CancelFunc, demo, viewOnly bool, ids []uint32, dc, images *webrtc.DataChannel, packets <-chan webrtc.DataChannelMessage, photos <-chan []byte, resume, trust string, voice *pocketVoice, confirmed func(), stored func(), repeats bool) error {
+func servePocket(ctx context.Context, cancel context.CancelFunc, demo, viewOnly bool, ids []uint32, dc, images *webrtc.DataChannel, packets <-chan webrtc.DataChannelMessage, photos <-chan []byte, resume, trust string, voice *pocketVoice, confirmed func(), stored func(), repeats, named bool) error {
 	send := func(s string) {
 		if dc.SendText(s) != nil {
 			cancel()
@@ -465,7 +470,11 @@ func servePocket(ctx context.Context, cancel context.CancelFunc, demo, viewOnly 
 	}
 	driver := !viewOnly && (demo || cableAvailable())
 	canDetail := demo || runtime.GOOS == "darwin"
-	welcome := string(welcomeInfo(len(ids), driver, driver && voice.enabled, canDetail, resume, trust))
+	name := ""
+	if named {
+		name = hostName()
+	}
+	welcome := string(welcomeInfoNamed(len(ids), driver, driver && voice.enabled, canDetail, resume, trust, name))
 	send(welcome)
 	// The phone confirms it saved T with {"type":"trusted"}. If that has not
 	// come, repeat the welcome, but only for a phone that declared "repeats" in
