@@ -1,13 +1,22 @@
 // SPDX-License-Identifier: GPL-3.0-only
 import AppKit
+import Security
 import SwiftUI
 
 private final class MemoryTrustStore: TrustStore {
   var value: String?
   var saves = 0
+  /// A Keychain that refuses to delete: clear() reports failure and keeps the key.
+  var failDelete = false
+  var deletes = 0
   func load() -> String? { value }
   func save(_ trust: String) { value = trust; saves += 1 }
-  func clear() { value = nil }
+  func clear() -> Bool {
+    deletes += 1
+    if failDelete { return false }
+    value = nil
+    return true
+  }
 }
 
 private final class LaunchLog {
@@ -44,7 +53,7 @@ private func isClosed(_ pipe: Pipe) -> Bool {
 @MainActor extension Model {
   // Exercise the QR gate without asking macOS for a permission or making a room.
   func testSetup() -> Bool {
-    guard testMode, child == nil, testStopListening(), testRemotePair(), testTrust(), testTrustLifecycle() else { return false }
+    guard testMode, child == nil, testStopListening(), testRemotePair(), testTrust(), testTrustLifecycle(), testFollowups() else { return false }
     let sample = Model()
     sample.testMode = true
     sample.continueWithoutVoice()
@@ -667,7 +676,7 @@ private func isClosed(_ pipe: Pipe) -> Bool {
       m.remote = true
       m.startPocket()
       m.screenOK = true
-      guard log.args.count == 1 || log.args.count == 2 else { return bad("bail") }
+      guard log.args.count == 1 else { return bad("bail") }
       let (q, _, qlog) = harness()
       q.startTrustedListener()
       q.viewOnly = false
@@ -752,5 +761,481 @@ private func isClosed(_ pipe: Pipe) -> Bool {
     var unavailable = StopListening(starting: false)
     for _ in 0..<34 { guard unavailable.check(nil) == .wait else { return false } }
     return true
+  }
+}
+
+// MARK: Trusted iPhone follow-ups (spec items 1 to 5, 9, 12 of the mac-host track)
+//
+// APIs these tests assume, in Mac/:
+//   protocol TrustStore: func clear() -> Bool   (true = the key is gone, or was never there)
+//   KeychainTrustStore.deleteSucceeded(_ status: OSStatus) -> Bool   (errSecSuccess and errSecItemNotFound only)
+//   Model.forgetSealer: (@MainActor (String) async -> Bool)?
+//       Test seam for "Forget seals close=forgot into the T mailbox". forgetTrustedIPhone() calls it with T
+//       BEFORE deleting T (T still stored at that moment), then deletes T whatever it returned. With no
+//       sealer in testMode, nothing is sealed and the delete is synchronous (older tests rely on that).
+//   A failed delete (clear() == false) keeps T, so hasTrustedIPhone stays true, sets
+//       notice = "Couldn't forget this iPhone. Try again." and never relaunches the listener. The same for
+//       `trust revoked`. A later successful forget clears that notice.
+//   Model.displayProvider: (() -> [UInt32])?   replaces the real display list (nil = real). Never launch
+//       a helper with an empty list: wait and retry (the retry uses displayDebounce too).
+//   Model.displayDebounce: TimeInterval = 1.0
+//   Model.displaysChanged()   what NSApplication.didChangeScreenParametersNotification calls
+//   Model.driverProbe: (() -> Bool)?   replaces `Inputs.cable != nil` in connectBrowser. A set probe is
+//       honored in testMode too (nil probe keeps today's testMode bypass).
+//   Model.installer: (@MainActor () async -> MicrophoneSetup.Result)?   replaces MicrophoneSetup.install().
+//       With it set, installDriver() skips the testMode, driver and needsRestart guards and never calls
+//       refresh(); popoverOpen, child == nil, !installingMic and !viewOnly still apply.
+//   Model.recheckTrustedMode()   idle listener that fell back to view only restarts in full mode once
+//       readyForQR is true again (menu open, app activation and a slow timer call it). Reads the model's
+//       skydiveOK/driver/accessOK as they are in testMode (no refresh()).
+//   Model.traceSink: ((String) -> Void)?   every trace line goes here instead of os.Logger when set.
+//       A line is a short text. It carries no link, key, digit, digest or other secret.
+//   Model.helperStderr(_ line: String)   forwards lines starting with "trace " to traceSink, drops the rest.
+//   stop() is told why. These callers record: endSession "user-end", forgetTrustedIPhone "forget",
+//       screenDidLock "lock", pairWindowClosed "window-closed", codeExpired (nobody attending) "code-expired",
+//       helperExited "helper-exit". The trace line for a stop contains "stop" and that reason.
+//   `verify failed wrong|timeout|left` then helper exit shows the matching notice (see testVerifyNotices).
+private func pump(_ seconds: Double) {
+  RunLoop.current.run(until: Date().addingTimeInterval(seconds))
+}
+
+/// The apostrophe in a notice may be straight or curly.
+private func straight(_ text: String) -> String { text.replacingOccurrences(of: "\u{2019}", with: "'") }
+
+private func displaysArg(_ args: [String]) -> String? {
+  guard let i = args.firstIndex(of: "-displays"), args.indices.contains(i + 1) else { return nil }
+  return args[i + 1]
+}
+
+private let followupOld = String(repeating: "C", count: 43)
+
+@MainActor private func followupHarness(stored: String? = followupOld) -> (Model, MemoryTrustStore, LaunchLog) {
+  let m = Model()
+  m.testMode = true
+  let store = MemoryTrustStore()
+  store.value = stored
+  m.trustStore = store
+  m.screenOK = true
+  m.viewOnly = true
+  let log = LaunchLog()
+  m.launcher = { @MainActor args in
+    let pipe = Pipe()
+    _ = fcntl(pipe.fileHandleForReading.fileDescriptor, F_SETFL, O_NONBLOCK)
+    log.args.append(args)
+    log.pipes.append(pipe)
+    m.child = Process()
+    m.input = pipe
+  }
+  return (m, store, log)
+}
+
+@MainActor extension Model {
+  private func testFollowups() -> Bool {
+    func bad(_ label: String) -> Bool { print("FAIL trust follow-ups: " + label); return false }
+    // Every block runs, so one run shows every failing behavior, not just the first.
+    var passed = true
+    func run(_ block: @MainActor () -> Bool) { if !block() { passed = false } }
+    let old = followupOld
+    let site = pocketdiveSite.absoluteString
+    let forgetFailed = "Couldn't forget this iPhone. Try again."
+
+    // Item 1: the Keychain delete result is honest.
+    run {
+      guard KeychainTrustStore.deleteSucceeded(errSecSuccess), KeychainTrustStore.deleteSucceeded(errSecItemNotFound),
+        !KeychainTrustStore.deleteSucceeded(errSecInteractionNotAllowed), !KeychainTrustStore.deleteSucceeded(errSecAuthFailed),
+        !KeychainTrustStore.deleteSucceeded(errSecNotAvailable), !KeychainTrustStore.deleteSucceeded(-1)
+      else { return bad("keychain delete status") }
+      return true
+    }
+
+    // Item 1: a Forget that cannot delete keeps the row, says so, and does not relaunch the listener.
+    run {
+      let (m, store, log) = followupHarness()
+      m.startTrustedListener()
+      guard log.args.count == 1 else { return bad("forget failure: launch") }
+      store.failDelete = true
+      m.forgetTrustedIPhone()
+      pump(0.2)
+      guard store.value == old, m.hasTrustedIPhone, straight(m.notice) == forgetFailed, log.args.count == 1
+      else { return bad("failed forget looked successful") }
+      store.failDelete = false
+      m.forgetTrustedIPhone()
+      pump(0.2)
+      guard store.value == nil, !m.hasTrustedIPhone, !straight(m.notice).contains("forget this iPhone"),
+        log.args.count == 1, m.child == nil, !m.trustedListening
+      else { return bad("retry after failed forget") }
+      return true
+    }
+    // Item 1: `trust revoked` whose delete fails keeps the row and the notice, with no relaunch.
+    run {
+      let (m, store, log) = followupHarness()
+      m.startTrustedListener()
+      store.failDelete = true
+      m.event("trust revoked")
+      pump(0.2)
+      guard store.value == old, m.hasTrustedIPhone, straight(m.notice) == forgetFailed, log.args.count == 1,
+        m.child == nil, !m.trustedListening
+      else { return bad("failed revoke delete") }
+      // The same when the exit was handled before the line arrived.
+      let (n, nstore, nlog) = followupHarness()
+      n.startTrustedListener()
+      let p = n.child!
+      n.helperExited(p)
+      guard nlog.args.count == 2 else { return bad("revoke late: relaunch") }
+      nstore.failDelete = true
+      _ = n.take("trust revoked", from: p)
+      pump(0.2)
+      guard nstore.value == old, n.hasTrustedIPhone, straight(n.notice) == forgetFailed, nlog.args.count == 2, n.child == nil
+      else { return bad("failed late revoke delete") }
+      return true
+    }
+
+    // Item 2: Forget seals forgot before it deletes, and deletes even if the write fails.
+    run {
+      let (m, store, log) = followupHarness()
+      var sealed: [String] = []
+      var storedWhenSealed: [Bool] = []
+      m.forgetSealer = { trust in
+        sealed.append(trust)
+        storedWhenSealed.append(store.value != nil)
+        return true
+      }
+      m.startTrustedListener()
+      m.forgetTrustedIPhone()
+      pump(0.3)
+      guard sealed == [old], storedWhenSealed == [true], store.value == nil, !m.hasTrustedIPhone, m.child == nil,
+        !m.trustedListening, log.args.count == 1
+      else { return bad("forget seals then deletes") }
+
+      let (n, nstore, _) = followupHarness()
+      var failedSeals = 0
+      n.forgetSealer = { _ in failedSeals += 1; return false }
+      n.forgetTrustedIPhone()
+      pump(0.3)
+      guard failedSeals == 1, nstore.value == nil, !n.hasTrustedIPhone else { return bad("forget when the write fails") }
+
+      // Nothing to forget: nothing sealed.
+      let (q, _, _) = followupHarness(stored: nil)
+      var idleSeals = 0
+      q.forgetSealer = { _ in idleSeals += 1; return true }
+      q.forgetTrustedIPhone()
+      pump(0.2)
+      guard idleSeals == 0 else { return bad("sealed with no T") }
+
+      // The seal worked but the delete fails: the row stays and says so.
+      let (r, rstore, rlog) = followupHarness()
+      r.forgetSealer = { _ in true }
+      rstore.failDelete = true
+      r.startTrustedListener()
+      r.forgetTrustedIPhone()
+      pump(0.3)
+      guard rstore.value == old, r.hasTrustedIPhone, straight(r.notice) == forgetFailed, rlog.args.count == 1
+      else { return bad("seal ok, delete failed") }
+      return true
+    }
+
+    // Item 3: displays follow reconfiguration, debounced, idle only, never empty.
+    run {
+      let (m, _, log) = followupHarness()
+      var shown: [UInt32] = [1, 2]
+      m.displayProvider = { shown }
+      m.displayDebounce = 0.15
+      m.startTrustedListener()
+      guard log.args.count == 1, displaysArg(log.args[0]) == "1,2" else { return bad("displays: first launch") }
+      // Same set: nothing to do.
+      m.displaysChanged()
+      pump(0.5)
+      guard log.args.count == 1, m.trustedListening else { return bad("displays: unchanged set restarted") }
+      // A burst of notifications becomes one restart, after the debounce, with the new list.
+      shown = [1, 2, 3]
+      m.displaysChanged()
+      m.displaysChanged()
+      m.displaysChanged()
+      pump(0.05)
+      guard log.args.count == 1 else { return bad("displays: no debounce") }
+      pump(0.6)
+      guard log.args.count == 2, displaysArg(log.args[1]) == "1,2,3", log.args[1].contains("-trusted"), m.trustedListening,
+        isClosed(log.pipes[0]), drained(log.pipes[1]) == "trust \(old)\n"
+      else { return bad("displays: idle listener not restarted once with the new list") }
+      // A connected session is left alone.
+      m.event("session trusted")
+      guard m.connected else { return bad("displays: connect") }
+      let live = m.child
+      shown = [9]
+      m.displaysChanged()
+      pump(0.5)
+      guard m.connected, m.child === live, log.args.count == 2 else { return bad("displays: touched a connected session") }
+      m.stop()
+      return true
+    }
+    run {
+      // Docked with the lid closed: never launch with an empty list, wait and retry.
+      let (m, _, log) = followupHarness()
+      var shown: [UInt32] = [1]
+      m.displayProvider = { shown }
+      m.displayDebounce = 0.1
+      m.startTrustedListener()
+      shown = []
+      m.displaysChanged()
+      pump(0.5)
+      for args in log.args { guard let d = displaysArg(args), !d.isEmpty else { return bad("displays: empty list launched") } }
+      shown = [5]
+      m.displaysChanged()
+      pump(0.5)
+      guard let last = log.args.last, displaysArg(last) == "5", m.trustedListening, m.child != nil
+      else { return bad("displays: no relaunch once a display came back") }
+      m.stop()
+      // No display at app launch: no launch, then the retry finds one without another notification.
+      let (q, _, qlog) = followupHarness()
+      var qshown: [UInt32] = []
+      q.displayProvider = { qshown }
+      q.displayDebounce = 0.1
+      q.startTrustedListener()
+      guard qlog.args.isEmpty, !q.trustedListening else { return bad("displays: launched with none") }
+      qshown = [4]
+      pump(0.6)
+      guard qlog.args.count == 1, displaysArg(qlog.args[0]) == "4", q.trustedListening else { return bad("displays: retry") }
+      q.stop()
+      return true
+    }
+
+    // Item 4: a browser voice link with no microphone driver puts the listener back.
+    run {
+      let (m, _, log) = followupHarness()
+      m.startTrustedListener()
+      m.driverProbe = { false }
+      m.connectBrowser(URL(string: "pocketdive-voice://connect/#" + String(repeating: "ab", count: 32))!)
+      guard !m.browser, log.args.count == 2, log.args[1].contains("-trusted"), m.trustedListening, m.child != nil,
+        isClosed(log.pipes[0])
+      else { return bad("listener not restarted after connectBrowser without a mic") }
+      m.stop()
+      // With a driver the browser session runs as before.
+      let (n, _, nlog) = followupHarness()
+      n.startTrustedListener()
+      n.driverProbe = { true }
+      n.connectBrowser(URL(string: "pocketdive-voice://connect/#" + String(repeating: "ab", count: 32))!)
+      guard n.browser, nlog.args.count == 2, nlog.args[1].contains("-web-voice"), !n.trustedListening
+      else { return bad("browser voice with a driver") }
+      n.stop()
+      return true
+    }
+    // Item 4: a mic install that ends with the menu closed puts the listener back, whatever the result.
+    for result in [MicrophoneSetup.Result.installed, .failed, .cancelled] {
+    run {
+      let (m, _, log) = followupHarness()
+      m.viewOnly = false
+      m.driver = false
+      m.popoverOpen = true
+      var release: CheckedContinuation<Void, Never>?
+      m.installer = {
+        await withCheckedContinuation { (c: CheckedContinuation<Void, Never>) in release = c }
+        return result
+      }
+      m.installDriver()
+      pump(0.1)
+      guard m.installingMic, release != nil else { return bad("install did not start (\(result))") }
+      m.dismissed()  // the menu closes while the installer works
+      guard log.args.isEmpty, !m.trustedListening else { return bad("listener under an install (\(result))") }
+      release?.resume()
+      pump(0.4)
+      guard !m.installingMic, log.args.count == 1, log.args[0].contains("-trusted"), m.trustedListening, m.child != nil
+      else { return bad("listener not restarted after the install (\(result))") }
+      m.stop()
+      return true
+    }
+    }
+
+    // Item 5: a view-only fallback goes back to full mode when Skydive is available.
+    run {
+      let (m, _, log) = followupHarness()
+      m.viewOnly = false
+      m.skydiveOK = false
+      m.driver = false
+      m.startTrustedListener()
+      guard m.viewOnly, log.args.count == 1, log.args[0].contains("-no-voice") else { return bad("mode: fallback") }
+      // Nothing changed: no restart, no loop.
+      m.recheckTrustedMode()
+      m.recheckTrustedMode()
+      pump(0.1)
+      guard log.args.count == 1, m.trustedListening else { return bad("mode: restarted while still not ready") }
+      m.skydiveOK = true
+      m.driver = true
+      m.accessOK = true
+      m.recheckTrustedMode()
+      guard log.args.count == 2, !log.args[1].contains("-no-voice"), log.args[1].contains("-sync-voice") == m.autoListen,
+        log.args[1].contains("-trusted"), !m.viewOnly, m.trustedListening, isClosed(log.pipes[0]),
+        drained(log.pipes[1]) == "trust \(old)\n"
+      else { return bad("mode: idle listener did not restart in full mode") }
+      m.recheckTrustedMode()
+      m.recheckTrustedMode()
+      guard log.args.count == 2 else { return bad("mode: looped") }
+      m.stop()
+      // A connected session is left alone.
+      let (c, _, clog) = followupHarness()
+      c.viewOnly = false
+      c.skydiveOK = false
+      c.driver = false
+      c.startTrustedListener()
+      c.event("session trusted")
+      c.skydiveOK = true
+      c.driver = true
+      c.accessOK = true
+      c.recheckTrustedMode()
+      guard c.connected, clog.args.count == 1 else { return bad("mode: touched a connected session") }
+      c.stop()
+      // View only chosen by the person stays view only.
+      let (v, _, vlog) = followupHarness()
+      v.viewOnly = true
+      v.skydiveOK = true
+      v.driver = true
+      v.accessOK = true
+      v.startTrustedListener()
+      v.recheckTrustedMode()
+      guard vlog.args.count == 1, v.viewOnly else { return bad("mode: overrode the person's choice") }
+      v.stop()
+      return true
+    }
+
+    // Item 9: the trace names launches, line kinds and the reason for every stop, and carries no secret.
+    run {
+      let (m, _, log) = followupHarness()
+      var lines: [String] = []
+      m.traceSink = { lines.append($0) }
+      func fresh(_ from: Int) -> [String] { Array(lines.dropFirst(from)) }
+      func has(_ from: Int, _ words: String...) -> Bool {
+        fresh(from).contains { line in words.allSatisfy { line.lowercased().contains($0) } }
+      }
+      var mark = lines.count
+      m.startTrustedListener()
+      guard has(mark, "launch", "trusted") else { return bad("trace: trusted launch") }
+      m.event("session trusted")
+      guard has(mark, "session") else { return bad("trace: session line kind") }
+      let hex1 = String(repeating: "ab", count: 32)
+      m.event("trust seen " + hex1)
+      guard has(mark, "trust") else { return bad("trace: trust line kind") }
+      m.event("session -")
+      mark = lines.count
+      m.popoverOpen = true
+      m.startPocket()
+      guard has(mark, "launch", "pocket"), let candidate = m.candidateTrust else { return bad("trace: pocket launch") }
+      let linkKey = String(repeating: "B", count: 43)
+      m.event("pocket " + site + "/#pocket=" + linkKey)
+      m.event("verify phone")
+      guard has(mark, "verify") else { return bad("trace: verify line kind") }
+      mark = lines.count
+      m.phoneDigits = "123456"
+      m.approvePhone()
+      guard has(mark, "approv") else { return bad("trace: approval submit") }
+      m.event("session pocket")
+      m.event("trust stored")
+      m.event("error pair")
+      guard has(mark, "error") else { return bad("trace: error line kind") }
+      mark = lines.count
+      m.dismissed()
+      guard has(mark, "popover") || has(mark, "menu") else { return bad("trace: popover close") }
+      m.displayProvider = { [1, 2, 3] }
+      m.displayDebounce = 0.05
+      mark = lines.count
+      m.displaysChanged()
+      guard has(mark, "display") else { return bad("trace: display change") }
+      pump(0.2)
+      m.stop()
+      m.event("trust revoked")
+      // Helper stderr: only "trace " lines are forwarded.
+      mark = lines.count
+      m.helperStderr("trace wake accepted")
+      m.helperStderr("fatal error: key=" + linkKey)
+      m.helperStderr("pocket " + site + "/#pocket=" + linkKey)
+      guard fresh(mark).count == 1, has(mark, "wake accepted"), !has(mark, "fatal") else { return bad("trace: helper stderr") }
+      // Nothing secret anywhere.
+      let secrets = [old, candidate, linkKey, hex1, "123456", "#pocket="]
+      let token = try! NSRegularExpression(pattern: "[A-Za-z0-9_+/=-]{32,}")
+      for line in lines {
+        for secret in secrets where line.contains(secret) { return bad("trace leaks a secret: \(line)") }
+        if token.firstMatch(in: line, range: NSRange(line.startIndex..., in: line)) != nil {
+          return bad("trace has a key-like token: \(line)")
+        }
+      }
+      _ = log
+      return true
+    }
+    // Item 9: every stop says why.
+    run {
+      @MainActor func reason(_ expected: String, _ label: String, _ act: (Model, Process) -> Void) -> Bool {
+        let (m, _, _) = followupHarness()
+        var lines: [String] = []
+        m.traceSink = { lines.append($0) }
+        m.startTrustedListener()
+        guard let p = m.child else { return false }
+        let mark = lines.count
+        act(m, p)
+        pump(0.1)
+        let ok = lines.dropFirst(mark).contains { $0.contains("stop") && $0.contains(expected) }
+        if !ok { print("FAIL trust follow-ups: stop reason \(label): \(lines.dropFirst(mark))") }
+        m.stop()
+        return ok
+      }
+      guard reason("user-end", "end session", { m, _ in m.endSession() }),
+        reason("forget", "forget", { m, _ in m.forgetTrustedIPhone() }),
+        reason("lock", "lock", { m, _ in m.screenDidLock() }),
+        reason("helper-exit", "helper exit", { m, p in m.helperExited(p) })
+      else { return false }
+      // A pairing window closed, and a code that ran out with nobody looking.
+      let (w, _, _) = followupHarness()
+      var wl: [String] = []
+      w.traceSink = { wl.append($0) }
+      w.popoverOpen = true
+      w.startPocket()
+      w.event("pocket " + site + "/#pocket=" + String(repeating: "B", count: 43))
+      w.poppedOut = true
+      w.pairWindowClosed()
+      guard wl.contains(where: { $0.contains("stop") && $0.contains("window-closed") }) else { return bad("stop reason window-closed") }
+      let (x, _, _) = followupHarness()
+      var xl: [String] = []
+      x.traceSink = { xl.append($0) }
+      x.popoverOpen = true
+      x.startPocket()
+      x.event("pocket " + site + "/#pocket=" + String(repeating: "B", count: 43))
+      x.popoverOpen = false
+      x.codeExpired()
+      guard xl.contains(where: { $0.contains("stop") && $0.contains("code-expired") }) else { return bad("stop reason code-expired") }
+      x.stop()
+      return true
+    }
+
+    // Item 12: why verification failed, and what the Mac says about it.
+    run {
+      let wrong = "That code didn't match. Scan a new code to try again."
+      let timeout = "Took too long to enter the code. Scan a new code to try again."
+      let left = "Your iPhone left before the code was entered."
+      let generic = "The code didn't match or pairing expired. Scan a new code to try again."
+      @MainActor func scenario(_ reason: String?, digits: Bool) -> (String, Model)? {
+        let (m, _, _) = followupHarness()
+        m.popoverOpen = true
+        m.startPocket()
+        guard m.pocket, let p = m.child else { return nil }
+        m.event("pocket " + site + "/#pocket=" + String(repeating: "B", count: 43))
+        m.event("verify phone")
+        if digits {
+          m.phoneDigits = "123456"
+          m.approvePhone()
+        }
+        if let reason { m.event("verify failed " + reason) }
+        m.helperExited(p)
+        return (straight(m.notice), m)
+      }
+      guard let a = scenario("wrong", digits: true), a.0 == wrong else { return bad("verify notice: wrong") }
+      guard let b = scenario("timeout", digits: false), b.0 == timeout else { return bad("verify notice: timeout") }
+      guard let c = scenario("left", digits: false), c.0 == left else { return bad("verify notice: left") }
+      guard let d = scenario("left", digits: true), d.0 == left else { return bad("verify notice: left after digits") }
+      guard let e = scenario("timeout", digits: true), e.0 == timeout else { return bad("verify notice: timeout after digits") }
+      // Without a reason the old generic notice stays.
+      guard let f = scenario(nil, digits: true), f.0 == generic else { return bad("verify notice: no reason arrived") }
+      guard let g = scenario(nil, digits: false), g.0 == generic else { return bad("verify notice: no reason, no digits") }
+      // A phone that never reached the digits and a helper that dies: not a reason notice.
+      for (_, m) in [a, b, c, d, e, f, g] { m.stop() }
+      return true
+    }
+    return passed
   }
 }

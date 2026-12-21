@@ -50,7 +50,7 @@ func TestPhoneApproval(t *testing.T) {
 				if (result == nil) != (kind == "local") {
 					t.Fatal("incorrect approval outcome")
 				}
-				if (time.Since(start) >= time.Minute) != (kind == "timeout") {
+				if (time.Since(start) >= 90*time.Second) != (kind == "timeout") {
 					t.Fatal("unexpected approval lifetime")
 				}
 			})

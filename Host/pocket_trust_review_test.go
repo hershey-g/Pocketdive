@@ -124,10 +124,10 @@ func TestBackoffPersistsAndDoublesOnErrors(t *testing.T) {
 	if p := r.nextPause(false); p != 12*time.Second {
 		t.Fatalf("long schedule lost: %v", p)
 	}
-	// Errors (offline, 429) double, up to a minute, and stay doubled until a poll works.
+	// Errors (offline, 429) double, up to 30 s (under the phone's 40 s trusted wake window), and stay doubled until a poll works.
 	r = &pocketRecovery{began: time.Now()}
 	var last time.Duration
-	for i, want := range []time.Duration{1600 * time.Millisecond, 3200 * time.Millisecond, 6400 * time.Millisecond} {
+	for i, want := range []time.Duration{1600 * time.Millisecond, 3200 * time.Millisecond, 6400 * time.Millisecond, 12800 * time.Millisecond, 25600 * time.Millisecond} {
 		if last = r.nextPause(true); last != want {
 			t.Fatalf("error %d: %v want %v", i, last, want)
 		}
@@ -135,8 +135,8 @@ func TestBackoffPersistsAndDoublesOnErrors(t *testing.T) {
 	for i := 0; i < 10; i++ {
 		last = r.nextPause(true)
 	}
-	if last != time.Minute {
-		t.Fatalf("not capped: %v", last)
+	if last != 30*time.Second {
+		t.Fatalf("not capped at 30 s: %v", last)
 	}
 	if p := r.nextPause(false); p != 800*time.Millisecond {
 		t.Fatalf("did not recover after a good poll: %v", p)
