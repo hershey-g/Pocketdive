@@ -296,16 +296,36 @@ async function answerOffer(offer, iceServers, recover = false) {
   await peer.setRemoteDescription(offer)
   await peer.setLocalDescription(await peer.createAnswer())
   if (peer.iceGatheringState !== "complete") {
+    // Do not wait for full gathering (TURN can take seconds). Send when gathering completes, as soon
+    // as a relay candidate exists, ~300 ms after the first server-reflexive one (to give the relay a
+    // chance), or after a 1 s cap. localDescription then carries what was gathered so far.
     await new Promise(resolve => {
+      let finished = false
+      let timer, grace
       const done = () => {
+        if (finished) return
+        finished = true
         clearTimeout(timer)
+        clearTimeout(grace)
         peer.removeEventListener("icegatheringstatechange", changed)
+        peer.removeEventListener("icecandidate", found)
         resolve()
       }
+      const seen = type => {
+        if (type === "relay") done()
+        else if (type === "srflx" && !grace) grace = setTimeout(done, 300)
+      }
       const changed = () => { if (peer.iceGatheringState === "complete") done() }
-      const timer = setTimeout(done, 5000)
+      const found = event => {
+        seen(event.candidate?.type || / typ (srflx|relay)\b/.exec(event.candidate?.candidate || "")?.[1])
+      }
+      timer = setTimeout(done, 1000)
       peer.addEventListener("icegatheringstatechange", changed)
+      peer.addEventListener("icecandidate", found)
       changed()
+      const have = peer.localDescription?.sdp || ""
+      if (/ typ relay\b/.test(have)) done()
+      else if (/ typ srflx\b/.test(have)) seen("srflx")
     })
   }
   if (closed || !peer.localDescription) throw Error()

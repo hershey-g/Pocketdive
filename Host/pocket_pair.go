@@ -18,6 +18,8 @@ import (
 	"net/http"
 	"os"
 	"regexp"
+	"strings"
+	"sync"
 	"time"
 
 	"github.com/pion/ice/v4"
@@ -214,6 +216,163 @@ func usableLocalIP(ip, preferred net.IP) bool {
 
 var cloudflareICE = regexp.MustCompile(`^(stun:stun[.]cloudflare[.]com:(443|3478)|turns?:turn[.]cloudflare[.]com:(80|443|3478|5349)([?]transport=(udp|tcp))?)$`)
 
+// The two relay URLs worth keeping from the pairing service's reply. The reply lists about eight
+// (UDP, TCP and TLS on four ports). Each one the phone is told about costs it an allocation
+// and extra candidate pairs, and these two cover the open network (UDP 3478) and the networks
+// that only allow TLS on 443.
+const (
+	turnUDPURL = "turn:turn.cloudflare.com:3478?transport=udp"
+	turnTLSURL = "turns:turn.cloudflare.com:443?transport=tcp"
+)
+
+// trimTURN keeps at most one turnUDPURL and one turnTLSURL across all servers (the first server
+// that lists one keeps it, with its own credentials) and drops every other turn/turns URL.
+// STUN URLs pass through. A server left with no URL is dropped. It never invents a URL and never
+// modifies its input. It does not validate: negotiate checks the whole reply against
+// cloudflareICE first.
+func trimTURN(servers []webrtc.ICEServer) []webrtc.ICEServer {
+	var out []webrtc.ICEServer
+	seenUDP, seenTLS := false, false
+	for _, server := range servers {
+		var urls []string
+		for _, url := range server.URLs {
+			switch {
+			case url == turnUDPURL:
+				if seenUDP {
+					continue
+				}
+				seenUDP = true
+			case url == turnTLSURL:
+				if seenTLS {
+					continue
+				}
+				seenTLS = true
+			case strings.HasPrefix(url, "turn:") || strings.HasPrefix(url, "turns:"):
+				continue
+			}
+			urls = append(urls, url)
+		}
+		if len(urls) == 0 {
+			continue
+		}
+		server.URLs = urls
+		out = append(out, server)
+	}
+	return out
+}
+
+func hasRelayURL(servers []webrtc.ICEServer) bool {
+	for _, server := range servers {
+		for _, url := range server.URLs {
+			if strings.HasPrefix(url, "turn:") || strings.HasPrefix(url, "turns:") {
+				return true
+			}
+		}
+	}
+	return false
+}
+
+// usableInterface is the ICE interface filter. Bridges and VM networks (bridge100, vmnet8, ...)
+// only add host candidates the phone can never reach, and every one adds pairs to check and a
+// STUN lookup to wait for. utun stays: a Tailscale address is a real private path when the
+// iPhone is on the same tailnet (for example on cellular), and system utun interfaces carry only
+// link-local IPv6 that the IP filter already drops. STUN and TURN go out on the default route,
+// so utun is never needed for server-reflexive or relay candidates; it only costs one host
+// candidate.
+func usableInterface(name string) bool {
+	return !strings.HasPrefix(name, "bridge") && !strings.HasPrefix(name, "vmnet")
+}
+
+// gatherMaxWait is the longest negotiate waits for ICE gathering before it sends the offer.
+// The phone answers with a full SDP and no trickle, so the offer carries whatever was gathered by
+// then. Most of the time gatherEnough ends the wait much sooner.
+var gatherMaxWait = 1500 * time.Millisecond
+
+// gatherEnough says the offer already has what a connection needs: a host candidate, a
+// server-reflexive one, and a relay one when TURN servers were configured. Peer-reflexive
+// candidates are learned from the peer and never count.
+func gatherEnough(counts map[string]int, wantRelay bool) bool {
+	return counts["host"] >= 1 && counts["srflx"] >= 1 && (!wantRelay || counts["relay"] >= 1)
+}
+
+// gatherEnoughFor is gatherEnough with the relay-only policy: ICE then gathers nothing but
+// relay candidates, so a relay candidate is all there is to wait for.
+func gatherEnoughFor(counts map[string]int, wantRelay, relayOnly bool) bool {
+	if relayOnly {
+		return counts["relay"] >= 1
+	}
+	return gatherEnough(counts, wantRelay)
+}
+
+// waitForGather returns "complete", "enough" or "timeout", whichever happens first.
+func waitForGather(ctx context.Context, complete, enough <-chan struct{}, max time.Duration) (string, error) {
+	timer := time.NewTimer(max)
+	defer timer.Stop()
+	select {
+	case <-complete:
+		return "complete", nil
+	case <-enough:
+		return "enough", nil
+	case <-timer.C:
+		return "timeout", nil
+	case <-ctx.Done():
+		return "", ctx.Err()
+	}
+}
+
+// validateTURNReply checks every URL of the pairing service's reply against the Cloudflare
+// allowlist and returns the URL count. One bad URL fails the whole reply, whether or not
+// trimTURN would have dropped it.
+func validateTURNReply(servers []webrtc.ICEServer) (int, error) {
+	urls := 0
+	for _, server := range servers {
+		for _, url := range server.URLs {
+			if !cloudflareICE.MatchString(url) {
+				trace("turn rejected: unexpected server url")
+				return 0, pairingFailed
+			}
+			urls++
+		}
+	}
+	return urls, nil
+}
+
+// gatherTally counts gathered candidate types from concurrent OnICECandidate callbacks and
+// closes its enough channel exactly once, when the offer has what a connection needs.
+type gatherTally struct {
+	mu        sync.Mutex
+	counts    map[string]int
+	wantRelay bool
+	relayOnly bool
+	signalled bool
+	enough    chan struct{}
+}
+
+func newGatherTally(wantRelay, relayOnly bool) *gatherTally {
+	return &gatherTally{counts: map[string]int{}, wantRelay: wantRelay, relayOnly: relayOnly, enough: make(chan struct{})}
+}
+
+func (g *gatherTally) add(typ string) {
+	g.mu.Lock()
+	defer g.mu.Unlock()
+	g.counts[typ]++
+	if !g.signalled && gatherEnoughFor(g.counts, g.wantRelay, g.relayOnly) {
+		g.signalled = true
+		close(g.enough)
+	}
+}
+
+// awaitGather waits for ICE gathering and traces the single `gather wait` line.
+func awaitGather(ctx context.Context, complete <-chan struct{}, tally *gatherTally, max time.Duration) error {
+	start := time.Now()
+	how, err := waitForGather(ctx, complete, tally.enough, max)
+	if err != nil {
+		return err
+	}
+	trace("gather wait %s after %dms", how, time.Since(start).Milliseconds())
+	return nil
+}
+
 func (r *pocketRoom) negotiate(ctx context.Context, qr string, bind func(*webrtc.PeerConnection) error, forceTURN bool) (*webrtc.PeerConnection, error) {
 	created, e := r.api(ctx, "create", "", "")
 	if e != nil {
@@ -248,17 +407,13 @@ func (r *pocketRoom) negotiate(ctx context.Context, qr string, bind func(*webrtc
 			reply, err = r.api(ctx, "turn", "", "")
 		}
 		if err == nil {
-			urls := 0
-			for _, server := range reply.ICEServers {
-				for _, url := range server.URLs {
-					if !cloudflareICE.MatchString(url) {
-						trace("turn rejected: unexpected server url")
-						return nil, pairingFailed
-					}
-					urls++
-				}
-				extra = append(extra, server)
+			urls, verr := validateTURNReply(reply.ICEServers)
+			if verr != nil {
+				return nil, verr
 			}
+			extra = append(extra, reply.ICEServers...)
+			// Every URL was checked above; only now drop the ones the phone does not need.
+			extra = trimTURN(extra)
 			trace("turn servers=%d urls=%d", len(extra), urls)
 		} else {
 			trace("turn unavailable: %s", errKind(err))
@@ -267,13 +422,15 @@ func (r *pocketRoom) negotiate(ctx context.Context, qr string, bind func(*webrtc
 	var settings webrtc.SettingEngine
 	preferred := preferredV6()
 	settings.SetIPFilter(func(ip net.IP) bool { return usableLocalIP(ip, preferred) })
+	settings.SetInterfaceFilter(usableInterface)
 	// Safari can advertise disposable .local names. Accept incoming peer-reflexive
 	// candidates without racing a multicast lookup for those names.
 	settings.SetICEMulticastDNSMode(ice.MulticastDNSModeDisabled)
 	api := webrtc.NewAPI(webrtc.WithSettingEngine(settings))
 	config := webrtc.Configuration{ICEServers: append(servers, extra...)}
 	if forceTURN {
-		if len(extra) == 0 {
+		// A reply with only STUN servers cannot satisfy a relay-only policy.
+		if !hasRelayURL(extra) {
 			return nil, pairingFailed
 		}
 		config.ICETransportPolicy = webrtc.ICETransportPolicyRelay
@@ -297,17 +454,19 @@ func (r *pocketRoom) negotiate(ctx context.Context, qr string, bind func(*webrtc
 		return nil, e
 	}
 	gathered := webrtc.GatheringCompletePromise(pc)
+	tally := newGatherTally(hasRelayURL(extra), forceTURN)
+	// Registered before SetLocalDescription starts gathering. Completion has its own handler
+	// (GatheringCompletePromise), so the nil end-of-candidates marker needs nothing here.
+	pc.OnICECandidate(func(c *webrtc.ICECandidate) {
+		if c != nil {
+			tally.add(c.Typ.String())
+		}
+	})
 	if e = pc.SetLocalDescription(desc); e != nil {
 		return nil, e
 	}
-	gatherStart := time.Now()
-	select {
-	case <-gathered:
-		trace("gather wait done after %dms", time.Since(gatherStart).Milliseconds())
-	case <-time.After(4 * time.Second):
-		trace("gather wait timed out after %dms", time.Since(gatherStart).Milliseconds())
-	case <-ctx.Done():
-		return nil, ctx.Err()
+	if e = awaitGather(ctx, gathered, tally, gatherMaxWait); e != nil {
+		return nil, e
 	}
 	if e = r.offer(ctx, nonce, pc.LocalDescription(), extra); e != nil {
 		return nil, e

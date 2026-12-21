@@ -316,3 +316,211 @@ enum MenuTrust {
     return String(trimmed[marker.upperBound...])
   }
 }
+
+// MARK: - Pairing survives leaving the app
+
+/// Where a pairing stands, as far as the app lifecycle cares. No UIKit, so it compiles in tests.
+enum MenuPairingPhase: Equatable { case idle, connecting, verifying, approved, failed }
+
+enum MenuScene: Equatable { case active, inactive, background }
+
+/// What the scene handler does when the app changes scene.
+struct MenuScenePlan: Equatable {
+  /// The privacy cover (everything that is not active).
+  var coverScreen: Bool
+  /// Camera, mic and voice stop (everything that is not active).
+  var stopCapture: Bool
+  /// link.close()
+  var closeLink: Bool
+  /// menu?.suspend()
+  var suspendViewer: Bool
+  /// A UIApplication background task is held.
+  var holdBackgroundTask: Bool
+}
+
+enum MenuPairingLifecycle {
+  static let lostWhileAwayMessage =
+    "Pocketdive closed before the code was entered. Paste the link or scan the QR again."
+  static let verifyHint =
+    "Type this code on your Mac. You can switch apps, Pocketdive stays connected."
+
+  static func plan(scene: MenuScene, pairing: MenuPairingPhase) -> MenuScenePlan {
+    let away = scene != .active
+    let pairingInFlight = pairing == .connecting || pairing == .verifying
+    // Only a full background ends things, and only when no pairing is waiting for the code.
+    let end = scene == .background && !pairingInFlight
+    return MenuScenePlan(
+      coverScreen: away, stopCapture: away,
+      closeLink: end, suspendViewer: end,
+      holdBackgroundTask: scene == .background && pairingInFlight)
+  }
+
+  static let didntApproveMessage =
+    "The Mac didn’t approve this session. Scan a fresh QR and check the six digits."
+
+  /// What a pairing connection end says while the six digits are on screen. `reason` is what the
+  /// page reported ("host" is the Mac itself ending, "connection" is the link dropping). Nil when
+  /// the digits were not showing, so the caller keeps its own handling.
+  static func endedMessage(reason: String?, pairing: MenuPairingPhase, wasAway: Bool) -> String? {
+    guard pairing == .verifying else { return nil }
+    // The Mac closes right after a rejected code, so only a dropped connection while the app was
+    // away is blamed on the app leaving. An explicit host end is the Mac's decision.
+    if reason != "host", wasAway {
+      return lossMessage(pairing: pairing, wasAway: true, error: nil)
+    }
+    return didntApproveMessage
+  }
+
+  /// What to do when the pairing phase changes. When the pairing finishes (approved, failed) while
+  /// the app is in the background, nothing is holding the app open any more, so today's background
+  /// behavior applies: close the link and suspend the viewer, and resume() rebuilds on return.
+  /// Nil when nothing needs to happen.
+  static func onPairingChange(scene: MenuScene, from: MenuPairingPhase, to: MenuPairingPhase)
+    -> MenuScenePlan?
+  {
+    let was = from == .connecting || from == .verifying
+    let still = to == .connecting || to == .verifying
+    guard scene == .background, was, !still else { return nil }
+    return plan(scene: .background, pairing: to)
+  }
+
+  /// What to do with the viewer once a pairing has changed, scene considered. An approval in the
+  /// background must not suspend at once: the page is still sending the trust ack, and closing the
+  /// peer first drops it (the Mac would never hear `trust stored`).
+  enum PairingEnd: Equatable { case none, suspendNow, suspendAfterTrust }
+
+  static func afterPairingChange(scene: MenuScene, from: MenuPairingPhase, to: MenuPairingPhase)
+    -> PairingEnd
+  {
+    guard let plan = onPairingChange(scene: scene, from: from, to: to), plan.suspendViewer else {
+      return .none
+    }
+    return to == .approved ? .suspendAfterTrust : .suspendNow
+  }
+
+  /// The phase the background task follows. While an approval in the background waits for its
+  /// trust ack, the task is still needed, so the pairing counts as in flight.
+  static func holdPhase(pairing: MenuPairingPhase, winddownHolding: Bool) -> MenuPairingPhase {
+    pairing == .approved && winddownHolding ? .verifying : pairing
+  }
+
+  /// What a pairing deadline says. A deadline that fires after the app was away (typically right
+  /// on return, since the clock ran while suspended) is the app leaving, not a slow Mac.
+  static func deadlineMessage(pairing: MenuPairingPhase, wasAway: Bool, fallback: String) -> String {
+    lossMessage(pairing: pairing, wasAway: wasAway, error: nil) ?? fallback
+  }
+
+  /// What the screen says when the pairing connection is lost. `wasAway`: the app left the
+  /// foreground at some point since the pairing started.
+  static func lossMessage(pairing: MenuPairingPhase, wasAway: Bool, error: MenuPairError?) -> String? {
+    if wasAway, pairing == .connecting || pairing == .verifying {
+      switch error {
+      case nil, .expired?, .unavailable?: return lostWhileAwayMessage
+      default: break
+      }
+    }
+    return error?.errorDescription
+  }
+}
+
+/// Holds one background task for the whole pairing, ends it exactly once.
+final class MenuBackgroundHold {
+  private let begin: (_ onExpiry: @escaping () -> Void) -> Int?
+  private let end: (Int) -> Void
+  private var token: Int?
+  /// Bumps with every begin so an expiry from an older task cannot end a newer one.
+  private var generation = 0
+  /// True while a pairing is in flight, so an ended or refused task is not retried on repeats.
+  private var inFlight = false
+  /// True while `begin` has not returned its token yet.
+  private var beginning = false
+  /// The generation whose expiry fired before its token was known.
+  private var expiredEarly: Int?
+  var isHolding: Bool { token != nil }
+
+  init(begin: @escaping (_ onExpiry: @escaping () -> Void) -> Int?, end: @escaping (Int) -> Void) {
+    self.begin = begin
+    self.end = end
+  }
+
+  deinit {
+    if let t = token { end(t) }
+  }
+
+  func pairing(_ phase: MenuPairingPhase) {
+    switch phase {
+    case .connecting, .verifying:
+      guard !inFlight else { return }
+      inFlight = true
+      generation += 1
+      let mine = generation
+      beginning = true
+      let started = begin { [weak self] in self?.expired(mine) }
+      beginning = false
+      guard let started else { return }
+      if expiredEarly == mine {
+        // The system expired the task before begin returned. End it now that its token is known.
+        expiredEarly = nil
+        end(started)
+      } else {
+        token = started
+      }
+    case .approved, .failed, .idle:
+      inFlight = false
+      release()
+    }
+  }
+
+  private func expired(_ mine: Int) {
+    guard mine == generation else { return }
+    if beginning {
+      expiredEarly = mine
+      return
+    }
+    release()
+  }
+
+  private func release() {
+    guard let t = token else { return }
+    token = nil
+    end(t)
+  }
+}
+
+/// An approval that arrives while the app is in the background. The connection stays up, and so
+/// does the background task, until the trust ack has been sent and has had a moment to flush, or a
+/// short cap passes when no trust key comes (a browser or non-trust pairing). Then the viewer
+/// suspends like today's background behavior. Pure: the viewer runs the timers.
+struct MenuApprovalWinddown: Equatable {
+  enum Step: Equatable { case idle, waitingForTrust, flushing }
+  enum Action: Equatable { case none, startCap(seconds: Double), startFlush(seconds: Double), suspendNow }
+
+  static let capSeconds = 5.0
+  static let flushSeconds = 0.4
+
+  private(set) var step = Step.idle
+  var holding: Bool { step != .idle }
+
+  mutating func approved(scene: MenuScene) -> Action {
+    guard scene == .background, step == .idle else { return .none }
+    step = .waitingForTrust
+    return .startCap(seconds: Self.capSeconds)
+  }
+
+  /// `confirmTrusted()` went to the page. Give it a moment to reach the Mac, then suspend.
+  mutating func trustAckSent() -> Action {
+    guard step == .waitingForTrust else { return .none }
+    step = .flushing
+    return .startFlush(seconds: Self.flushSeconds)
+  }
+
+  /// The cap or the flush timer fired.
+  mutating func timerFired() -> Action {
+    guard step != .idle else { return .none }
+    step = .idle
+    return .suspendNow
+  }
+
+  /// The app came back, the viewer closed or suspended some other way.
+  mutating func reset() { step = .idle }
+}

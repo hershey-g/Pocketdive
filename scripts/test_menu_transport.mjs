@@ -304,3 +304,118 @@ test("camera frames yield to a live microphone and never go out before approval"
     context.close()
   }
 })
+
+// Phone-side ICE: the answer goes out after the first srflx plus a short grace, as soon as a relay
+// exists, or at the 1 s cap, never after waiting for full gathering.
+function gatheringAnswer({ state = "gathering", preset = [] } = {}) {
+  const pending = new Set()
+  const listeners = { icecandidate: new Set(), icegatheringstatechange: new Set() }
+  const lines = [...preset]
+  const peer = {
+    iceGatheringState: state,
+    addEventListener: (type, fn) => listeners[type].add(fn),
+    removeEventListener: (type, fn) => listeners[type].delete(fn),
+    async setRemoteDescription() {},
+    async createAnswer() { return { type: "answer", sdp: "base" } },
+    async setLocalDescription() {},
+    get localDescription() {
+      const sdp = ["base", ...lines].join("\n")
+      return { sdp, toJSON: () => ({ type: "answer", sdp }) }
+    },
+    close() {},
+    gather(type) {
+      const candidate = `a=candidate:1 1 udp 1 203.0.113.9 5000 typ ${type}`
+      lines.push(candidate)
+      for (const fn of [...listeners.icecandidate]) fn({ candidate: { type, candidate } })
+    },
+    complete() {
+      peer.iceGatheringState = "complete"
+      for (const fn of [...listeners.icegatheringstatechange]) fn({})
+    },
+  }
+  const context = createContext({
+    ArrayBuffer, Blob, Date, Uint8Array, atob, clearInterval, setInterval,
+    setTimeout: (fn, ms) => { const h = setTimeout(() => { pending.delete(h); fn() }, ms); pending.add(h); return h },
+    clearTimeout: h => { pending.delete(h); clearTimeout(h) },
+    window: { webkit: { messageHandlers: { menuViewer: { postMessage() {} } } } },
+    RTCPeerConnection: class { constructor() { return peer } },
+  })
+  runInContext(script, context)
+  const started = Date.now()
+  const done = context.answerOffer({ type: "offer", sdp: "o" }, [], false).then(answer => ({
+    answer, ms: Date.now() - started,
+  }))
+  const listenerCount = () => listeners.icecandidate.size + listeners.icegatheringstatechange.size
+  return { peer, done, pending, listenerCount, context }
+}
+
+const wait = ms => new Promise(resolve => setTimeout(resolve, ms))
+
+test("ICE: an already complete gathering answers immediately with nothing waiting", async () => {
+  const g = gatheringAnswer({ state: "complete" })
+  const { answer, ms } = await g.done
+  assert.equal(answer.type, "answer")
+  assert.ok(ms < 100, `took ${ms} ms`)
+  assert.equal(g.pending.size, 0)
+  assert.equal(g.listenerCount(), 0)
+})
+
+test("ICE: srflx then relay answers right away with the relay included", async () => {
+  const g = gatheringAnswer()
+  await wait(20)
+  g.peer.gather("host")
+  g.peer.gather("srflx")
+  await wait(50)
+  g.peer.gather("relay")
+  const { answer, ms } = await g.done
+  assert.ok(ms < 250, `took ${ms} ms`)
+  assert.match(answer.sdp, / typ relay/)
+  assert.match(answer.sdp, / typ srflx/)
+  assert.equal(g.pending.size, 0, "grace and cap timers are cleared")
+  assert.equal(g.listenerCount(), 0, "listeners are removed")
+  g.peer.gather("relay") // a late candidate after the answer changes nothing and throws nothing
+})
+
+test("ICE: srflx alone answers after about 300 ms, not at the cap", async () => {
+  const g = gatheringAnswer()
+  await wait(20)
+  g.peer.gather("host")
+  g.peer.gather("srflx")
+  const { answer, ms } = await g.done
+  assert.ok(ms >= 270 && ms < 700, `took ${ms} ms`)
+  assert.doesNotMatch(answer.sdp, / typ relay/)
+  assert.match(answer.sdp, / typ srflx/)
+  assert.equal(g.pending.size, 0)
+  assert.equal(g.listenerCount(), 0)
+})
+
+test("ICE: nothing but host candidates answers at the 1 s cap with the full description", async () => {
+  const g = gatheringAnswer()
+  await wait(20)
+  g.peer.gather("host")
+  const { answer, ms } = await g.done
+  assert.ok(ms >= 950 && ms < 1600, `took ${ms} ms`)
+  assert.equal(answer.type, "answer")
+  assert.match(answer.sdp, /^base\n/)
+  assert.match(answer.sdp, / typ host/)
+  assert.equal(g.pending.size, 0)
+  assert.equal(g.listenerCount(), 0)
+})
+
+test("ICE: gathering completing early answers once and clears everything", async () => {
+  const g = gatheringAnswer()
+  await wait(20)
+  g.peer.gather("srflx")
+  g.peer.complete()
+  const { ms } = await g.done
+  assert.ok(ms < 250, `took ${ms} ms`)
+  assert.equal(g.pending.size, 0)
+  assert.equal(g.listenerCount(), 0)
+})
+
+test("ICE: a srflx or relay already in the local description is not waited for twice", async () => {
+  const g = gatheringAnswer({ preset: ["a=candidate:1 1 udp 1 203.0.113.9 5000 typ relay"] })
+  const { ms } = await g.done
+  assert.ok(ms < 100, `took ${ms} ms`)
+  assert.equal(g.pending.size, 0)
+})
