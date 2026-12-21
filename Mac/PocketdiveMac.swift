@@ -4,6 +4,7 @@ import CoreImage
 import Darwin
 import ServiceManagement
 import SwiftUI
+import os
 
 /// The pairing site. A fork that runs its own copy of Web/ sets PocketdiveSite
 /// in Info.plist. Anything but a bare https origin falls back to pocketdive.ai.
@@ -80,6 +81,10 @@ func makeCode(_ invitation: String) -> NSImage? {
   // in the open menu.
   private var idleStop: Task<Void, Never>?
   var openPopover: (() -> Void)?
+  /// Brings the app forward and puts the cursor in the six-digit field.
+  var focusVerification: (() -> Void)?
+  /// Bumped when the field should take focus. The panel watches it.
+  @Published var codeFocus = 0
   let preview = PhoneCamera()
   var popoverOpen = false
   // Remote pairing stands in for an open menu, for a Mac the person reaches
@@ -98,16 +103,18 @@ func makeCode(_ invitation: String) -> NSImage? {
   var shouldPopOut: Bool { pairingPending && popoverOpen && !remote && !poppedOut }
   /// The pairing window was closed: that cancels pairing unless the phone is in.
   func pairWindowClosed() {
+    trace("pair window closed")
     poppedOut = false
-    if pocket && !connected { stop() }
+    if pocket && !connected { stop("window-closed") }
     dismissed()
   }
   /// A shown code ran out. An open menu gets a new one; a popped-out window
   /// stops instead of minting codes forever on every Space.
   func codeExpired() {
+    trace("code expired attending=\(attending)")
     if attending && !poppedOut { startPocket() } else {
       let wasOut = poppedOut
-      stop()
+      stop("code-expired")
       if wasOut { closePopover?() }
       startTrustedListener()
     }
@@ -164,8 +171,9 @@ func makeCode(_ invitation: String) -> NSImage? {
   var updateIcon: (() -> Void)?
   var testMode = false
 
-  // Trusted iPhone. See Trust.swift. T lives in the store and in memory only
-  // while the helper needs it; it is never logged or shown.
+  // Trusted iPhone. See Trust.swift. T lives in the Keychain (KeychainTrustStore
+  // caches the value it read) and is handed to a helper only on its stdin; it is
+  // never logged or shown.
   var trustStore: TrustStore = KeychainTrustStore()
   /// The headless -trusted helper is running, from launch until it stops.
   /// It stays true during a trusted session.
@@ -204,10 +212,39 @@ func makeCode(_ invitation: String) -> NSImage? {
   private var trustedQuickExits = 0
   private var trustedRetry: Task<Void, Never>?
   var hasTrustedIPhone: Bool { trustStore.load() != nil }
+
+  // Follow-ups: test seams and state. See the header of SetupTest's followups block.
+  /// Seals close=forgot into the T mailbox before T is deleted. Tests replace it.
+  var forgetSealer: (@MainActor (String) async -> Bool)?
+  /// Replaces the real display list. Tests use it.
+  var displayProvider: (() -> [UInt32])?
+  var displayDebounce: TimeInterval = 1.0
+  /// Replaces `Inputs.cable != nil` when a browser voice link arrives.
+  var driverProbe: (() -> Bool)?
+  /// Replaces MicrophoneSetup.install().
+  var installer: (@MainActor () async -> MicrophoneSetup.Result)?
+  /// Every trace line goes here instead of os.Logger when set.
+  var traceSink: ((String) -> Void)?
+  private var launchedDisplays: [UInt32] = []
+  private var displayTask: Task<Void, Never>?
+  private var forgetting = false
+  /// Why the helper's six-digit check failed, from `verify failed <reason>`. Per attempt.
+  private var verifyFailure: VerifyFailure?
+  /// The code-pairing helper that just exited without a phone, and whether its
+  /// reason line may still be in the pipe.
+  private weak var exitedPocket: Process?
+
+  func trace(_ line: String) {
+    if let traceSink { traceSink(line) } else { PairingTrace.logger.info("\(line, privacy: .public)") }
+  }
+  func helperStderr(_ line: String) {
+    guard let text = PairingTrace.helperLine(line) else { return }
+    trace(text)
+  }
   /// Everything except permissions: nothing else runs and nobody is mid-pairing.
   var shouldListenTrusted: Bool {
     child == nil && !trustedListening && !pocket && !browser && !running && !connected && !privateMode
-      && !remote && !screenLocked && !installingMic && !quitting && qr == nil && hasTrustedIPhone
+      && !remote && !screenLocked && !installingMic && !quitting && !forgetting && qr == nil && hasTrustedIPhone
   }
   var webReady = false
   func refresh() {
@@ -237,6 +274,7 @@ func makeCode(_ invitation: String) -> NSImage? {
     }
   }
   func opened() {
+    trace("menu opened")
     popoverOpen = true
     idleStop?.cancel()
     idleStop = nil
@@ -256,13 +294,15 @@ func makeCode(_ invitation: String) -> NSImage? {
   func approvePhone() {
     guard canApprove, let input else { return }
     let answer = Data("allow \(phoneDigits)\n".utf8)
+    trace("approval submitted")
     phoneDigits = ""
     submitted = true
     verifyingPhone = false
     do { try input.fileHandleForWriting.write(contentsOf: answer) }
-    catch { stop() }
+    catch { stop("write-failed") }
   }
   func dismissed() {
+    trace("menu closed")
     popoverOpen = false
     phoneDigits = ""
     guard pocket && !connected else {
@@ -276,7 +316,7 @@ func makeCode(_ invitation: String) -> NSImage? {
       guard !Task.isCancelled, let self, !self.attending, self.child === owner,
         self.pocket, !self.connected
       else { return }
-      self.stop()
+      self.stop("menu-closed-idle")
       self.startTrustedListener()
     }
   }
@@ -289,7 +329,7 @@ func makeCode(_ invitation: String) -> NSImage? {
     guard attending, !privateMode, !running, !browser, !connected, !installingMic else { return }
     let keepRemote = remote
     // A pairing code needs the helper slot. An idle trusted listener goes first.
-    if pocket || (trustedListening && !connected) { stop() }
+    if pocket || (trustedListening && !connected) { stop(pocket ? "code-rotated" : "pairing-start") }
     remote = keepRemote
     guard readyForQR, child == nil else {
       remote = false
@@ -302,7 +342,11 @@ func makeCode(_ invitation: String) -> NSImage? {
     notice = ""
     ended = false
     pocket = true
-    let flags = ["-panel", "-pocket", "-displays", displayList().map { String($0) }.joined(separator: ",")]
+    verifyFailure = nil
+    // A code pairing never waits for a display: fall back to the main one.
+    var shown = displayList()
+    if shown.isEmpty { shown = [CGMainDisplayID()] }
+    let flags = ["-panel", "-pocket", "-displays", shown.map { String($0) }.joined(separator: ",")]
     let sync = autoListen && !viewOnly ? ["-sync-voice"] : []
     // A fresh candidate T goes to the helper on stdin. It becomes the trusted
     // key only if this pairing reaches `session pocket` after the digits.
@@ -314,11 +358,7 @@ func makeCode(_ invitation: String) -> NSImage? {
   /// All active displays, main display first. Never accept an arbitrary
   /// Core Graphics display ID from the network.
   private func displayList() -> [UInt32] {
-    let first = CGMainDisplayID()
-    let ids = NSScreen.screens.compactMap {
-      ($0.deviceDescription[NSDeviceDescriptionKey("NSScreenNumber")] as? NSNumber)?.uint32Value
-    }
-    let all = [first] + ids.filter { $0 != first }
+    let all = (displayProvider ?? currentDisplayIDs)()
     offeredDisplays = all.count
     return all
   }
@@ -326,7 +366,7 @@ func makeCode(_ invitation: String) -> NSImage? {
   @discardableResult private func send(_ data: Data) -> Bool {
     guard let input else { return false }
     do { try input.fileHandleForWriting.write(contentsOf: data); return true }
-    catch { stop(); return false }
+    catch { stop("write-failed"); return false }
   }
 
   // MARK: Trusted iPhone
@@ -345,6 +385,14 @@ func makeCode(_ invitation: String) -> NSImage? {
     guard !isLockedNow else { return }
     if !testMode { refresh() }
     guard screenOK else { return }
+    // Docked with the lid closed, or between monitors: never launch with no
+    // display. Wait and look again.
+    let displays = displayList()
+    guard !displays.isEmpty else {
+      trace("no displays, waiting")
+      scheduleDisplayCheck()
+      return
+    }
     // Nobody is at the Mac to finish voice setup: fall back to the screen alone.
     if !readyForQR {
       viewOnly = true
@@ -352,38 +400,131 @@ func makeCode(_ invitation: String) -> NSImage? {
     }
     trustedRetry?.cancel()
     trustedRetry = nil
+    displayTask?.cancel()
+    displayTask = nil
     trustedLaunchedAt = Date()
-    launch(trustedArguments(displays: displayList()))
+    launchedDisplays = displays
+    launch(trustedArguments(displays: displays))
     guard child != nil, input != nil else { return }
     trustedListening = true
     // A failed write stops the helper. Without a retry nothing would listen.
     guard send(Model.trustLine(trust)) else { scheduleTrustedRestart(); return }
     if let seen = lastSeen, !send(Data(("seen " + seen + "\n").utf8)) { scheduleTrustedRestart() }
   }
+  /// Forget this iPhone. Any helper that holds or may hold T goes first (the
+  /// listener, a trusted session, a code-paired session whose phone may still
+  /// resume with T). Then the phone is told, best effort, and T is deleted
+  /// whatever the network said. A delete that fails keeps the row and says so.
   func forgetTrustedIPhone() {
-    trustStore.clear()
-    lastSeen = nil
+    guard !forgetting else { return }
+    trace("forget requested")
+    let trust = trustStore.load()
+    if trustedListening || pocket { stop("forget") }
     candidateTrust = nil
-    // Any helper that holds or may hold T goes: the listener, a trusted
-    // session, and a code-paired session whose phone may still resume with T.
-    if trustedListening || pocket { stop() }
+    let sealer = forgetSealer ?? (testMode ? nil : sealForgetWithHelper)
+    guard let sealer, let trust else {
+      finishForget()
+      return
+    }
+    forgetting = true
+    Task { @MainActor [weak self] in
+      let sealed = await sealer(trust)
+      guard let self else { return }
+      self.trace("forget notice sealed=\(sealed)")
+      self.forgetting = false
+      self.finishForget()
+    }
+  }
+  /// Deletes T. Only a delete that worked clears the row and the notice.
+  private func finishForget() {
+    trustedRetry?.cancel()
+    trustedRetry = nil
+    guard trustStore.clear() else {
+      trace("forget delete failed")
+      notice = forgetFailedNotice
+      trustRevision += 1
+      return
+    }
+    lastSeen = nil
+    if notice == forgetFailedNotice { notice = "" }
     trustRevision += 1
+  }
+
+  // MARK: Display changes and mode re-checks
+
+  /// The screens changed (a monitor came or went, a dock, the lid). An idle
+  /// listener restarts with the current list, after a short pause so a burst
+  /// of notifications is one restart. A connected session is left alone.
+  func displaysChanged() {
+    trace("displays changed")
+    guard trustedListening, !connected else { return }
+    scheduleDisplayCheck()
+  }
+  private func scheduleDisplayCheck() {
+    displayTask?.cancel()
+    let pause = displayDebounce
+    displayTask = Task { @MainActor [weak self] in
+      var tries = 0
+      while !Task.isCancelled {
+        try? await Task.sleep(for: .seconds(pause))
+        guard !Task.isCancelled, let self else { return }
+        // Nothing listening to fix: a listener that is not there yet is started
+        // below, one that is connected or gone is not touched.
+        if self.trustedListening {
+          if self.connected { return }
+          let now = self.displayList()
+          // None right now: keep the listener we have and look again.
+          if now.isEmpty {
+            tries += 1
+            if tries > 600 { return }
+            continue
+          }
+          if now == self.launchedDisplays { return }
+          self.stop("display-change")
+          self.startTrustedListener()
+          return
+        }
+        guard self.shouldListenTrusted else { return }
+        let now = self.displayList()
+        if now.isEmpty {
+          tries += 1
+          if tries > 600 { return }
+          continue
+        }
+        self.displayTask = nil
+        self.startTrustedListener()
+        return
+      }
+    }
+  }
+  /// An idle listener that fell back to view only because voice was not set up
+  /// goes back to full mode once voice is ready. Never touches a connected
+  /// session or a view-only choice the person made.
+  func recheckTrustedMode() {
+    guard trustedListening, !connected, trustedForcedViewOnly else { return }
+    if !testMode { refresh() }
+    guard screenOK, skydiveOK, driver, !autoListen || accessOK else { return }
+    trace("voice is ready, restarting the listener in full mode")
+    stop("mode-change")
+    startTrustedListener()
   }
   /// An idle listener makes way for a pairing flow that runs its own checks (remote pairing).
   func releaseIdleListener() {
-    if trustedListening && !connected { stop() }
+    if trustedListening && !connected { stop("release-idle") }
   }
   /// End session: only the session ends. The listener comes back.
   func endSession() {
-    stop()
+    stop("user-end")
     ended = true
     startTrustedListener()
   }
-  func screenDidLock() {
+  func screenDidLock(_ reason: String = "lock") {
+    trace("screen \(reason)")
     screenLocked = true
-    if child != nil { stop() }
+    if child != nil { stop(reason) }
   }
   func screenDidUnlock() {
+    trace("screen unlock or wake")
     screenLocked = false
     startTrustedListener()
   }
@@ -401,10 +542,11 @@ func makeCode(_ invitation: String) -> NSImage? {
   }
   func helperExited(_ task: Process) {
     guard child === task else { return }
+    trace("helper exited")
     if trustedListening {
       exitedTrusted = task
       let quick = Date().timeIntervalSince(trustedLaunchedAt) < 5
-      stop()
+      stop("helper-exit")
       if quick && !testMode { scheduleTrustedRestart() } else {
         trustedQuickExits = 0
         startTrustedListener()
@@ -413,17 +555,22 @@ func makeCode(_ invitation: String) -> NSImage? {
     }
     if pocket {
       let joined = connected
-      if !joined && (submitted || verifyingPhone) {
-        notice = "The code didn’t match or pairing expired. Scan a new code to try again."
+      // The helper says why the check failed. Without a reason, the old generic notice.
+      if !joined, let reason = verifyFailure {
+        notice = reason.notice
+      } else if !joined && (submitted || verifyingPhone) {
+        notice = VerifyFailure.generic
       }
-      stop()
+      stop("helper-exit")
       ended = true
-      if !joined && notice.isEmpty { notice = "Couldn’t pair. Check your connection and try again." }
+      if !joined && notice.isEmpty { notice = VerifyFailure.couldNotPair }
+      // The reason line can still be in the pipe when the exit is handled first.
+      if !joined { exitedPocket = task }
       startTrustedListener()
       return
     }
     let web = browser
-    stop()
+    stop("helper-exit")
     if web {
       startTrustedListener()
       return
@@ -432,7 +579,7 @@ func makeCode(_ invitation: String) -> NSImage? {
       "Couldn’t run the host. Stop any Terminal copy of Pocketdive and check Keychain access, then turn sharing on again."
   }
   func privateSharing(_ active: Bool) {
-    if (pocket || trustedListening) && !connected { stop() }
+    if (pocket || trustedListening) && !connected { stop("private-mode") }
     privateMode = active
     if !active {
       startPocket()
@@ -441,17 +588,25 @@ func makeCode(_ invitation: String) -> NSImage? {
   }
   func installDriver() {
     // Local consent only. No launch, web URL or remote message calls this action.
-    guard !testMode, popoverOpen, !installingMic, child == nil, !viewOnly else { return }
-    refresh()
-    guard !driver, !needsRestart else { return }
+    guard (installer != nil || !testMode), popoverOpen, !installingMic, child == nil, !viewOnly else { return }
+    if installer == nil {
+      refresh()
+      guard !driver, !needsRestart else { return }
+    }
     installingMic = true
     installFailed = false
+    trace("mic install started")
     Task { @MainActor in
-      let result = await MicrophoneSetup.install()
-      refresh()
+      let result: MicrophoneSetup.Result
+      if let installer { result = await installer() } else { result = await MicrophoneSetup.install() }
+      if installer == nil { refresh() }
       installingMic = false
       installFailed = result == .failed || (result == .installed && !driver && !needsRestart)
+      trace("mic install finished")
       if !popoverOpen && !driver && result != .cancelled { showSetup?() }
+      // Whatever happened, a menu that is closed leaves nobody listening
+      // unless the listener comes back.
+      if !popoverOpen { startTrustedListener() }
     }
   }
   func openPocketdive() {
@@ -464,14 +619,16 @@ func makeCode(_ invitation: String) -> NSImage? {
       let key = u.fragment, key.utf8.count == 64,
       key.allSatisfy({ $0.isASCII && $0.isHexDigit })
     else { return }
-    if (pocket || trustedListening) && !connected { stop() }
+    if (pocket || trustedListening) && !connected { stop("browser-voice") }
     guard child == nil else {
       showMessage("Pocketdive is busy", "End your current session or switch off private sharing before connecting Pocketdive.")
       return
     }
-    driver = Inputs.cable != nil
-    guard driver || testMode else {
+    driver = (driverProbe ?? { Inputs.cable != nil })()
+    guard driver || (testMode && driverProbe == nil) else {
       showMessage("Finish voice setup", "Open Pocketdive in the menu bar and enable your phone microphone. You can still share your screens and phone camera.")
+      // The listener was stopped to make room. Nothing runs now, so put it back.
+      startTrustedListener()
       return
     }
     notice = ""
@@ -491,7 +648,7 @@ func makeCode(_ invitation: String) -> NSImage? {
     guard browser, let p = child, code.count == 6,
       code.allSatisfy({ $0.isNumber && $0.isASCII }) else { return }
     if testMode {
-      guard p.arguments == ["-panel", "-web-voice", "-demo"] else { stop(); return }
+      guard p.arguments == ["-panel", "-web-voice", "-demo"] else { stop("bad-browser-args"); return }
     } else {
       let alert = NSAlert()
       alert.messageText = "Connect phone voice to this Mac?"
@@ -504,10 +661,10 @@ func makeCode(_ invitation: String) -> NSImage? {
       let allowed = alert.runModal() == .alertSecondButtonReturn
       prompt = nil
       guard child === p else { return }
-      guard allowed else { stop(); return }
+      guard allowed else { stop("declined"); return }
     }
     do { try input?.fileHandleForWriting.write(contentsOf: Data(("allow " + code + "\n").utf8)) }
-    catch { stop() }
+    catch { stop("write-failed") }
   }
   func route() {
     if testMode { return }
@@ -544,7 +701,7 @@ func makeCode(_ invitation: String) -> NSImage? {
     if quitWaiting { return true }
     // Force a verified stop, even for listening started with the hotkey.
     quitting = true
-    stop()
+    stop("quit")
     guard !testMode, listening.stopping else { return false }
     quitWaiting = true
     let deadline = Date().addingTimeInterval(5)
@@ -596,8 +753,12 @@ func makeCode(_ invitation: String) -> NSImage? {
     linkCopied = false
     if NSPasteboard.general.changeCount == copied { NSPasteboard.general.clearContents() }
   }
-  func stop() {
+  func stop(_ reason: String = "unspecified") {
+    trace("stop \(reason)")
     if remote { remote = false; RemotePair.clear() }
+    displayTask?.cancel()
+    displayTask = nil
+    verifyFailure = nil
     rotate?.cancel()
     rotate = nil
     idleStop?.cancel()
@@ -635,7 +796,7 @@ func makeCode(_ invitation: String) -> NSImage? {
   func share(_ on: Bool) {
     notice = ""
     guard on else {
-      stop()
+      stop("sharing-off")
       return
     }
     guard child == nil else { return }
@@ -647,7 +808,14 @@ func makeCode(_ invitation: String) -> NSImage? {
     launch(testMode ? ["-panel", "-demo"] : ["-panel", "-ip", ip])
   }
   private func launch(_ arguments: [String], key: String? = nil) {
+    let mode = arguments.contains("-trusted") ? "trusted" : arguments.contains("-pocket") ? "pocket"
+      : arguments.contains("-web-voice") ? "browser" : "remote"
+    var count = 0
+    if let i = arguments.firstIndex(of: "-displays"), arguments.indices.contains(i + 1) {
+      count = arguments[i + 1].split(separator: ",").count
+    }
     if let launcher {
+      trace("launch \(mode) displays=\(count)")
       launcher(arguments)
       return
     }
@@ -665,14 +833,33 @@ func makeCode(_ invitation: String) -> NSImage? {
     p.environment = environment
     p.standardOutput = pipe
     p.standardInput = control
-    p.standardError = FileHandle.nullDevice
+    let errors = Pipe()
+    p.standardError = errors
     p.terminationHandler = { [weak self] task in
       Task { @MainActor in self?.helperExited(task) }
     }
     do {
       try p.run()
+      trace("launch \(mode) pid=\(p.processIdentifier) displays=\(count)")
       child = p
       input = control
+      // Only lines that start with "trace " are kept. Nothing else the helper
+      // says on stderr is read into the log.
+      let errReader = errors.fileHandleForReading
+      Task.detached { [weak self] in
+        var pending = Data()
+        while !Task.isCancelled {
+          let next = errReader.availableData
+          if next.isEmpty { break }
+          pending.append(next)
+          if pending.count > 64 * 1024 { pending.removeAll() }
+          while let end = pending.firstIndex(of: 10) {
+            let line = String(decoding: pending[..<end], as: UTF8.self)
+            pending.removeSubrange(...end)
+            await self?.helperStderr(line)
+          }
+        }
+      }
       if let key { try control.fileHandleForWriting.write(contentsOf: Data((key + "\n").utf8)) }
       let reader = pipe.fileHandleForReading
       Task.detached { [weak self] in
@@ -689,7 +876,7 @@ func makeCode(_ invitation: String) -> NSImage? {
           }
         }
       }
-    } catch { stop(); notice = "The host helper couldn’t start. Reinstall Pocketdive." }
+    } catch { stop("launch-failed"); notice = "The host helper couldn’t start. Reinstall Pocketdive." }
   }
   func take(_ line: String, from process: Process) -> Bool {
     guard child === process else {
@@ -699,12 +886,23 @@ func makeCode(_ invitation: String) -> NSImage? {
         exitedTrusted = nil
         revokeTrust()
       }
+      // The same for the reason a pairing failed: the exit was handled first.
+      if exitedPocket === process, let reason = Model.verifyFailure(line) {
+        exitedPocket = nil
+        if notice == VerifyFailure.generic || notice == VerifyFailure.couldNotPair { notice = reason.notice }
+      }
       return false
     }
     event(line)
     return true
   }
+  /// `verify failed wrong|timeout|left` (no digits), nil for any other line.
+  static func verifyFailure(_ line: String) -> VerifyFailure? {
+    guard let reason = line.hasPrefix("verify failed ") ? String(line.dropFirst(14)) : nil else { return nil }
+    return VerifyFailure(rawValue: reason)
+  }
   func event(_ line: String) {
+    trace("line " + PairingTrace.lineKind(line))
     let parts = line.split(separator: " ", maxSplits: 1)
     guard parts.count == 2 else { return }
     let value = String(parts[1])
@@ -713,7 +911,7 @@ func makeCode(_ invitation: String) -> NSImage? {
       guard pocket else { return }
       // A mismatched helper must never send the phone to a different website.
       guard value.hasPrefix(pocketdiveSite.absoluteString + "/#pocket="), let code = makeCode(value) else {
-        stop()
+        stop("bad-link")
         notice = "Couldn’t create a Pocketdive code. Reopen the app and try again."
         return
       }
@@ -730,14 +928,23 @@ func makeCode(_ invitation: String) -> NSImage? {
         self.codeExpired()
       }
     case "verify":
+      // The helper says why the check failed just before it exits.
+      if let reason = Model.verifyFailure(line) {
+        if pocket { verifyFailure = reason }
+        return
+      }
       guard pocket, !connected, !submitted, !verifyingPhone, value == "phone"
-      else { stop(); return }
+      else { stop("unexpected-verify"); return }
       qr = nil
       pairing = true
       verifyingPhone = true
       if remote { RemotePair.clear() }
-      // Bring the code field back if the menu was closed while the phone joined.
+      // Bring the code field back if the menu was closed while the phone
+      // joined, then bring the app forward with the cursor in the field, so
+      // digits typed here (a remote-desktop keyboard too) land in it.
       if !attending { openPopover?() }
+      codeFocus += 1
+      focusVerification?()
     case "recovering":
       guard pocket || trustedListening, connected else { return }
       recovering = value == "1"
@@ -778,7 +985,7 @@ func makeCode(_ invitation: String) -> NSImage? {
         if trustedListening {
           // A trusted session ended: only the session. stop() sees it was
           // connected, so the helper gets time to seal its close notice.
-          stop()
+          stop("session-ended")
           startTrustedListener()
         } else {
           if pocket { ended = true }
@@ -788,9 +995,9 @@ func makeCode(_ invitation: String) -> NSImage? {
         acceptTrustedSession()
       } else {
         // The headless listener never reports a code pairing or anything else.
-        if trustedListening { stop(); return }
+        if trustedListening { stop("unexpected-session"); return }
         if pocket {
-          guard submitted, value == "pocket" else { stop(); return }
+          guard submitted, value == "pocket" else { stop("unexpected-session"); return }
           connected = true
           qr = nil
           pairing = false
@@ -800,7 +1007,7 @@ func makeCode(_ invitation: String) -> NSImage? {
           DispatchQueue.main.asyncAfter(deadline: .now() + 0.18) {
             guard self.child === owner, self.pocket, self.connected else { return }
             do { try self.input?.fileHandleForWriting.write(contentsOf: Data("visible\n".utf8)) }
-            catch { self.stop() }
+            catch { self.stop("write-failed") }
           }
         }
         if !testMode && (pocket || browser) && activeSession == nil {
@@ -839,7 +1046,7 @@ func makeCode(_ invitation: String) -> NSImage? {
   private func handleTrust(_ value: String) {
     if value == "revoked" {
       // The phone forgot this Mac. Only a trusted helper may delete T.
-      if trustedListening || pairedHoldsTrust { revokeTrust() } else { stop() }
+      if trustedListening || pairedHoldsTrust { revokeTrust() } else { stop("phone-ended") }
     } else if value == "stored" {
       // The iPhone app confirmed it saved T on this code-approved session. Only
       // then does the candidate become the trusted key. A browser never confirms.
@@ -857,24 +1064,31 @@ func makeCode(_ invitation: String) -> NSImage? {
     }
   }
   private func revokeTrust() {
-    stop()
+    stop("revoke")
     trustedRetry?.cancel()
     trustedRetry = nil
-    trustStore.clear()
-    lastSeen = nil
+    // A delete that fails keeps the row and says so. Nothing is relaunched with
+    // a key the phone no longer holds, and nothing looks forgotten.
+    if trustStore.clear() {
+      lastSeen = nil
+      if notice == forgetFailedNotice { notice = "" }
+    } else {
+      trace("revoke delete failed")
+      notice = forgetFailedNotice
+    }
     trustRevision += 1
   }
   /// The paired iPhone connected with no code. Fail closed unless the headless
   /// listener is running and nothing else is on screen.
   private func acceptTrustedSession() {
     guard trustedListening, !connected, !pocket, !browser, !privateMode, !isLockedNow, qr == nil else {
-      stop()
+      stop("unexpected-trusted-session")
       return
     }
     // Never start capture with the menu open.
     if popoverOpen { closePopover?() }
     guard child != nil, send(Data("visible\n".utf8)) else {
-      stop()
+      stop("not-armed")
       scheduleTrustedRestart()
       return
     }
@@ -976,11 +1190,14 @@ func makeCode(_ invitation: String) -> NSImage? {
   private var menuAnchor = CGRect.zero
   private var menuArea = CGRect.zero
   private var fitting = false
+  private var modeTimer: Timer?
   func applicationDidFinishLaunching(_ n: Notification) {
     model.testMode = CommandLine.arguments.contains("--self-test")
     if model.testMode {
       model.share(true)
-      DispatchQueue.main.asyncAfter(deadline: .now() + 3) {
+      // A Timer, not a dispatch block: the checks pump the run loop while they
+      // wait, and only a run loop callback lets queued tasks run inside that.
+      Timer.scheduledTimer(withTimeInterval: 3, repeats: false) { _ in MainActor.assumeIsolated {
         let m = self.model
         let ready = m.running && m.qr != nil && m.driver == (Inputs.cable != nil)
         m.event("session 127.0.0.1")
@@ -1013,7 +1230,7 @@ func makeCode(_ invitation: String) -> NSImage? {
             exit(1)
           }
         }
-      }
+      } }
       return
     }
     model.listening.ready = { [weak self] in
@@ -1035,19 +1252,29 @@ func makeCode(_ invitation: String) -> NSImage? {
       self?.pairWindow?.close()
     }
     model.openPopover = { [weak self] in self?.showMenu() }
+    model.focusVerification = { [weak self] in self?.focusCodeField() }
     model.showSetup = { [weak self] in self?.showMenu() }
     pop.behavior = .transient
     pop.animates = false
     pop.contentViewController = NSHostingController(rootView: Panel(m: model))
     let center = NSWorkspace.shared.notificationCenter
-    for event in [NSWorkspace.willSleepNotification, NSWorkspace.sessionDidResignActiveNotification] {
-      center.addObserver(self, selector: #selector(stopBrowser), name: event, object: nil)
-    }
+    center.addObserver(self, selector: #selector(willSleep), name: NSWorkspace.willSleepNotification, object: nil)
+    center.addObserver(
+      self, selector: #selector(resignedActive), name: NSWorkspace.sessionDidResignActiveNotification, object: nil)
     for event in [NSWorkspace.didWakeNotification, NSWorkspace.sessionDidBecomeActiveNotification] {
       center.addObserver(self, selector: #selector(maybeUnlocked), name: event, object: nil)
     }
+    // Monitors coming and going: an idle listener follows the current display list.
+    NotificationCenter.default.addObserver(
+      self, selector: #selector(screensChanged), name: NSApplication.didChangeScreenParametersNotification, object: nil)
+    // Voice can become ready while nobody is looking: look again on activation and slowly.
+    NotificationCenter.default.addObserver(
+      self, selector: #selector(recheckMode), name: NSApplication.didBecomeActiveNotification, object: nil)
+    modeTimer = Timer.scheduledTimer(withTimeInterval: 60, repeats: true) { [weak self] _ in
+      Task { @MainActor in self?.model.recheckTrustedMode() }
+    }
     DistributedNotificationCenter.default().addObserver(
-      self, selector: #selector(stopBrowser), name: Notification.Name("com.apple.screenIsLocked"), object: nil)
+      self, selector: #selector(screenLocked), name: Notification.Name("com.apple.screenIsLocked"), object: nil)
     DistributedNotificationCenter.default().addObserver(
       self, selector: #selector(maybeUnlocked), name: Notification.Name("com.apple.screenIsUnlocked"), object: nil)
     RemotePair.listen(model)
@@ -1071,6 +1298,7 @@ func makeCode(_ invitation: String) -> NSImage? {
     }
     menuWindow = nil
     if model.shouldPopOut && !model.testMode {
+      model.trace("popover closed, popping out")
       popOut()
     } else {
       model.dismissed()
@@ -1120,6 +1348,7 @@ func makeCode(_ invitation: String) -> NSImage? {
     }
   }
   func popoverDidShow(_ notification: Notification) {
+    model.trace("popover shown")
     guard let window = pop.contentViewController?.view.window else { return }
     menuWindow = window
     // Keep this transient menu under its button and above the floating
@@ -1138,11 +1367,26 @@ func makeCode(_ invitation: String) -> NSImage? {
     if window.frame != target { window.setFrame(target, display: true) }
   }
   /// Lock, sleep, fast user switching: stop everything, including the trusted listener.
-  @objc func stopBrowser() {
+  @objc func willSleep() { stopEverything("sleep") }
+  @objc func resignedActive() { stopEverything("resign-active") }
+  @objc func screenLocked() { stopEverything("lock") }
+  private func stopEverything(_ reason: String) {
     model.cancelPermissionWait()
-    model.screenDidLock()
+    model.screenDidLock(reason)
     pop.performClose(nil)
     pairWindow?.close()
+  }
+  @objc func screensChanged() { model.displaysChanged() }
+  @objc func recheckMode() { model.recheckTrustedMode() }
+  /// A phone joined and the six digits are due: bring the app forward and make
+  /// the menu or the pop-out key, so typing lands in the field.
+  func focusCodeField() {
+    NSApp.activate()
+    if let pairWindow {
+      pairWindow.makeKeyAndOrderFront(nil)
+    } else if pop.isShown {
+      pop.contentViewController?.view.window?.makeKey()
+    }
   }
   static func sessionLocked() -> Bool { Model.systemSessionLocked() }
   /// Unlock, wake and switching back. Waking can leave the lock screen up, so ask the session.
@@ -1186,7 +1430,7 @@ func makeCode(_ invitation: String) -> NSImage? {
   func applicationShouldTerminate(_ s: NSApplication) -> NSApplication.TerminateReply {
     model.quit { NSApp.reply(toApplicationShouldTerminate: true) } ? .terminateLater : .terminateNow
   }
-  func applicationWillTerminate(_ n: Notification) { model.stop() }
+  func applicationWillTerminate(_ n: Notification) { model.stop("terminate") }
 }
 @main struct Main {
   @MainActor static func main() {
