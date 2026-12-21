@@ -830,3 +830,94 @@ test("route: nothing before approval or after close", async () => {
   await done.context.checkRoute()
   assert.equal(done.events.some(event => event.kind === "route"), false)
 })
+
+// WebKit hides the Mac's host address in getStats (empty or missing), but the same candidate is in the offer.
+function sdpWith(...lines) {
+  const section = ["m=application 9 UDP/DTLS/SCTP webrtc-datachannel", "c=IN IP4 0.0.0.0", ...lines].join("\r\n")
+  return ["v=0", "o=- 1 2 IN IP4 127.0.0.1", "s=-", "t=0 0", section, ""].join("\r\n")
+}
+const cand = (address, port = 54321, protocol = "udp", type = "host", foundation = 1) =>
+  `a=candidate:${foundation} 1 ${protocol} 2130706431 ${address} ${port} typ ${type}`
+
+async function routeWithOffer(remote, sdp) {
+  const session = await approved({})
+  try {
+    session.peer.remoteDescription = { type: "offer", sdp }
+    const value = await routeFor(session, pairStats(remote))
+    assert.equal(session.value("ended"), undefined)
+    assert.equal(JSON.stringify(session.events).includes("192.168"), false, "no address leaves the page")
+    assert.equal(JSON.stringify(session.events).includes("203.0.113"), false, "no address leaves the page")
+    return value
+  } finally {
+    session.context.close()
+  }
+}
+
+test("route: an empty host address is read from the offer, LAN is local", async () => {
+  const sdp = sdpWith(cand("192.168.1.20"))
+  for (const hidden of [{ address: "" }, { address: null }, {}, { address: undefined, ip: "" }]) {
+    const remote = { candidateType: "host", port: 54321, protocol: "udp", ...hidden }
+    assert.equal(await routeWithOffer(remote, sdp), "local", JSON.stringify(hidden))
+  }
+  const linkLocal = sdpWith(cand("fe80::1c2:3"))
+  assert.equal(await routeWithOffer({ candidateType: "host", address: "", port: 54321, protocol: "udp" }, linkLocal), "local")
+})
+
+test("route: an empty host address matching a Tailscale line is internet, a public line reports nothing", async () => {
+  const remote = { candidateType: "host", address: "", port: 54321, protocol: "udp" }
+  assert.equal(await routeWithOffer(remote, sdpWith(cand("100.101.102.103"))), "internet")
+  assert.equal(await routeWithOffer(remote, sdpWith(cand("203.0.113.7"))), undefined)
+})
+
+test("route: the same candidate in every m-section agrees; disagreeing lines report nothing", async () => {
+  const remote = { candidateType: "host", address: "", port: 54321, protocol: "udp" }
+  const twice = sdpWith(cand("192.168.1.20")) + sdpWith(cand("192.168.1.20"))
+  assert.equal(await routeWithOffer(remote, twice), "local")
+  assert.equal(await routeWithOffer(remote, sdpWith(cand("192.168.1.20"), cand("192.168.1.20", 54321, "udp", "host", 2))), "local")
+  assert.equal(await routeWithOffer(remote, sdpWith(cand("192.168.1.20"), cand("100.64.0.9", 54321, "udp", "host", 2))), undefined)
+  assert.equal(await routeWithOffer(remote, sdpWith(cand("192.168.1.20"), cand("203.0.113.7", 54321, "udp", "host", 2))), undefined)
+})
+
+test("route: no matching line reports nothing (other port, other protocol, other type)", async () => {
+  const remote = { candidateType: "host", address: "", port: 54321, protocol: "udp" }
+  assert.equal(await routeWithOffer(remote, sdpWith(cand("192.168.1.20", 54322))), undefined)
+  assert.equal(await routeWithOffer(remote, sdpWith(cand("192.168.1.20", 54321, "tcp"))), undefined)
+  assert.equal(await routeWithOffer(remote, sdpWith(cand("192.168.1.20", 54321, "udp", "srflx"))), undefined)
+  assert.equal(await routeWithOffer(remote, sdpWith()), undefined)
+  assert.equal(await routeWithOffer({ candidateType: "host", address: "" }, sdpWith(cand("192.168.1.20"))), undefined)
+})
+
+test("route: protocol is matched case-insensitively and the stats port may be a string", async () => {
+  const sdp = sdpWith(cand("10.0.0.5", 4000, "UDP"))
+  assert.equal(await routeWithOffer({ candidateType: "host", address: "", port: "4000", protocol: "udp" }, sdp), "local")
+})
+
+test("route: prflx is unknown unless its port and protocol match a host line in the offer", async () => {
+  const sdp = sdpWith(cand("192.168.1.20"))
+  assert.equal(await routeWithOffer({ candidateType: "prflx", address: "", port: 54321, protocol: "udp" }, sdp), "local")
+  assert.equal(await routeWithOffer({ candidateType: "prflx", address: "198.51.100.3", port: 54321, protocol: "udp" }, sdp), "local")
+  assert.equal(await routeWithOffer({ candidateType: "prflx", address: "", port: 1, protocol: "udp" }, sdp), undefined)
+  assert.equal(await routeWithOffer({ candidateType: "prflx", address: "192.168.1.20" }, sdpWith()), undefined)
+})
+
+test("route: an address in the stats still wins over the offer", async () => {
+  const sdp = sdpWith(cand("203.0.113.7"))
+  assert.equal(await routeWithOffer({ candidateType: "host", address: "192.168.1.20", port: 54321, protocol: "udp" }, sdp), "local")
+  assert.equal(await routeWithOffer({ candidateType: "srflx", address: "", port: 54321, protocol: "udp" }, sdp), "internet")
+})
+
+test("route: a malformed or missing offer never ends the session", async () => {
+  const remote = { candidateType: "host", address: "", port: 54321, protocol: "udp" }
+  for (const sdp of [undefined, null, 5, {}, "", "garbage", "a=candidate:", "a=candidate:1 1 udp", "a=candidate:1 1 udp x y z typ host",
+    "a=candidate:1 1 udp 1 192.168.1.2 notaport typ host", "a=candidate:1 1 udp 1 192.168.1.2 54321", "\u0000\u0001", "a=candidate:".repeat(5000)]) {
+    assert.equal(await routeWithOffer(remote, sdp), undefined, String(sdp).slice(0, 20))
+  }
+  const session = await approved({})
+  try {
+    Object.defineProperty(session.peer, "remoteDescription", { get() { throw new Error("no description") } })
+    assert.equal(await routeFor(session, pairStats(remote)), undefined)
+    assert.equal(session.value("ended"), undefined)
+  } finally {
+    session.context.close()
+  }
+})
