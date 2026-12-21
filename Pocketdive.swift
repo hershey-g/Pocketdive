@@ -364,9 +364,6 @@ struct Home: View {
             .foregroundStyle(.secondary)
           Text(trustedName).font(.title3.bold()).lineLimit(2).truncationMode(.tail)
             .fixedSize(horizontal: false, vertical: true)
-          if let trustedDetail {
-            Text(trustedDetail).font(.footnote).foregroundStyle(.secondary).lineLimit(2)
-          }
         }
         Spacer(minLength: 0)
         Menu {
@@ -375,6 +372,11 @@ struct Home: View {
           Image(systemName: "ellipsis").font(.system(size: 18, weight: .semibold)).foregroundStyle(.secondary)
             .frame(width: 44, height: 44).contentShape(.rect)
         }.accessibilityLabel("More options")
+      }
+      if let trustedDetail {
+        // Full width, under the header, so it does not wrap around the menu button.
+        Text(trustedDetail).font(.footnote).foregroundStyle(.secondary).lineLimit(2)
+          .frame(maxWidth: .infinity, alignment: .leading).padding(.top, -6)
       }
       Button { connectTrusted() } label: {
         HStack(spacing: 10) {
