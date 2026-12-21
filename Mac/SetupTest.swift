@@ -61,7 +61,7 @@ private func isClosed(_ pipe: Pipe) -> Bool {
 @MainActor extension Model {
   // Exercise the QR gate without asking macOS for a permission or making a room.
   func testSetup() -> Bool {
-    guard testMode, child == nil, testStopListening(), testRemotePair(), testTrust(), testTrustLifecycle(), testFollowups(), testPairCode() else { return false }
+    guard testMode, child == nil, testStopListening(), testRemotePair(), testTrust(), testTrustLifecycle(), testFollowups(), testPairCode(), testRemoteCode() else { return false }
     let sample = Model(defaults: testDefaults())
     sample.testMode = true
     sample.continueWithoutVoice()
@@ -1802,5 +1802,93 @@ private let followupOld = String(repeating: "C", count: 43)
       return true
     }
     return passed
+  }
+
+  /// Remote pairing with an entry phone: the code goes to a 0600 file next to the link, only in remote mode,
+  /// and is removed when the session starts, on stop, on a new QR, and when the phone is an old one.
+  fileprivate func testRemoteCode() -> Bool {
+    func bad(_ label: String) -> Bool { print("FAIL remote code: " + label); return false }
+    let dir = FileManager.default.temporaryDirectory.appendingPathComponent("pocketdive-remote-" + UUID().uuidString)
+    RemotePair.directoryOverride = dir
+    defer { RemotePair.directoryOverride = nil; try? FileManager.default.removeItem(at: dir) }
+    func mode(_ url: URL) -> Int? {
+      (try? FileManager.default.attributesOfItem(atPath: url.path))?[.posixPermissions] as? Int
+    }
+    func exists(_ url: URL) -> Bool { FileManager.default.fileExists(atPath: url.path) }
+    func contents(_ url: URL) -> String? { try? String(contentsOf: url, encoding: .utf8) }
+    let link = pocketdiveSite.absoluteString + "/#pocket=" + String(repeating: "E", count: 43)
+    var lines: [String] = []
+    func fresh(remote: Bool) -> (Model, Process)? {
+      let (m, _, _) = followupHarness()
+      m.traceSink = { lines.append($0) }
+      m.popoverOpen = !remote
+      m.remote = remote
+      m.startPocket()
+      guard m.pocket, let child = m.child else { return nil }
+      return (m, child)
+    }
+
+    // An entry phone, remote: the file is there before the link, 0600, and goes after the session starts.
+    guard let (m, child) = fresh(remote: true) else { return bad("start") }
+    m.event("code 730915")
+    guard contents(RemotePair.codeFile) == "730915\n", mode(RemotePair.codeFile) == 0o600, !exists(RemotePair.file)
+    else { return bad("code file before the link") }
+    m.event("pocket " + link)
+    guard exists(RemotePair.file), exists(RemotePair.codeFile) else { return bad("link and code together") }
+    m.event("pairing 1")
+    m.event("verify entry")
+    guard m.child === child, contents(RemotePair.codeFile) == "730915\n", !exists(RemotePair.file)
+    else { return bad("the code stays while the phone enters it, the link goes") }
+    m.event("session pocket")
+    guard m.connected, !exists(RemotePair.codeFile) else { return bad("session pocket must remove the code file") }
+    m.stop()
+
+    // A new QR replaces the code file; stop removes it.
+    guard let (n, _) = fresh(remote: true) else { return bad("start 2") }
+    n.event("code 111222")
+    n.event("pocket " + link)
+    n.event("code 333444")
+    guard contents(RemotePair.codeFile) == "333444\n", mode(RemotePair.codeFile) == 0o600 else { return bad("new code replaces the old") }
+    n.stop()
+    guard !exists(RemotePair.codeFile), !exists(RemotePair.file) else { return bad("stop must remove both files") }
+
+    // The helper exits mid pairing: the file goes with it.
+    guard let (e, p) = fresh(remote: true) else { return bad("start 3") }
+    e.event("code 555666")
+    e.event("pocket " + link)
+    e.event("verify entry")
+    e.helperExited(p)
+    guard !exists(RemotePair.codeFile) else { return bad("helper exit must remove the code file") }
+
+    // An old phone: the field replaces the code, so the file goes too.
+    guard let (o, _) = fresh(remote: true) else { return bad("start 4") }
+    o.event("code 777888")
+    o.event("pocket " + link)
+    o.event("verify phone")
+    guard !exists(RemotePair.codeFile) else { return bad("verify phone must remove the code file") }
+    o.stop()
+
+    // Not remote: no file is ever written.
+    guard let (l, _) = fresh(remote: false) else { return bad("start 5") }
+    l.event("code 222333")
+    l.event("pocket " + link)
+    guard !exists(RemotePair.codeFile), !exists(RemotePair.file) else { return bad("local pairing must not write remote files") }
+    // The person already read the code with the QR: `verify entry` never pops the menu open.
+    var popped = false
+    l.openPopover = { popped = true }
+    l.popoverOpen = false
+    l.event("verify entry")
+    guard !popped, l.codeEntry else { return bad("verify entry must not open the menu") }
+    guard PairCode.label(entry: false) == "Your iPhone will ask for this code.",
+      PairCode.label(entry: true) == "Enter this on your iPhone",
+      PairCode.legacyWarning == "Only type a code your own iPhone is showing."
+    else { return bad("copy") }
+    l.stop()
+
+    // Writing the code to the file never puts it in the trace.
+    for line in lines where line.contains("730915") || line.contains("333444") || line.contains("555666") {
+      return bad("the trace carries the code: \(line)")
+    }
+    return true
   }
 }

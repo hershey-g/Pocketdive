@@ -65,6 +65,19 @@ func makeCode(_ invitation: String) -> NSImage? {
   @Published var verifyingPhone = false
   @Published var phoneDigits = ""
   private var submitted = false
+  /// The six digits the helper minted for this pairing. Shown on the Mac only.
+  /// Never traced, logged, copied or put in a link.
+  @Published var pairCode: String?
+  /// New phones enter the code on their own side (`verify entry`).
+  @Published var codeEntry = false
+  var pairCodeText: String { PairCode.display(pairCode ?? "") }
+  var showsPairCode: Bool { pocket && !connected && !verifyingPhone && pairCode != nil }
+  /// The legacy field (old phones show the code, the person types it here).
+  var phoneField: String {
+    get { PairCode.field(phoneDigits) }
+    set { phoneDigits = PairCode.digits(newValue) }
+  }
+  func submitPhoneField() { if canApprove { approvePhone() } }
   @Published var recovering = false
   private var activeSession: NSObjectProtocol?
   @Published var privateMode = false
@@ -372,6 +385,8 @@ func makeCode(_ invitation: String) -> NSImage? {
     ended = false
     pocket = true
     verifyFailure = nil
+    pairCode = nil
+    codeEntry = false
     // A code pairing never waits for a display: fall back to the main one.
     var shown = displayList()
     if shown.isEmpty { shown = [CGMainDisplayID()] }
@@ -598,7 +613,7 @@ func makeCode(_ invitation: String) -> NSImage? {
       // The helper says why the check failed. Without a reason, the old generic notice.
       if !joined, let reason = verifyFailure {
         notice = reason.notice
-      } else if !joined && (submitted || verifyingPhone) {
+      } else if !joined && (submitted || verifyingPhone || codeEntry) {
         notice = VerifyFailure.generic
       }
       stop("helper-exit")
@@ -795,7 +810,7 @@ func makeCode(_ invitation: String) -> NSImage? {
   }
   func stop(_ reason: String = "unspecified") {
     trace("stop \(reason)")
-    if remote { remote = false; RemotePair.clear() }
+    if remote { remote = false; RemotePair.clear(); RemotePair.clearCode() }
     displayTask?.cancel()
     displayTask = nil
     verifyFailure = nil
@@ -807,6 +822,8 @@ func makeCode(_ invitation: String) -> NSImage? {
     verifyingPhone = false
     phoneDigits = ""
     submitted = false
+    pairCode = nil
+    codeEntry = false
     let graceful = (pocket || trustedListening) && connected
     pocket = false
     trustedListening = false
@@ -972,16 +989,34 @@ func makeCode(_ invitation: String) -> NSImage? {
         // A closed menu gets a fresh code when it next opens.
         self.codeExpired()
       }
+    case "code":
+      // Consumed here. The digits are never traced or logged.
+      guard pocket, value.utf8.count == 6, value.utf8.allSatisfy({ (48...57).contains($0) }) else { return }
+      pairCode = value
+      // Remote mode has nobody at the Mac: the digits go to a 0600 file next to the link. Never traced.
+      if remote { RemotePair.saveCode(value) }
     case "verify":
       // The helper says why the check failed just before it exits.
       if let reason = Model.verifyFailure(line) {
         if pocket { verifyFailure = reason }
         return
       }
-      guard pocket, !connected, !submitted, !verifyingPhone, value == "phone"
+      if value == "entry" {
+        // A new phone enters the code the Mac is showing. Nothing to type here.
+        guard pocket, !connected, !submitted, !verifyingPhone, !codeEntry
+        else { stop("unexpected-verify"); return }
+        qr = nil
+        pairing = true
+        codeEntry = true
+        if remote { RemotePair.clear() }
+        return
+      }
+      guard pocket, !connected, !submitted, !verifyingPhone, !codeEntry, value == "phone"
       else { stop("unexpected-verify"); return }
       qr = nil
       pairing = true
+      pairCode = nil
+      if remote { RemotePair.clearCode() }
       verifyingPhone = true
       if remote { RemotePair.clear() }
       // Bring the code field back if the menu was closed while the phone
@@ -1042,7 +1077,9 @@ func makeCode(_ invitation: String) -> NSImage? {
         // The headless listener never reports a code pairing or anything else.
         if trustedListening { stop("unexpected-session"); return }
         if pocket {
-          guard submitted, value == "pocket" else { stop("unexpected-session"); return }
+          guard submitted || codeEntry, value == "pocket" else { stop("unexpected-session"); return }
+          pairCode = nil
+          if remote { RemotePair.clearCode() }
           connected = true
           qr = nil
           pairing = false
