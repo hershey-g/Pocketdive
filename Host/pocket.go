@@ -193,10 +193,17 @@ func connectPocket(parent context.Context, room *pocketRoom, qr, secret string, 
 		if err != nil {
 			return err
 		}
-		if demo {
-			pc.OnICEConnectionStateChange(func(state webrtc.ICEConnectionState) { emit("ice", state.String()) })
-		}
+		pc.OnICEConnectionStateChange(func(state webrtc.ICEConnectionState) {
+			trace("ice %s", state.String())
+			if state == webrtc.ICEConnectionStateConnected {
+				traceSelectedPair(pc)
+			}
+			if demo {
+				emit("ice", state.String())
+			}
+		})
 		pc.OnConnectionStateChange(func(state webrtc.PeerConnectionState) {
+			trace("pc %s", state.String())
 			if demo {
 				emit("transport", state.String())
 			}
@@ -205,7 +212,9 @@ func connectPocket(parent context.Context, room *pocketRoom, qr, secret string, 
 			}
 		})
 		for _, dc := range []*webrtc.DataChannel{channel, pictures} {
+			label := dc.Label()
 			dc.OnOpen(func() {
+				trace("channel open %s", label)
 				select {
 				case ready <- struct{}{}:
 				case <-ctx.Done():
@@ -258,7 +267,8 @@ func connectPocket(parent context.Context, room *pocketRoom, qr, secret string, 
 		select {
 		case <-ready:
 		case <-pairing.Done():
-			trace("channels not open after %dms", time.Since(began).Milliseconds())
+			trace("channels not open after %dms ice=%s pc=%s dtls=%s", time.Since(began).Milliseconds(),
+				pc.ICEConnectionState().String(), pc.ConnectionState().String(), pc.SCTP().Transport().State().String())
 			return failed
 		}
 	}

@@ -41,6 +41,8 @@ func errKind(err error) string {
 		return "pairing-failed"
 	case errors.Is(err, signalUnavailable):
 		return "service-unavailable"
+	case errors.Is(err, errTurnWait):
+		return "turn-throttled"
 	case errors.Is(err, errTrustRevoked):
 		return "revoked"
 	case errors.Is(err, errTrustForgot):
