@@ -13,7 +13,11 @@ import os
 enum PairingTrace {
   static let logger = Logger(subsystem: "local.pocketdive.mac", category: "pairing")
   private static let keyLike = try! NSRegularExpression(pattern: "[A-Za-z0-9_+/=-]{32,}")
-  private static let digitRun = try! NSRegularExpression(pattern: "[0-9]{6,}")
+  /// A run of 6 or more digits could be a pairing code, so it is dropped. Two
+  /// shapes are allowed because the helper prints them itself: a duration right
+  /// before `ms` ("failed after 120001ms") and the value of `pid=`. The run is
+  /// possessive so a longer run cannot be split to sneak past the `ms` check.
+  private static let digitRun = try! NSRegularExpression(pattern: "(?<!pid=)(?<![0-9])[0-9]{6,}+(?!ms\\b)")
   /// Per-packet and per-frame lines: never traced, they would flood the log.
   static let noisyKinds: Set<String> = ["peak", "photo", "delay"]
   /// Kinds that repeat during a session. Logged at info level only.
