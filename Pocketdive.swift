@@ -155,7 +155,7 @@ struct Home: View {
         Text("Your iPhone will need a fresh QR and code to pair with it again.")
       }
       .task {
-        link.onConnectionLoss = { [weak lens] in lens?.stop() }
+        link.onConnectionLoss = { [weak lens = self.lens] in lens?.stop() }
         refreshTrusted()
         if phase == .active {
           restoreMenu()
@@ -621,11 +621,7 @@ struct Home: View {
         Text("Choose Main or Second to show it on glasses.")
           .font(.footnote).foregroundStyle(.secondary)
       } else if let snapshotAt {
-        TimelineView(.periodic(from: snapshotAt, by: 1)) { context in
-          let age = max(0, Int(context.date.timeIntervalSince(snapshotAt)))
-          Text(age >= 15 ? "Snapshot requested \(age)s ago · Stale" : "Snapshot requested \(age)s ago")
-            .font(.footnote).foregroundStyle(age >= 15 ? .orange : .secondary)
-        }
+        snapshotAge(since: snapshotAt)
       }
       if !lens.status.isEmpty {
         Text(lens.status).font(.footnote).foregroundStyle(.secondary)
@@ -633,6 +629,15 @@ struct Home: View {
     }
     .padding(.horizontal, 16).frame(maxWidth: 900).padding(.bottom, 8)
   }
+  private func snapshotAge(since time: Date) -> some View {
+    TimelineView(.periodic(from: time, by: 1)) { context in
+      let age = max(0, Int(context.date.timeIntervalSince(time)))
+      let stale = age >= 15
+      let message = "Snapshot requested \(age)s ago" + (stale ? " · Stale" : "")
+      Text(message).font(.footnote).foregroundStyle(stale ? Color.orange : Color.secondary)
+    }
+  }
+
 }
 
 @MainActor final class PrivateFraming {
