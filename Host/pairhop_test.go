@@ -112,6 +112,61 @@ func TestPairhopOptInConsentAndDisplayScope(t *testing.T) {
 	}
 }
 
+func TestPairhopAlternatingSoloFramesRetainMainControl(t *testing.T) {
+	p := newPairhop(true, false, func(string) {})
+	var pointer string
+	p.event = func(name string, value any) {
+		if name == "ph-pointer" {
+			pointer = value.(string)
+		}
+	}
+	p.activeDisplay = func(id uint32) bool { return id == 10 || id == 20 }
+	p.hello()
+	defer p.end()
+	now := time.Now()
+	checkTap := func(index int, id uint32) {
+		t.Helper()
+		pointer = ""
+		now = now.Add(time.Second)
+		p.command(fmt.Sprintf("tap %d 1 2", index), now)
+		want := ""
+		if id != 0 {
+			want = fmt.Sprintf("%d tap %d 1 2", p.id, id)
+		}
+		if pointer != want {
+			t.Fatalf("tap on %d emitted %q, want %q", index, pointer, want)
+		}
+	}
+	p.command("request second", now)
+	p.decision(p.id, "second", true, 20)
+	now = now.Add(time.Second)
+	p.command("request control", now)
+	p.decision(p.id, "control", true, 0)
+
+	p.setPrivateShared(false, int(secondDisplay), 20, 20)
+	checkTap(0, 0) // A secondary frame never creates a main target.
+	p.setPrivateShared(false, int(mainDisplay), 10, 20)
+	checkTap(1, 0) // Main still clears the previous secondary target.
+	p.setPrivateShared(false, int(secondDisplay), 20, 20)
+	checkTap(0, 10)
+	checkTap(1, 20)
+	for _, frame := range []struct {
+		watchOnly bool
+		actual    uint32
+		revision  uint64
+	}{
+		{false, 0, 20},  // Fallback.
+		{false, 20, 30}, // Superseded grant.
+		{false, 10, 20}, // Capture differs from the approved display.
+		{true, 20, 20},  // Combined comparison view.
+	} {
+		p.setPrivateShared(false, int(mainDisplay), 10, 20)
+		p.setPrivateShared(frame.watchOnly, int(secondDisplay), frame.actual, frame.revision)
+		checkTap(0, 0)
+		checkTap(1, 0)
+	}
+}
+
 func TestPairhopDemoAndWebRTCUseScopedCommands(t *testing.T) {
 	var events []string
 	p := newPairhop(false, true, func(string) {})

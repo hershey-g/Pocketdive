@@ -69,11 +69,27 @@ func (p *pairhopSession) end() {
 func (p *pairhopSession) setPrivateShared(watchOnly bool, display int, id uint32, revision uint64) {
 	p.mu.Lock()
 	defer p.mu.Unlock()
-	p.shared = nil
-	if watchOnly || id == 0 || (display == 1 && revision != uint64(p.secondID)) {
+	if watchOnly || id == 0 {
+		p.shared = nil
 		return
 	}
-	p.shared = map[int]uint32{display: id}
+	switch displayMode(display) {
+	case mainDisplay:
+		p.shared = map[int]uint32{display: id}
+	case secondDisplay:
+		if revision != uint64(p.secondID) || (p.secondID != 0 && id != p.secondID) {
+			p.shared = nil
+			return
+		}
+		// A viewer can fetch a solo secondary frame for a separate view-only window.
+		// Keep its existing main target unless that display is now the secondary.
+		if p.shared == nil || p.shared[int(mainDisplay)] == id {
+			p.shared = make(map[int]uint32)
+		}
+		p.shared[display] = id
+	default:
+		p.shared = nil
+	}
 }
 
 func (p *pairhopSession) markShared(display int, id uint32) {
