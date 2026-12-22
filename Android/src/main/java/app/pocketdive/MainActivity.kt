@@ -514,7 +514,7 @@ class MainActivity : ComponentActivity() {
                 controlGroup("View", "view-modes", listOf(cinema, glance)),
                 controlGroup("Zoom", "zoom-controls", listOf(zoomOut, fit, zoomIn)),
             )
-            val wide = resources.configuration.screenWidthDp >= 680 && resources.configuration.fontScale <= 1.3f
+            val wide = displayConfiguration.screenWidthDp >= 680 && displayConfiguration.fontScale <= 1.3f
             val content = panel().apply {
                 setPadding(dp(12), dp(8), dp(12), dp(12))
                 addView(panel(true).apply {
@@ -537,7 +537,7 @@ class MainActivity : ComponentActivity() {
                     controlGroups.forEach { addView(it, -1, -2) }
                 }
             }
-            val maxToolsHeight = dp((resources.configuration.screenHeightDp - 152).coerceAtLeast(96))
+            val maxToolsHeight = dp((displayConfiguration.screenHeightDp - 152).coerceAtLeast(96))
             touchingTools = false
             tools = object : ScrollView(this) {
                 override fun dispatchTouchEvent(event: MotionEvent): Boolean {
@@ -728,14 +728,12 @@ class MainActivity : ComponentActivity() {
 
     override fun onConfigurationChanged(newConfig: Configuration) {
         super.onConfigurationChanged(newConfig)
-        if (displayConfiguration.densityDpi != newConfig.densityDpi ||
+        val redraw = displayConfiguration.densityDpi != newConfig.densityDpi ||
             displayConfiguration.fontScale != newConfig.fontScale ||
             displayConfiguration.screenWidthDp != newConfig.screenWidthDp ||
             displayConfiguration.screenHeightDp != newConfig.screenHeightDp
-        ) {
-            redrawLiveViewer?.invoke()
-        }
         displayConfiguration.setTo(newConfig)
+        if (redraw) redrawLiveViewer?.invoke()
     }
 
     override fun onTopResumedActivityChanged(isTopResumedActivity: Boolean) {
