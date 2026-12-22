@@ -59,8 +59,11 @@ func welcomeInfo(count int, driver, sync, canDetail bool, resume, trust string) 
 
 // welcomeInfoNamed adds this Mac's display name (only when asked to, see servePocket). The name
 // is never read back for any decision.
-func welcomeInfoNamed(count int, driver, sync, canDetail bool, resume, trust, name string) []byte {
+func welcomeInfoNamed(count int, driver, sync, canDetail bool, resume, trust, name string, pairhop ...bool) []byte {
 	info := map[string]any{"type": "welcome", "count": count, "voice": driver, "micMeter": driver, "resume": resume, "rejoin": true, "sync": sync, "zoomDetail": canDetail}
+	if len(pairhop) == 1 && pairhop[0] {
+		info["pairhop"] = 1
+	}
 	if trust != "" {
 		info["trust"] = trust
 	}
@@ -373,6 +376,9 @@ func watchPanelTrusted(parent io.Reader, voice *pocketVoice, approvals chan<- st
 		in := bufio.NewScanner(parent)
 		for in.Scan() {
 			line := in.Text()
+			if acceptPairhopDecision(line) {
+				continue
+			}
 			if digits, ok := strings.CutPrefix(line, "allow "); ok {
 				// Never retain an approval for a future attempt.
 				select {

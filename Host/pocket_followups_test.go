@@ -303,9 +303,15 @@ func (b *syncBuffer) String() string {
 // captureTrace routes the helper's trace lines into a buffer for the rest of the test.
 func captureTrace(t *testing.T) *syncBuffer {
 	sink := &syncBuffer{}
+	traceMu.Lock()
 	saved := traceOut
 	traceOut = sink
-	t.Cleanup(func() { traceOut = saved })
+	traceMu.Unlock()
+	t.Cleanup(func() {
+		traceMu.Lock()
+		traceOut = saved
+		traceMu.Unlock()
+	})
 	return sink
 }
 
@@ -423,6 +429,7 @@ type fakePhone struct {
 // data channels, and sends "ready" no earlier than readyAt.
 func startFakePhone(t *testing.T, ctx context.Context, origin string, key []byte, readyAt time.Time, repeats ...bool) *fakePhone {
 	phone := &fakePhone{messages: make(chan string, 64)}
+	device := fakePhoneDevice
 	room := roomForKey(origin, key)
 	pc, err := webrtc.NewPeerConnection(webrtc.Configuration{})
 	if err != nil {
@@ -473,7 +480,7 @@ func startFakePhone(t *testing.T, ctx context.Context, origin string, key []byte
 			return
 		}
 		<-gathered
-		sealed, _ := room.seal("answer", pocketAnswer{Nonce: hex.EncodeToString(nonce), Answer: *pc.LocalDescription(), Native: true, Repeats: len(repeats) > 0 && repeats[0], Device: fakePhoneDevice})
+		sealed, _ := room.seal("answer", pocketAnswer{Nonce: hex.EncodeToString(nonce), Answer: *pc.LocalDescription(), Native: true, Repeats: len(repeats) > 0 && repeats[0], Device: device})
 		if _, err := room.api(ctx, "send", "answer", sealed); err != nil {
 			return
 		}
@@ -728,9 +735,11 @@ func captureEmitted(t *testing.T, fn func()) []string {
 		t.Fatal(err)
 	}
 	os.Stdout, panel = f, true
+	defer func() {
+		os.Stdout, panel = old, oldPanel
+		_ = f.Close()
+	}()
 	fn()
-	os.Stdout, panel = old, oldPanel
-	_ = f.Close()
 	data, _ := os.ReadFile(f.Name())
 	var lines []string
 	for _, line := range strings.Split(string(data), "\n") {

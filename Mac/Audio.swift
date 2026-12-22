@@ -24,8 +24,9 @@ enum Inputs {
     guard AudioObjectGetPropertyData(system, &a, 0, nil, &n, &ids) == noErr else { return [] }
     return ids
   }
+  static let cableName = "BlackHole 2ch"
   static var cable: AudioDeviceID? {
-    devices.first { string($0, kAudioObjectPropertyName) == "BlackHole 2ch" }
+    devices.first { string($0, kAudioObjectPropertyName) == cableName }
   }
   static var current: AudioDeviceID {
     var a = property(kAudioHardwarePropertyDefaultInputDevice)
@@ -45,8 +46,15 @@ enum Inputs {
   /// Pocketdive claimed the cable and it really is the Mac's input right now. Only then may a
   /// stop press Mute in Skydive: a leftover claim never touches a Skydive on the person's own mic.
   static var holdsCable: Bool {
-    guard claimed, let cable else { return false }
-    return current == cable
+    let active = current
+    return claimed && active != 0 && (string(active, kAudioObjectPropertyName) == cableName || active == cable)
+  }
+  /// A failed read cannot prove the user picked another input.
+  static var needsMuteConfirmation: Bool {
+    guard claimed else { return false }
+    let active = current
+    guard active != 0, let name = string(active, kAudioObjectPropertyName), !name.isEmpty else { return true }
+    return name == cableName
   }
   static func transport(_ id: AudioDeviceID) -> UInt32? {
     var a = property(kAudioDevicePropertyTransportType)
@@ -85,14 +93,18 @@ enum Inputs {
     return false
   }
   @discardableResult static func restore() -> InputRestore.Outcome {
+    let active = current
+    let name = active == 0 ? nil : string(active, kAudioObjectPropertyName)
+    let target = name == cableName ? active : cable
     let outcome = InputRestore.decide(
-      saved: UserDefaults.standard.string(forKey: saved), current: current, cable: cable,
-      devices: inputDevices)
+      saved: UserDefaults.standard.string(forKey: saved), current: active, cable: target,
+      currentIsKnownOther: name.map { !$0.isEmpty && $0 != cableName } ?? false, devices: inputDevices)
     switch outcome {
     case .nothing, .keptChoice:
       UserDefaults.standard.removeObject(forKey: saved)
     case .saved(let id), .builtIn(let id):
-      guard select(id) else { return .unavailable }
+      // Recheck the selected input after discovery, in case the user changed it meanwhile.
+      guard current == active, select(id), current == id else { return .unavailable }
       UserDefaults.standard.removeObject(forKey: saved)
     case .unavailable:
       break

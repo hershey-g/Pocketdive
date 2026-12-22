@@ -1,11 +1,28 @@
 <plist version="1.0"><dict>
 <key>CFBundleIdentifier</key><string>$(PRODUCT_BUNDLE_IDENTIFIER)</string>
-<key>CFBundleExecutable</key><string>Pocketdive</string>
-<key>CFBundleDisplayName</key><string>Pocketdive</string>
+<key>CFBundleExecutable</key><string>$(EXECUTABLE_NAME)</string>
+<key>CFBundleDisplayName</key><string>Pairhop</string>
 <key>CFBundleName</key><string>Pocketdive</string>
-<key>CFBundleShortVersionString</key><string>0.4.0</string>
+<key>CFBundleShortVersionString</key><string>$(MARKETING_VERSION)</string>
 <key>UISupportedInterfaceOrientations</key><array><string>UIInterfaceOrientationPortrait</string></array>
-<key>CFBundleVersion</key><string>12</string>
+<key>CFBundleURLTypes</key>
+<array><dict>
+<key>CFBundleTypeRole</key><string>Editor</string>
+<key>CFBundleURLName</key><string>$(PRODUCT_BUNDLE_IDENTIFIER)</string>
+<key>CFBundleURLSchemes</key><array><string>$(META_CALLBACK_SCHEME)</string></array>
+</dict></array>
+<key>MWDAT</key><dict>
+<key>AppLinkURLScheme</key><string>$(META_CALLBACK_SCHEME)://</string>
+<key>MetaAppID</key><string>$(META_APP_ID)</string>
+<key>ClientToken</key><string>$(CLIENT_TOKEN)</string>
+<key>TeamID</key><string>$(META_TEAM_ID)</string>
+<key>Analytics</key><dict><key>OptOut</key><true/></dict>
+</dict>
+<key>UIBackgroundModes</key><array>
+<string>bluetooth-central</string>
+</array>
+<key>NSBluetoothAlwaysUsageDescription</key><string>Connect to your Meta glasses when you choose Connect.</string>
+<key>CFBundleVersion</key><string>$(CURRENT_PROJECT_VERSION)</string>
 <key>PocketdiveSite</key><string>https://pocketdive.hersheyg.app</string>
 <key>CFBundlePackageType</key><string>APPL</string>
 <key>NSCameraUsageDescription</key><string>Scan your computer’s pairing code, or share what you point at with Skydive on your Mac when you tap Camera.</string>

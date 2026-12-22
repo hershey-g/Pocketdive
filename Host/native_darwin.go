@@ -8,7 +8,8 @@ package main
 #include <stdlib.h>
 #include <stdbool.h>
 void *grab(int *, unsigned int, int, int);
-void *grabPrivate(int *, int *, int, _Bool, _Bool);
+void *grabPrivate(int *, int *, int, _Bool, _Bool, unsigned int, unsigned int *);
+int activePairhopDisplay(unsigned int);
 int cableAvailableNative(void);
 int audio(void*,int);
 void silence(void);
@@ -39,13 +40,19 @@ func grabDisplay(id uint32, detail C.int) []byte {
 }
 func capturePrivateFrame(request frameRequest, allowSecond bool) ([]byte, int) {
 	var n, displayCount C.int
-	p := C.grabPrivate(&n, &displayCount, C.int(request.mode), C.bool(request.detail), C.bool(allowSecond))
+	var actualDisplay C.uint
+	p := C.grabPrivate(&n, &displayCount, C.int(request.mode), C.bool(request.detail), C.bool(allowSecond), C.uint(request.exactSecond), &actualDisplay)
+	if request.actualDisplay != nil {
+		*request.actualDisplay = uint32(actualDisplay)
+	}
 	if p == nil {
 		return nil, int(displayCount)
 	}
 	defer C.free(p)
 	return C.GoBytes(p, n), int(displayCount)
 }
+func pairhopDisplayActive(id uint32) bool { return C.activePairhopDisplay(C.uint(id)) != 0 }
+
 func play(b []byte) bool { return C.audio(unsafe.Pointer(&b[0]), C.int(len(b))) != 0 }
 func stopAudio()         { C.silence() }
 

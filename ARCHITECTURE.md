@@ -74,7 +74,7 @@ For each active turn, the Mac sends peak levels from buffers submitted to the vi
 
 **Mute** and **Stop listening** stop browser capture and send a numbered stop request. The helper stops playback first. A retry can check Skydive while the phone remains muted. Only voice-enabled sessions that have sent audio can initiate the Mac check. The Mac cancels pending startup, presses only a known mute or cancel control and checks for a stable muted state. It defers switching back to the physical input if it cannot confirm. In that case, check Skydive and retry. The phone ignores stale results and displays a warning on timeout. These checks read the launcher controls and do not inspect speech or stop a running task.
 
-Touch gestures only affect the phone view. All hosts reject or ignore remote keyboard and pointer operations. Skydive can act on voice. Mac audio is not streamed back to the phone.
+Browser gestures affect the local view. Hosts reject or ignore legacy keyboard and pointer operations. Native viewers negotiate PH1 and request per-session Mac approval for taps, completed drags and scrolls. On private sessions, the Mac also approves requests to share an existing or temporary additional display. Skydive can act on voice. Mac audio is not streamed back to the phone.
 
 ## Away from home
 

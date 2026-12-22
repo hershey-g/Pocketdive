@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: GPL-3.0-only
 import AppKit
+import ApplicationServices
 import CoreImage
 import Darwin
 import ServiceManagement
@@ -157,12 +158,23 @@ func makeCode(_ invitation: String) -> NSImage? {
   @Published var address = privateAddress() ?? "No private network"
   @Published var peer = Host.current().localizedName ?? "This Mac"
   private var privatePeerAddress: String?
+  @Published private(set) var pairhopConsent: PairhopPermission?
+  @Published private(set) var pairhopControlActive = false
+  private var pairhopSession: UInt64?
+  private var pairhopLastSession: UInt64 = 0
+  private var pairhopSharedDisplay: CGDirectDisplayID?
+  private var pairhopVirtualDisplay: PairhopVirtualDisplay?
+  // The self-test checks pointer dispatch without posting any desktop events.
+  var testPairhopPointer: ((PairhopPointer) -> Void)?
   private var privateXrClient: String?
-  var auraActive: Bool {
-    running && connected && !browser && !pocket && !trustedListening
-      && privatePeerAddress != nil && privateXrClient == "aura"
+  var glassesMode: GlassesStatus.Mode? {
+    guard running, connected, !browser, !pocket, !trustedListening,
+      privatePeerAddress != nil, let privateXrClient else { return nil }
+    return GlassesStatus.Mode(rawValue: privateXrClient)
   }
+  var auraActive: Bool { glassesMode == .aura }
   @Published var notice = ""
+  @Published var micRecoveryNotice: String?
   @Published var driver = Inputs.cable != nil
   @Published var login = SMAppService.mainApp.status == .enabled
   @Published var qr: NSImage? {
@@ -197,6 +209,7 @@ func makeCode(_ invitation: String) -> NSImage? {
     if pocket { return connected ? "iPhone connected" : "Pair iPhone" }
     if trustedListening { return connected ? "iPhone connected" : "Ready for your iPhone" }
     if browser { return connected ? "Browser connected" : "Connecting" }
+    if glassesMode == .meta { return GlassesStatus.Mode.meta.title }
     return running ? (connected ? "Connected" : "Sharing") : "Off"
   }
   var child: Process?
@@ -551,6 +564,7 @@ func makeCode(_ invitation: String) -> NSImage? {
     // A code pairing never waits for a display: fall back to the main one.
     var shown = displayList()
     if shown.isEmpty { shown = [CGMainDisplayID()] }
+    launchedDisplays = shown
     let flags = ["-panel", "-pocket", "-displays", shown.map { String($0) }.joined(separator: ",")]
     let sync = autoListen && !viewOnly ? ["-sync-voice"] : []
     // A fresh candidate T goes to the helper on stdin. It becomes the trusted
@@ -942,11 +956,11 @@ func makeCode(_ invitation: String) -> NSImage? {
     stopRequest = nil
     if automatic {
       if !mic.activate() { notice = "Couldn’t switch to the device microphone. Check voice setup and try again." }
-    } else if mic.holdsCable() {
+    } else if mic.needsMuteConfirmation() {
       // Phone voice is live but the Mac input is the phone cable and "use the phone" is off:
       // the Mac mic comes back only once Skydive is confirmed not listening, as after End.
       listening.trace = { [weak self] in self?.trace($0) }
-      listening.finish(force: true) { [weak self] confirmed in
+      listening.finish(force: true, mayPress: { [weak self] in self?.mic.holdsCable() == true }) { [weak self] confirmed in
         guard let self, !automatic else { return }
         afterStop(confirmed)
       }
@@ -960,14 +974,17 @@ func makeCode(_ invitation: String) -> NSImage? {
   }
   /// Do not expose the physical Mac mic to a listener that may still be on.
   private func afterStop(_ confirmed: Bool) {
-    if confirmed { releaseInput() } else if !quitting && mic.holdsCable() { watchRelease() }
+    if confirmed { releaseInput() } else if !quitting && mic.needsMuteConfirmation() { watchRelease() }
   }
   private func finishListening() {
     guard micGlue else { return }
     listening.trace = { [weak self] in self?.trace($0) }
     // Phone voice was the Mac's mic: stop Skydive however it was started. A leftover claim with
     // another input selected is not that: it never presses Mute in a Skydive on the person's own mic.
-    listening.finish(force: stopRequest != nil || quitting || mic.holdsCable()) { [weak self] confirmed in
+    let explicitStop = stopRequest != nil || quitting
+    listening.finish(force: explicitStop || mic.needsMuteConfirmation(), mayPress: { [weak self] in
+      explicitStop || self?.mic.holdsCable() == true
+    }) { [weak self] confirmed in
       guard let self, !voice else { return }
       afterStop(confirmed)
       if let id = stopRequest {
@@ -975,6 +992,11 @@ func makeCode(_ invitation: String) -> NSImage? {
         feedback((confirmed ? "stopped " : "unknown ") + id)
       }
     }
+  }
+  func retryMicrophoneRelease() {
+    guard !voice, mic.claimed() else { return }
+    restoreRetry.cancel()
+    finishListening()
   }
   private var quitting = false, quitWaiting = false
   /// Quit stops phone audio at once, then waits for Skydive to confirm it is
@@ -1001,6 +1023,7 @@ func makeCode(_ invitation: String) -> NSImage? {
   /// Put the old input back on launch once Skydive is confirmed not capturing.
   static func recoverInput() { releaseAtLaunch() }
   func clearSession() {
+    clearPairhop()
     stopRequest = nil
     if let activeSession { ProcessInfo.processInfo.endActivity(activeSession) }
     activeSession = nil
@@ -1123,6 +1146,7 @@ func makeCode(_ invitation: String) -> NSImage? {
     launch(flags + (shareSecondDisplay ? ["-second-display"] : []))
   }
   private func launch(_ arguments: [String], key: String? = nil) {
+    pairhopLastSession = 0
     let mode = arguments.contains("-trusted") ? "trusted" : arguments.contains("-pocket") ? "pocket"
       : arguments.contains("-web-voice") ? "browser" : "remote"
     var count = 0
@@ -1193,7 +1217,7 @@ func makeCode(_ invitation: String) -> NSImage? {
           }
         }
       }
-    } catch { stop("launch-failed"); notice = "The host helper couldn’t start. Reinstall Pocketdive." }
+    } catch { stop("launch-failed"); notice = "The host helper couldn’t start. Reinstall Pairhop." }
   }
   func take(_ line: String, from process: Process) -> Bool {
     guard child === process else {
@@ -1218,7 +1242,158 @@ func makeCode(_ invitation: String) -> NSImage? {
     guard let reason = line.hasPrefix("verify failed ") ? String(line.dropFirst(14)) : nil else { return nil }
     return VerifyFailure(rawValue: reason)
   }
+  private var pairhopViewerConnected: Bool {
+    connected && !browser && !recovering && !quitting && !isLockedNow &&
+      (pocket || trustedListening || (running && privatePeerAddress != nil))
+  }
+  private var privatePairhopViewer: Bool { running && !browser && !pocket && !trustedListening }
+  private var pairhopActiveDisplays: [CGDirectDisplayID] {
+    (displayProvider ?? currentDisplayIDs)()
+  }
+  private var pairhopMainDisplay: CGDirectDisplayID {
+    testMode ? (pairhopActiveDisplays.first ?? 0) : CGMainDisplayID()
+  }
+  private var firstExtendedDisplay: CGDirectDisplayID? {
+    Self.firstExtendedDisplay(in: pairhopActiveDisplays, main: pairhopMainDisplay,
+      excluding: pairhopVirtualDisplay?.displayID) {
+      !testMode && CGDisplayMirrorsDisplay($0) != kCGNullDirectDisplay
+    }
+  }
+  static func firstExtendedDisplay(in displays: [CGDirectDisplayID], main: CGDirectDisplayID,
+                                   excluding virtual: CGDirectDisplayID?,
+                                   isMirrored: (CGDirectDisplayID) -> Bool) -> CGDirectDisplayID? {
+    displays.first { $0 != main && $0 != virtual && !isMirrored($0) }
+  }
+  private var canPostPairhopPointer: Bool {
+    testMode ? testPairhopPointer != nil : AXIsProcessTrusted() && CGPreflightScreenCaptureAccess()
+  }
+  private func sendPairhopDecision(_ session: UInt64, _ kind: PairhopPermission, allow: Bool,
+                                   display: CGDirectDisplayID? = nil) -> Bool {
+    let suffix = display.map { " " + String($0) } ?? ""
+    return send(Data("ph-decision \(session) \(kind.rawValue) \(allow ? 1 : 0)\(suffix)\n".utf8))
+  }
+
+  private func clearPairhop() {
+    pairhopSession = nil
+    pairhopConsent = nil
+    pairhopControlActive = false
+    pairhopSharedDisplay = nil
+    pairhopVirtualDisplay?.close()
+    pairhopVirtualDisplay = nil
+  }
+
+  func revokePairhopControl() {
+    guard pairhopControlActive, let session = pairhopSession else { return }
+    pairhopControlActive = false
+    _ = sendPairhopDecision(session, .control, allow: false)
+    updateIcon?()
+  }
+
+  func decidePairhop(_ allow: Bool) {
+    guard testMode || PairhopPointer.localConsentEvent else { return }
+    guard let kind = pairhopConsent, let session = pairhopSession else { return }
+    pairhopConsent = nil
+    guard allow, pairhopViewerConnected else {
+      _ = sendPairhopDecision(session, kind, allow: false)
+      return
+    }
+    switch kind {
+    case .control:
+      guard canPostPairhopPointer else {
+        _ = sendPairhopDecision(session, .control, allow: false)
+        notice = "Allow Screen Recording and Accessibility on this Mac before approving control."
+        return
+      }
+      pairhopControlActive = sendPairhopDecision(session, .control, allow: true) && pairhopSession == session
+      updateIcon?()
+    case .second:
+      guard privatePairhopViewer, let display = firstExtendedDisplay else {
+        _ = sendPairhopDecision(session, .second, allow: false)
+        notice = "No extended display is available."
+        return
+      }
+      if sendPairhopDecision(session, .second, allow: true, display: display) {
+        pairhopSharedDisplay = display
+        pairhopVirtualDisplay?.close()
+        pairhopVirtualDisplay = nil
+      }
+    case .virtual:
+      guard privatePairhopViewer, !testMode, PairhopVirtualDisplay.isSupported else {
+        _ = sendPairhopDecision(session, .virtual, allow: false)
+        notice = "Virtual displays are unavailable on this Mac."
+        return
+      }
+      do {
+        let display = try pairhopVirtualDisplay ?? PairhopVirtualDisplay()
+        if sendPairhopDecision(session, .virtual, allow: true, display: display.displayID) {
+          pairhopVirtualDisplay = display
+          pairhopSharedDisplay = display.displayID
+        }
+      } catch {
+        _ = sendPairhopDecision(session, .virtual, allow: false)
+        notice = "Couldn’t add a virtual display."
+      }
+    }
+  }
+
+  private func pairhopEvent(_ line: String) {
+    guard line.utf8.count <= 140 else { return }
+    let words = line.split(separator: " ", omittingEmptySubsequences: false)
+    guard words.count >= 2, let session = UInt64(words[1]), session > 0,
+      String(session) == words[1] else { return }
+    if words.count == 2 && words[0] == "ph-start" {
+      guard pairhopViewerConnected, pairhopSession == nil, session > pairhopLastSession else { return }
+      pairhopSession = session
+      pairhopLastSession = session
+      return
+    }
+    guard pairhopSession == session else { return }
+    if words.count == 2 && words[0] == "ph-end" {
+      clearPairhop()
+      updateIcon?()
+      return
+    }
+    guard pairhopViewerConnected else { return }
+    switch words[0] {
+    case "ph-request":
+      guard words.count == 3, let kind = PairhopPermission(rawValue: String(words[2])) else { return }
+      if pairhopConsent != nil {
+        if pairhopConsent != kind { _ = sendPairhopDecision(session, kind, allow: false) }
+        return
+      }
+      if kind != .control && !privatePairhopViewer {
+        _ = sendPairhopDecision(session, kind, allow: false)
+        return
+      }
+      revokePairhopControl()
+      guard pairhopSession == session else { return }
+      pairhopConsent = kind
+      showSetup?()
+    case "ph-release":
+      guard words.count == 3, words[2] == "control" else { return }
+      if pairhopConsent == .control { pairhopConsent = nil }
+      let hadControl = pairhopControlActive
+      pairhopControlActive = false
+      if hadControl { updateIcon?() }
+    case "ph-pointer":
+      guard pairhopControlActive, pairhopConsent == nil, canPostPairhopPointer,
+        let pointer = PairhopPointer.parse(words.dropFirst(2)), pairhopActiveDisplays.contains(pointer.display)
+      else { return }
+      if privatePairhopViewer {
+        let secondary = pairhopSharedDisplay ?? (shareSecondDisplay ? firstExtendedDisplay : nil)
+        guard pointer.display == pairhopMainDisplay || pointer.display == secondary else { return }
+      } else if !launchedDisplays.contains(pointer.display) { return }
+      if testMode { testPairhopPointer?(pointer) }
+      else { pointer.post() }
+    default: return
+    }
+  }
+
   func event(_ line: String) {
+    if line.hasPrefix("ph-") {
+      pairhopEvent(line)
+      return
+    }
     let kind = PairingTrace.lineKind(line)
     if !PairingTrace.noisyKinds.contains(kind) {
       let word = String(kind.split(separator: " ").first ?? "")
@@ -1233,7 +1408,7 @@ func makeCode(_ invitation: String) -> NSImage? {
       // A mismatched helper must never send the phone to a different website.
       guard value.hasPrefix(pocketdiveSite.absoluteString + "/#pocket="), let code = makeCode(value) else {
         stop("bad-link")
-        notice = "Couldn’t create a Pocketdive code. Reopen the app and try again."
+        notice = "Couldn’t create a Pairhop code. Reopen the app and try again."
         return
       }
       qr = code
@@ -1333,12 +1508,14 @@ func makeCode(_ invitation: String) -> NSImage? {
       guard running, connected, !browser, !pocket, !trustedListening, let privatePeerAddress else { return }
       let device: String
       switch value {
-      case "aura": device = "XREAL Aura"
-      case "android": device = "Android"
+      case "aura": device = "Pairhop XR · XREAL Aura"
+      case "android": device = "Pairhop XR · Android"
+      case "ios": device = "iPhone"
+      case "meta": device = "iPhone · Meta glasses"
       default: return
       }
       privateXrClient = value
-      peer = "Pairhop XR · " + device + " · " + privatePeerAddress
+      peer = device + " · " + privatePeerAddress
       updateIcon?()
     case "session":
       if value == "-" {
@@ -1566,7 +1743,7 @@ func makeCode(_ invitation: String) -> NSImage? {
   private var menuArea = CGRect.zero
   private var fitting = false
   private var modeTimer: Timer?
-  private let auraStatus = AuraStatus()
+  private let glassesStatus = GlassesStatus()
   func applicationDidFinishLaunching(_ n: Notification) {
     model.testMode = CommandLine.arguments.contains("--self-test")
     if model.testMode {
@@ -1755,7 +1932,7 @@ func makeCode(_ invitation: String) -> NSImage? {
   }
   @objc func screensChanged() {
     model.displaysChanged()
-    auraStatus.update(visible: model.auraActive)
+    glassesStatus.update(mode: model.glassesMode)
   }
   @objc func recheckMode() { model.recheckTrustedMode() }
   /// A phone joined and the six digits are due: bring the app forward and make
@@ -1782,10 +1959,10 @@ func makeCode(_ invitation: String) -> NSImage? {
     }
   }
   func icon() {
-    let badge = model.voice ? "mic.fill" : model.connected ? "iphone.gen3" : model.running ? "display" : nil
+    let badge = model.pairhopControlActive ? "cursorarrow" : model.voice ? "mic.fill" : model.connected ? "iphone.gen3" : model.running ? "display" : nil
     item.button?.image = MenuMark.image(status: badge)
-    item.button?.toolTip = "Pocketdive · " + model.status
-    auraStatus.update(visible: model.auraActive)
+    item.button?.toolTip = "Pairhop · " + model.status
+    glassesStatus.update(mode: model.glassesMode)
   }
   @objc func toggle() {
     if pairWindow != nil {

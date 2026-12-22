@@ -3,6 +3,7 @@
 package main
 
 import (
+	"bufio"
 	"bytes"
 	"context"
 	"crypto/ecdsa"
@@ -22,7 +23,6 @@ import (
 	"image"
 	"image/color"
 	"image/jpeg"
-	"io"
 	"log"
 	"math/big"
 	"net"
@@ -44,10 +44,11 @@ type Identity struct {
 	Token     string
 }
 type Event struct {
-	Op   string
-	X, Y float64
-	Text string
-	XR   string `json:"xr,omitempty"`
+	Op      string
+	X, Y    float64
+	Text    string
+	XR      string `json:"xr,omitempty"`
+	Pairhop int    `json:"pairhop,omitempty"`
 }
 type Host struct {
 	token         string
@@ -162,7 +163,13 @@ func main() {
 	}
 	if panel {
 		// The app owns this helper. Exit if its control pipe disappears.
-		go func() { io.Copy(io.Discard, os.Stdin); os.Exit(0) }()
+		go func() {
+			in := bufio.NewScanner(os.Stdin)
+			for in.Scan() {
+				acceptPairhopDecision(in.Text())
+			}
+			os.Exit(0)
+		}()
 	}
 	if *demo {
 		*address = "127.0.0.1"
@@ -223,9 +230,11 @@ const (
 )
 
 type frameRequest struct {
-	mode   displayMode
-	detail bool
-	xr     bool
+	mode          displayMode
+	detail        bool
+	xr            bool
+	exactSecond   uint32
+	actualDisplay *uint32
 }
 
 func (h *Host) allowsSecondDisplay() bool {
@@ -233,11 +242,11 @@ func (h *Host) allowsSecondDisplay() bool {
 }
 
 func (h *Host) captureFrame(request frameRequest, grabPrivate func(frameRequest, bool) ([]byte, int)) ([]byte, int) {
-	allowSecond := h.allowsSecondDisplay()
+	allowSecond := h.allowsSecondDisplay() || request.exactSecond != 0
 	if h.demo {
 		return demoFrame(request, allowSecond)
 	}
-	if !request.xr && !request.detail && (request.mode == mainDisplay || !allowSecond) {
+	if request.actualDisplay == nil && !request.xr && !request.detail && (request.mode == mainDisplay || !allowSecond) {
 		return capture(), 1
 	}
 	return grabPrivate(request, allowSecond)
@@ -347,10 +356,18 @@ func (h *Host) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	}
 	// Keep screen capture off the microphone path.
 	frames := make(chan frameRequest, 1)
-	notices := make(chan string, 1)
+	notices := make(chan string, 8)
 	done := make(chan struct{})
 	joined := make(chan struct{})
 	defer func() { close(done); c.Close(); <-joined }()
+	ph := newPairhop(true, h.demo, func(reply string) {
+		select {
+		case notices <- reply:
+		default:
+			_ = c.Close()
+		}
+	})
+	defer ph.end()
 	go func() {
 		defer close(joined)
 		var next, ping time.Time
@@ -381,7 +398,23 @@ func (h *Host) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 						return
 					}
 				}
+				var actualDisplay uint32
+				target, supportsPointer := ph.target()
+				request.exactSecond = target
+				if supportsPointer && !h.demo {
+					request.actualDisplay = &actualDisplay
+				}
 				b, displayCount := h.captureFrame(request, capturePrivateFrame)
+				if newTarget, _ := ph.target(); request.mode != mainDisplay && target != newTarget {
+					// The local grant changed mid-capture. Never send that frame.
+					// Use main for this reply and apply the new grant to the next request.
+					request.mode = mainDisplay
+					request.exactSecond = newTarget
+					actualDisplay = 0
+					b, _ = h.captureFrame(request, capturePrivateFrame)
+					displayCount = 1
+					actualDisplay = 0
+				}
 				if len(b) == 0 {
 					emit("error", "screen")
 					_ = writeNotice("Screen unavailable. Check screen recording access and restart the host.")
@@ -392,11 +425,12 @@ func (h *Host) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 					c.Close()
 					return
 				}
+				ph.setPrivateShared(request.mode == bothDisplays, int(request.mode), actualDisplay, uint64(target))
 			}
 		}
 	}()
 	speaking := false
-	xrIdentified := false
+	xrClient := ""
 	var meter, detailUntil time.Time
 	for {
 		deadline := time.Now().Add(frameReadTimeout)
@@ -434,6 +468,12 @@ func (h *Host) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		if json.Unmarshal(data, &v) != nil || !valid(v) {
 			return
 		}
+		if v.Op == "pairhop" {
+			if pairhopSupported() {
+				ph.command(v.Text, time.Now())
+			}
+			continue
+		}
 		// Apply the menu host’s view/voice allowlist to every entry point.
 		// Ignore well-formed legacy input without interrupting old viewers.
 		if v.Op != "frame" && v.Op != "mic" && v.Op != "mute" {
@@ -444,12 +484,15 @@ func (h *Host) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		}
 		switch v.Op {
 		case "frame":
-			xr := v.XR == "aura" || v.XR == "android"
-			if xr && !xrIdentified {
-				emit("xr-client", v.XR)
-				xrIdentified = true
+			if pairhopSupported() && v.Pairhop == 1 {
+				ph.hello()
 			}
-			request := parseFrameRequest(v.Text, xr)
+			metadata, updatedClient := xrFrameClient(xrClient, v.XR)
+			if updatedClient != xrClient {
+				xrClient = updatedClient
+				emit("xr-client", xrClient)
+			}
+			request := parseFrameRequest(v.Text, metadata)
 			select {
 			case frames <- request:
 				if request.detail {
@@ -469,12 +512,33 @@ func (h *Host) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		}
 	}
 }
+
+// Older XR viewers identify their hardware once. The iPhone can enter and leave
+// Meta viewing while keeping the same authenticated connection.
+func xrFrameClient(current, requested string) (metadata bool, updated string) {
+	switch requested {
+	case "aura", "android":
+		if current == "" {
+			return true, requested
+		}
+	case "ios", "meta":
+		if current == "" || current == "ios" || current == "meta" {
+			return true, requested
+		}
+	default:
+		return false, current
+	}
+	return true, current
+}
+
 func valid(v Event) bool {
 	switch v.Op {
 	case "move", "click":
 		return v.X >= 0 && v.X <= 1 && v.Y >= 0 && v.Y <= 1
 	case "type":
 		return len(v.Text) > 0 && len(v.Text) <= 1024 && utf8.ValidString(v.Text) && !strings.ContainsRune(v.Text, 0)
+	case "pairhop":
+		return len(v.Text) <= 96
 	case "frame", "mic", "mute", "back", "enter":
 		return true
 	case "open", "voice":

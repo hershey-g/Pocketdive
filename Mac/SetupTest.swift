@@ -61,7 +61,7 @@ private func isClosed(_ pipe: Pipe) -> Bool {
 @MainActor extension Model {
   // Exercise the QR gate without asking macOS for a permission or making a room.
   func testSetup() -> Bool {
-    guard testMode, child == nil, testStopListening(), testRemotePair(), testTrust(), testTrustLifecycle(), testFollowups(), testPairCode(), testRemoteCode(), testPairedCard(), testMainMenuXR(), testPairedXR(), testQAFixes() else { return false }
+    guard testMode, child == nil, testStopListening(), testRemotePair(), testTrust(), testTrustLifecycle(), testFollowups(), testPairCode(), testRemoteCode(), testPairedCard(), testMainMenuXR(), testPairedXR(), testPairhopConsent(), testQAFixes() else { return false }
     let sample = Model(defaults: testDefaults())
     sample.testMode = true
     sample.continueWithoutVoice()
@@ -1984,6 +1984,77 @@ private func b64(_ text: String) -> String { Data(text.utf8).base64EncodedString
     return true
   }
 
+  private func testPairhopConsent() -> Bool {
+    func bad(_ label: String) -> Bool { print("FAIL Pairhop consent: " + label); return false }
+    let (m, _, log) = followupHarness(stored: nil)
+    defer { m.stop() }
+    m.displayProvider = { [701, 805, 906] }
+    var dispatched: [PairhopPointer] = []
+    m.testPairhopPointer = { dispatched.append($0) }
+    m.popoverOpen = true
+    m.pairXR()
+    m.share(true)
+    guard let helper = m.child, let pipe = log.pipes.last else { return bad("synthetic helper did not start") }
+    func take(_ line: String) { _ = m.take(line, from: helper) }
+    func drain() -> String { drained(pipe) }
+    take("ready R1:synthetic-self-test")
+    take("session 127.0.0.1")
+    take("ph-start 8")
+    take("ph-request 7 control")
+    take("ph-pointer 8 tap 701 1 2")
+    guard m.pairhopConsent == nil, dispatched.isEmpty else { return bad("stale or unapproved pointer") }
+    take("ph-request 8 control")
+    guard m.pairhopConsent == .control, !m.pairhopControlActive else { return bad("request skips local approval") }
+    m.decidePairhop(true)
+    guard m.pairhopControlActive, drain() == "ph-decision 8 control 1\n"
+    else { return bad("control was not approved via helper pipe") }
+    take("ph-pointer 8 tap 701 5 6")
+    take("ph-pointer 8 tap 805 5 6")
+    take("ph-pointer 8 tap 701 10001 6")
+    take("ph-pointer 7 tap 701 5 6")
+    guard dispatched == [.init(display: 701, action: .tap(5, 6))]
+    else { return bad("pointer allowed outside current shared display or session") }
+    take("ph-request 8 second")
+    take("ph-pointer 8 tap 701 5 6")
+    guard !m.pairhopControlActive, m.pairhopConsent == .second, dispatched.count == 1,
+      drain() == "ph-decision 8 control 0\n" else { return bad("control survives a new approval prompt") }
+    m.decidePairhop(true)
+    guard drain() == "ph-decision 8 second 1 805\n" else { return bad("incorrect extended display") }
+    take("ph-request 8 control")
+    m.decidePairhop(true)
+    _ = drain()
+    take("ph-pointer 8 drag 805 0 0 10000 10000")
+    take("ph-pointer 8 scroll 906 50 50 1")
+    guard dispatched.count == 2, dispatched.last == .init(display: 805, action: .drag(0, 0, 10_000, 10_000))
+    else { return bad("display grant leaked past exact selection") }
+    take("ph-release 8 control")
+    take("ph-pointer 8 tap 701 5 6")
+    take("ph-end 8")
+    take("ph-start 8")
+    take("ph-request 8 control")
+    guard !m.pairhopControlActive, m.pairhopConsent == nil, dispatched.count == 2
+    else { return bad("release or session end left control active") }
+    take("ph-start 9")
+    take("ph-request 9 control")
+    m.decidePairhop(true)
+    guard m.pairhopControlActive, drain() == "ph-decision 9 control 1\n"
+    else { return bad("lock fixture did not have an active control grant") }
+    m.screenDidLock()
+    guard m.screenLocked, !m.pairhopControlActive, m.child == nil, !m.connected
+    else { return bad("screen lock did not clear the live grant and session") }
+    m.screenDidUnlock()
+    guard !m.pairhopControlActive, !m.take("ph-pointer 9 tap 701 5 6", from: helper), dispatched.count == 2
+    else { return bad("the previous helper regained control after unlock") }
+    let onlyVirtual = Model.firstExtendedDisplay(in: [701, 805], main: 701, excluding: 805) { _ in false }
+    let withPhysical = Model.firstExtendedDisplay(in: [701, 805, 906, 907], main: 701, excluding: 805) { $0 == 906 }
+    guard onlyVirtual == nil, withPhysical == 907
+    else { return bad("second display selection must exclude the Pairhop virtual display and mirrors") }
+    let bounds = CGRect(x: -500, y: 10, width: 100, height: 200)
+    guard PairhopPointer.point(10_000, 10_000, in: bounds) == CGPoint(x: -401, y: 209)
+    else { return bad("pointer transform leaves the display") }
+    return true
+  }
+
   private func testPairedXR() -> Bool {
     func bad(_ label: String) -> Bool { print("FAIL paired XR: " + label); return false }
     let (m, store, log) = followupHarness()
@@ -2061,6 +2132,8 @@ private func b64(_ text: String) -> String { Data(text.utf8).base64EncodedString
     m.copyPrivateInvitation(to: board)
     m.event("xr-client aura")
     guard !m.auraActive else { return bad("Aura metadata before a live session") }
+    m.event("xr-client meta")
+    guard m.glassesMode == nil else { return bad("Meta metadata before a live session") }
     m.event("session 127.0.0.1")
     guard !m.auraActive, m.microphoneStatusLabel == "Device mic off"
     else { return bad("unidentified private viewer microphone label") }
@@ -2091,6 +2164,25 @@ private func b64(_ text: String) -> String { Data(text.utf8).base64EncodedString
     guard badgeUpdates.last == false else { return bad("Aura disconnect does not clear the badge") }
     m.event("session 127.0.0.1")
     guard !m.auraActive else { return bad("stale Aura status on the next private session") }
+    guard !m.take("xr-client meta", from: helper), m.glassesMode == nil
+    else { return bad("stale helper activates Meta") }
+    var glassesUpdates: [GlassesStatus.Mode?] = []
+    m.updateIcon = { [weak m] in glassesUpdates.append(m?.glassesMode) }
+    m.event("xr-client meta")
+    guard m.glassesMode == .meta, glassesUpdates == [.meta],
+          m.status == "Meta glasses mode active", m.peer == "iPhone · Meta glasses · 127.0.0.1",
+          m.microphoneStatusLabel == "Device mic off"
+    else { return bad("Meta glasses mode, menu status or microphone label") }
+    m.event("xr-client ios")
+    guard m.connected, m.glassesMode == nil, glassesUpdates == [.meta, nil],
+          m.status == "Connected", m.peer == "iPhone · 127.0.0.1"
+    else { return bad("leaving Meta glasses mode keeps the iPhone session") }
+    m.event("xr-client meta")
+    m.event("session -")
+    guard !m.connected, m.glassesMode == nil, glassesUpdates == [.meta, nil, .meta, nil]
+    else { return bad("Meta mode persists after disconnect") }
+    m.event("session 127.0.0.1")
+    guard m.glassesMode == nil else { return bad("stale Meta status on the next private session") }
     m.event("xr-client aura")
     guard m.auraActive else { return bad("Aura reconnect must reactivate status") }
     m.share(false)
@@ -2519,7 +2611,8 @@ private func b64(_ text: String) -> String { Data(text.utf8).base64EncodedString
     guard MicCapture.classify([proc(sky, false), proc("com.electron.wispr-flow.helper", true)], ownPID: 1) == .idle else { return bad("other app capturing") }
     guard MicCapture.classify([proc("com.openai.codex.helper", true)], ownPID: 1) == .capturing else { return bad("any com.openai") }
     guard MicCapture.classify([proc(sky, nil)], ownPID: 1) == .unknown else { return bad("read error") }
-    guard MicCapture.classify([proc(nil, false)], ownPID: 1) == .unknown else { return bad("unreadable process") }
+    guard MicCapture.classify([proc(nil, false)], ownPID: 1) == .idle else { return bad("unreadable identity with confirmed idle input") }
+    guard MicCapture.classify([proc(nil, nil)], ownPID: 1) == .unknown else { return bad("unreadable process input") }
     guard MicCapture.classify([proc("", true)], ownPID: 1) == .unknown else { return bad("unnamed capturing process") }
     guard MicCapture.classify([proc("", true, pid: 1)], ownPID: 1) == .idle else { return bad("own process") }
     guard MicCapture.classify([proc(sky, true), proc("", nil)], ownPID: 1) == .capturing else { return bad("capturing beats unknown") }
@@ -2588,7 +2681,9 @@ private func b64(_ text: String) -> String { Data(text.utf8).base64EncodedString
     guard InputRestore.decide(saved: "Gone", current: cable, cable: cable, devices: devices) == .builtIn(1) else { return bad("saved device gone") }
     guard InputRestore.decide(saved: InputRestore.builtInMarker, current: cable, cable: cable, devices: devices) == .builtIn(1) else { return bad("cable was already input") }
     guard InputRestore.decide(saved: "AirPods", current: 7, cable: cable, devices: devices) == .keptChoice else { return bad("other input chosen") }
-    guard InputRestore.decide(saved: "AirPods", current: 1, cable: nil, devices: devices) == .keptChoice else { return bad("no cable") }
+    guard InputRestore.decide(saved: "AirPods", current: 1, cable: nil, devices: devices) == .unavailable else { return bad("cable discovery failed") }
+    guard InputRestore.decide(saved: "AirPods", current: 1, cable: nil, currentIsKnownOther: true, devices: devices) == .keptChoice else { return bad("known other input without cable discovery") }
+    guard InputRestore.decide(saved: "AirPods", current: 0, cable: cable, devices: devices) == .unavailable else { return bad("default-input read failed") }
     guard InputRestore.decide(saved: nil, current: cable, cable: cable, devices: devices) == .nothing else { return bad("nothing saved") }
     guard InputRestore.decide(saved: "AirPods", current: cable, cable: cable, devices: [device(5, "BlackHole"), device(7, "AirPods", input: false)]) == .unavailable else { return bad("no built-in mic") }
     guard InputRestore.decide(saved: "AirPods", current: cable, cable: cable, devices: [device(1, "BuiltIn", builtIn: true), device(7, "AirPods", input: false)]) == .builtIn(1) else { return bad("saved without input") }
@@ -2745,14 +2840,17 @@ private func b64(_ text: String) -> String { Data(text.utf8).base64EncodedString
   var claimed = false
   var cableCurrent = false
   var noInput = false
+  var inputReadFailed = false
   var restores = 0
   var activations = 0
   func io() -> MicIO {
     MicIO(
-      claimed: { self.claimed }, holdsCable: { self.claimed && self.cableCurrent },
+      claimed: { self.claimed }, holdsCable: { self.claimed && self.cableCurrent && !self.inputReadFailed },
+      needsMuteConfirmation: { self.claimed && (self.cableCurrent || self.inputReadFailed) },
       restore: {
         self.restores += 1
         guard self.claimed else { return .nothing }
+        guard !self.inputReadFailed else { return .unavailable }
         guard self.cableCurrent else { self.claimed = false; return .keptChoice }
         if self.noInput { return .unavailable }
         self.claimed = false
@@ -2894,6 +2992,35 @@ private func b64(_ text: String) -> String { Data(text.utf8).base64EncodedString
       guard m.listening.stopping else { return bad("hotkey cancelled the confirming stop") }
       pump(0.6)
       guard !m.listening.stopping, m.listening.watch.active, mic.claimed else { return bad("never on the cable with nothing watching") }
+      m.stop()
+      return true
+    }
+    run {
+      let (m, mic, sky, _) = micHarness(stored: nil)
+      m.running = true
+      m.event("session 127.0.0.1")
+      m.event("xr-client aura")
+      m.autoListen = false
+      m.event("voice 1")
+      guard m.auraActive, mic.claimed else { return bad("XR voice claims the cable") }
+      let initialRestores = mic.restores
+      let initialPresses = m.listening.presses
+      mic.inputReadFailed = true
+      sky.button = .stop
+      sky.capture = .capturing
+      m.event("session -")
+      pump(0.3)
+      guard mic.claimed, mic.restores == initialRestores, m.listening.presses == initialPresses,
+            m.micRecoveryNotice == Model.waitingNotice
+      else { return bad("XR disconnect with unreadable input must wait without switching or pressing") }
+      mic.inputReadFailed = false
+      pump(0.2)
+      guard m.listening.presses == initialPresses + 1, mic.restores == initialRestores
+      else { return bad("Skydive must confirm mute after the cable is found") }
+      sky.button = .start
+      sky.capture = .idle
+      pump(0.3)
+      guard !mic.claimed, m.micRecoveryNotice == nil else { return bad("XR disconnect restores after confirmed mute") }
       m.stop()
       return true
     }

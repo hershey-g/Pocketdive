@@ -61,6 +61,16 @@ Open `Pocketdive.xcodeproj` in Xcode. Add your Apple Account under Xcode Setting
 
 Pair the iPhone in Xcode Device Hub. On iOS 27 with Xcode 27, try Pair Nearby Device on the same Wi-Fi. A cable also works. Enable Developer Mode, confirm trust on the phone, select the physical phone as the run destination, and press Command-R. If iOS requests developer trust, verify the identity under Settings → General → VPN & Device Management. Personal-team installs may need periodic re-signing.
 
+### Meta Ray-Ban Display developer setup
+
+The iPhone target resolves Meta Wearables DAT 1.2.0 through Swift Package Manager. Use Xcode 27 or later. Install Meta AI on the physical iPhone, pair the glasses there, update the glasses firmware and enable Developer Mode in Meta AI. Use your own Apple signing team and iPhone bundle identifier. The callback scheme defaults to that bundle identifier with a `.wearables` suffix. If you override `META_CALLBACK_SCHEME`, keep it unique to your build.
+
+Developer Mode uses the default `META_APP_ID` of `0` and an unset `CLIENT_TOKEN`. For a Wearables Developer Center release channel, override those values through local Xcode build settings and set the corresponding Apple team in Signing & Capabilities. Keep identifiers and tokens for your Meta project out of Git. The display uses Bluetooth LE and requires the Bluetooth usage description and `bluetooth-central` declaration. Bluetooth Classic accessories and glasses camera over Wi-Fi are outside this integration. The iPhone target signs with its own app-specific Keychain group and links the DAT display and core modules. DAT analytics and crash reporting are opted out. [Meta Display Access sample](https://github.com/meta/meta-wearables-dat-ios/tree/main/samples/DisplayAccess)
+
+Start a private viewer session with a synthetic Mac. Tap **Connect** in the glasses controls, grant Bluetooth if prompted, and finish authorization in Meta AI. Back in Pairhop, tap **Connect** again to start Display. Select one monitor and tap **Show on glasses**. Confirm that only the requested snapshot appears and its time advances after another explicit tap. Check that the snapshot clears after 15 seconds, including during a stalled send, and on a monitor change, backgrounding, or disconnect. Verify on the hardware that a previously requested snapshot cannot reappear after leaving the viewer. On models without a lens display, confirm the phone viewer remains available.
+
+A simulator compile verifies the SDK is linked. Run the [simulator lens smoke test](Tests/MetaLensSmoke/README.md) for the MockDeviceKit display lifecycle. Verify authorization, legibility, clearing and timing separately on the physical Display. Keep the prototype in the foreground. The lens path sends individual images over Bluetooth LE.
+
 ### Mac menu QR prototype
 
 Build and run the iPhone target from Xcode. Leave the Mac menu on its default sharing path. On iPhone, open **Pair a computer**, choose **Scan QR code**, then scan the Mac menu QR. You can also paste the QR link into the pairing sheet. Enter the six digits shown in the app on the Mac and select **Connect my phone**. The main display should appear after approval. The iPhone saves the approved session’s rotating recovery key in its device-only Keychain. Switch Wi-Fi or reopen the app to reconnect to the same Mac session without a fresh QR. Verify that **End session** on the iPhone or on the Mac requires a fresh scan, and that **Pause** then **Resume** on the iPhone reconnects without one. Mac lock, sleep, and quitting Pocketdive also revoke the session.
@@ -98,13 +108,14 @@ Private R1 viewers use a direct route to one private IPv4 address on TCP 49721. 
 
 The R1 QR or text invitation contains a **reusable bearer credential** and certificate pin. Never send one in chat or commit it. The host uses the OS credential store. The iPhone uses its device-only Keychain. Forgetting a host removes only the viewer’s local copy. To revoke all invitations, stop sharing, then run the standalone helper locally with `-ip YOUR_PRIVATE_IP -reset -pair` after confirming the reset with the owner. Keep its output private, stop it with Control-C, restart menu sharing and re-pair. One authenticated session is allowed at a time.
 
-The native iPhone app is view-only for touch input. The Mac menu and standalone hosts drop legacy pointer and keyboard requests. Skydive can act on spoken instructions. Other apps using the default microphone can receive the forwarded audio. There is no return audio. This prototype has not had an independent security audit.
+The native iPhone and XR apps start in view-only mode. Only the Mac menu can authorize pointer actions for the current connection. The Mac menu and standalone hosts drop legacy pointer and keyboard requests. Skydive can act on spoken instructions. Other apps using the default microphone can receive the forwarded audio. There is no return audio. This prototype has not had an independent security audit.
 
 ## 6. Change the code
 
 | Files | Responsibility |
 | --- | --- |
 | `Pocketdive.swift`, `Link.swift` | SwiftUI device list, rotated scroll view, local gestures, QR scan, Keychain, pinned WebSocket and microphone conversion. |
+| `MetaLens.swift` | Meta authorization, foreground lens session and temporary snapshots. |
 | `Pocketdive.xcodeproj`, `Info.plist` | iOS target, signing, camera, microphone and network descriptions. The macOS app builds separately. |
 | `Mac/PocketdiveMac.swift`, `Mac/Panel.swift` | SwiftUI menu bar, helper lifetime, QR rendering, status events, login and permissions. |
 | `Mac/MenuMark.swift`, `Mac/MenuPlacement.swift`, `Mac/SetupTest.swift` | Menu icon, screen bounds and simulated setup checks. |
@@ -118,7 +129,7 @@ The native iPhone app is view-only for touch input. The Mac menu and standalone 
 | `Host/main.go`, `Host/main_test.go` | TLS, shared credential, one peer, message validation, panel filtering, telemetry and synthetic test host. |
 | `Host/native_darwin.go`, `Host/host_darwin.m`, `Host/voice_buffer.h`, `Host/native_windows.go` | OS capture and virtual audio endpoints. |
 
-Private viewers open a pinned TLS WebSocket at `/session` and send JSON operations `frame`, `mic` and `mute`. Host-to-viewer binary messages are JPEG frames, capped at 15 fps. The original `{"op":"frame"}` request returns the main display. Private R1 accepts `main`, `second` and `pair` in `text`. On macOS, appending `-detail` requests a higher-resolution JPEG. The Windows host returns the main display at its regular resolution. With **Share a second display** enabled on a supported Mac, `second` returns the first extended display and `pair` returns one JPEG with the main display on the left. Either request falls back to the main display when the second display is unavailable. Pairhop XR 0.4 sends `"xr":"aura"` or `"xr":"android"` on each frame request. For that request the host sends the text `XR1:1` or `XR1:2` immediately before the JPEG to report the number of permitted available displays. The self-reported hardware label appears alongside the connection address and has no effect on access. Legacy requests receive the JPEG alone. A standalone Mac helper opts in with `-second-display`, and the synthetic demo supports both layouts. Viewer-to-host binary messages are mono 24 kHz signed 16-bit little-endian PCM. The Mac helper emits status lines over a private pipe. Its ready line contains the invitation. Keep it out of logs. When changing the protocol, check the host and viewer parsers and the existing tests.
+Private viewers open a pinned TLS WebSocket at `/session` and send JSON operations `frame`, `mic` and `mute`. Host-to-viewer binary messages are JPEG frames, capped at 15 fps. The original `{"op":"frame"}` request returns the main display. Private R1 accepts `main`, `second` and `pair` in `text`. On macOS, appending `-detail` requests a higher-resolution JPEG. The Windows host returns the main display at its regular resolution. With **Share a second display** enabled on a supported Mac, `second` returns the first extended display and `pair` returns one JPEG with the main display on the left. Either request falls back to the main display when the second display is unavailable. Pairhop XR 0.4 sends `"xr":"aura"` or `"xr":"android"` on each frame request. The private iPhone viewer sends `"xr":"ios"` and switches to `"xr":"meta"` while its Meta glasses mode is active. For these requests the host sends the text `XR1:1` or `XR1:2` immediately before the JPEG to report the number of permitted available displays. The self-reported viewer label appears alongside the connection address and has no effect on access. The Mac badge follows the Meta mode reported by the iPhone. Legacy requests receive the JPEG alone. A standalone Mac helper opts in with `-second-display`, and the synthetic demo supports both layouts. Viewer-to-host binary messages are mono 24 kHz signed 16-bit little-endian PCM. The Mac helper emits status lines over a private pipe. Its ready line contains the invitation. Keep it out of logs. When changing the protocol, check the host and viewer parsers and the existing tests.
 
 ### Regression checks
 
@@ -150,18 +161,18 @@ Replace the placeholder with a listed private address. Windows voice requires VB
 
 The original devices ran the v0.3 iPhone and Mac apps. A silent authenticated test session triggered Skydive Listening and mute and restored the previous input. On 0.4.2, a physical iPhone browser paired to the Mac, showed its camera on the Mac and delivered a spoken request that Skydive acted on. The first attempt had no observed response. On the successful retry, Skydive requested microphone access about three seconds after the input changed. This timing is an observation from one setup. The Mac helper self-test uses synthetic data. See [browser tests](Web/README.md) and [current limits](ARCHITECTURE.md). Recheck real speech, hardware shortcuts, login launch, permissions, and a fresh driver installation on the target Mac. Do not infer those results from the local build.
 
-### TestFlight (18 Dec)
+### TestFlight
 
-Build 0.4.0 (4) is in TestFlight as **Pocketdive by Hersheyg** (App Store Connect app 6849358408, bundle `com.hersheyg.pocketdive`, team 3L9KVW55SQ, internal group "Hershey"). The project still uses `local.pocketdive.client` for local builds. The release build overrides it on the command line:
+Local builds use `local.pocketdive.client`. For TestFlight, use the Apple Developer team and bundle identifier for your own App Store Connect app. Set `POCKETDIVE_RELEASE_TEAM` and `POCKETDIVE_RELEASE_BUNDLE_ID` in your release environment. Keep signing credentials and provisioning files out of the repository.
 
 ```sh
 xcodebuild -project Pocketdive.xcodeproj -scheme Pocketdive -configuration Release -destination generic/platform=iOS \
-  -archivePath <tmp>/Pocketdive.xcarchive archive DEVELOPMENT_TEAM=3L9KVW55SQ PRODUCT_BUNDLE_IDENTIFIER=com.hersheyg.pocketdive \
-  -allowProvisioningUpdates <App Store Connect API key flags>
-xcodebuild -exportArchive ... # method app-store-connect, destination upload
+  -archivePath "${TMPDIR:-/tmp}/Pocketdive.xcarchive" archive \
+  DEVELOPMENT_TEAM="$POCKETDIVE_RELEASE_TEAM" PRODUCT_BUNDLE_IDENTIFIER="$POCKETDIVE_RELEASE_BUNDLE_ID" \
+  -allowProvisioningUpdates
 ```
 
-Bump `CURRENT_PROJECT_VERSION` (and `CFBundleVersion` in Info.plist) before each upload. The API key is the 1Password document in the Shared vault used by Meetspike's `ios/release-testflight.py`.
+Bump `CURRENT_PROJECT_VERSION` before uploading through Xcode Organizer or your own App Store Connect release workflow. Keep the production bundle identifier stable across updates.
 
 Away from home: pocketdive.ai's TURN enrollment is the site owner's Vercel project, so this Mac is not enrolled. Use Tailscale on both the Mac and the iPhone instead. The helper offers its Tailscale 100.x address as a host candidate, so the phone reaches it through the tunnel on cellular.
 

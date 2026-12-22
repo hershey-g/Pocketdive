@@ -28,10 +28,8 @@ enum MicCapture {
       if let bundle = p.bundle, bundle.hasPrefix(prefix) {
         if p.input == true { return .capturing }
         if p.input == nil { unknown = true }
-      } else if p.bundle == nil {
-        unknown = true
-      } else if p.bundle == "" {
-        // A capturing process we cannot name may be Skydive's own helper.
+      } else if p.bundle == nil || p.bundle == "" {
+        // A process we cannot identify matters only if it might be capturing.
         if p.input != false { unknown = true }
       }
     }
@@ -47,7 +45,7 @@ enum MicCapture {
     if !ids.isEmpty {
       guard AudioObjectGetPropertyData(Inputs.system, &list, 0, nil, &size, &ids) == noErr else { return nil }
     }
-    return ids.map { id in
+    return ids.prefix(Int(size) / MemoryLayout<AudioObjectID>.size).map { id in
       var bundleAddress = Inputs.property(kAudioProcessPropertyBundleID)
       var bundleSize = UInt32(MemoryLayout<CFString?>.size)
       var bundle: Unmanaged<CFString>?
@@ -196,10 +194,16 @@ enum InputRestore {
   /// Saved as the input to go back to when the phone cable was already the input.
   static let builtInMarker = "pocketdive.built-in"
 
-  static func decide(saved: String?, current: UInt32, cable: UInt32?, devices: [InputDevice]) -> Outcome {
+  static func decide(
+    saved: String?, current: UInt32, cable: UInt32?, currentIsKnownOther: Bool = false,
+    devices: [InputDevice]
+  ) -> Outcome {
     guard let saved else { return .nothing }
+    // Preserve the saved device when Core Audio cannot tell us what is selected.
+    guard current != 0 else { return .unavailable }
+    guard let cable else { return currentIsKnownOther ? .keptChoice : .unavailable }
     // The person picked another input during the session: their choice stands.
-    guard let cable, current == cable else { return .keptChoice }
+    guard current == cable else { return .keptChoice }
     if saved != builtInMarker,
       let old = devices.first(where: { $0.uid == saved && $0.hasInput && $0.id != cable })
     {
@@ -217,23 +221,36 @@ enum InputRestore {
 struct MicIO {
   var claimed: () -> Bool
   var holdsCable: () -> Bool
+  var needsMuteConfirmation: () -> Bool
   var restore: () -> InputRestore.Outcome
   var activate: () -> Bool
   static let live = MicIO(
-    claimed: { Inputs.claimed }, holdsCable: { Inputs.holdsCable }, restore: { Inputs.restore() },
+    claimed: { Inputs.claimed }, holdsCable: { Inputs.holdsCable },
+    needsMuteConfirmation: { Inputs.needsMuteConfirmation }, restore: { Inputs.restore() },
     activate: { Inputs.activate() })
 }
 
 @MainActor extension Model {
-  static let waitingNotice = "Phone muted. Waiting for Skydive to stop listening before the Mac mic comes back."
+  static let waitingNotice = "Waiting for Skydive to mute before switching back to the Mac mic."
   static let launchWatch = ReleaseWatch()
-  static let restoreFailedNotice = "Couldn’t put the Mac mic back. Choose it in Sound settings."
+  static let restoreFailedNotice = "Couldn’t switch back to the Mac mic yet. Pocketdive will retry."
 
   /// Stops any pending hand back. Phone voice coming back on, or quit.
   func cancelRelease() {
     listening.watch.cancel()
     Model.launchWatch.cancel()
     restoreRetry.cancel()
+    clearMicRecoveryNotice()
+  }
+
+  private func setMicRecoveryNotice(_ text: String) {
+    micRecoveryNotice = text
+    notice = text
+  }
+
+  private func clearMicRecoveryNotice() {
+    micRecoveryNotice = nil
+    if notice == Model.waitingNotice || notice == Model.restoreFailedNotice { notice = "" }
   }
 
   /// Put the input back and say so. Clears only our own waiting notice. When there is no
@@ -242,31 +259,40 @@ struct MicIO {
     let outcome = mic.restore()
     trace(outcome.line)
     if outcome == .unavailable {
-      notice = Model.restoreFailedNotice
+      setMicRecoveryNotice(Model.restoreFailedNotice)
+      var needsFreshConfirmation = false
       restoreRetry.start(
         every: restoreRetryEvery,
         step: { [weak self] in
           guard let self else { return true }
+          if mic.needsMuteConfirmation() && !listening.stillMuted() {
+            needsFreshConfirmation = true
+            return true
+          }
           let again = mic.restore()
           if again != .unavailable { trace(again.line) }
           return again != .unavailable
         },
         done: { [weak self] in
-          if self?.notice == Model.restoreFailedNotice { self?.notice = "" }
+          guard let self else { return }
+          if needsFreshConfirmation { watchRelease(permitMutePress: false) }
+          else { clearMicRecoveryNotice() }
         })
     } else {
       restoreRetry.cancel()
-      if notice == Model.waitingNotice || notice == Model.restoreFailedNotice { notice = "" }
+      clearMicRecoveryNotice()
     }
   }
 
   /// Skydive may still be listening: keep the cable, check about once a second,
   /// restore when confirmed. Tells nobody else.
-  func watchRelease() {
+  func watchRelease(permitMutePress: Bool = true) {
     trace("mic waiting for skydive")
-    notice = Model.waitingNotice
+    setMicRecoveryNotice(Model.waitingNotice)
     listening.trace = { [weak self] in self?.trace($0) }
-    listening.watchRelease(every: releaseWatchEvery) { [weak self] in
+    listening.watchRelease(every: releaseWatchEvery, mayPress: { [weak self] in
+      permitMutePress && self?.mic.holdsCable() == true
+    }) { [weak self] in
       // With "use the phone" off the phone's voice may still be live; the Mac mic still comes back.
       guard let self, !voice || !automatic else { return }
       releaseInput()
@@ -293,9 +319,17 @@ struct MicIO {
       log(outcome.line)
       // No input to go back to yet: keep trying while the cable is still the input.
       guard outcome == .unavailable else { return }
+      var retryCheck = MicRelease(starting: false)
       launchWatch.start(
         every: retryEvery,
-        step: { restore() != .unavailable }, done: { log("mic restored") })
+        step: {
+          let sample = MicRelease.Sample(
+            running: running(), button: nil, capture: capture(), canExpand: false, now: clock())
+          guard retryCheck.check(sample) == .confirmed else { return false }
+          return restore() != .unavailable
+        },
+        done: { log("mic restored") })
+
     }
     guard running() else { finish(); return }
     var check = MicRelease(starting: false)

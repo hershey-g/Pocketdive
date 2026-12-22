@@ -921,3 +921,68 @@ test("route: a malformed or missing offer never ends the session", async () => {
     session.context.close()
   }
 })
+
+test("only sends touch gestures after the Mac approves control over an up-to-date frame", async () => {
+  const session = await connection(true)
+  const { context, control, pictures, sent } = session
+  try {
+    session.open(control)
+    context.answerSent()
+    session.open(pictures)
+    context.touchMode(true)
+    assert.deepEqual(sent, ["ready"])
+    session.host({ type: "welcome", count: 2, pairhop: 1 })
+    assert.deepEqual(sent, ["ready", "ph1 hello"])
+    context.touchMode(true)
+    assert.equal(sent.at(-1), "ph1 hello")
+    session.host("PH1:ready")
+    assert.equal(session.value("touch"), "ready")
+    context.touchMode(true)
+    context.touchCommand("tap 0 10000 10000")
+    assert.equal(sent.at(-1), "ph1 request control")
+    session.host("PH1:control:on")
+    assert.equal(session.value("touch"), "on")
+    context.touchCommand("tap 0 10000 10000")
+    assert.equal(sent.at(-1), "ph1 request control")
+    session.part(1, 0xff, 0xd8, 0xff, 0xd9)
+    await context.frameRead
+    context.frameDisplayed()
+    for (const command of ["tap 1 5000 5000", "tap 0 10001 5000", "scroll 0 5000 5000 -11",
+      "drag 0 5000 5000 -1 200", "tap 0 5000 5000 1", "drag 0 0 0 1 1\n"]) {
+      context.touchCommand(command)
+      assert.equal(sent.at(-1), "frame 0")
+    }
+    context.touchCommand("tap 0 10000 10000")
+    assert.equal(sent.at(-1), "ph1 tap 0 10000 10000")
+    context.touchCommand("drag 0 100 200 9000 9900")
+    assert.equal(sent.at(-1), "ph1 drag 0 100 200 9000 9900")
+    context.touchCommand("scroll 0 5000 5000 -10")
+    assert.equal(sent.at(-1), "ph1 scroll 0 5000 5000 -10")
+    context.selectDisplay(1)
+    context.touchCommand("tap 1 0 0")
+    assert.equal(sent.at(-1), "frame 1")
+    context.touchMode(false)
+    assert.equal(sent.at(-1), "ph1 release control")
+    session.host("PH1:control:on")
+    assert.equal(sent.at(-1), "ph1 release control")
+    session.host("PH1:control:off")
+    assert.equal(session.value("touch"), "off")
+  } finally {
+    context.close()
+  }
+})
+
+test("the phone never asks an older host for touch control", async () => {
+  const session = await connection(true)
+  try {
+    session.open(session.control)
+    session.context.answerSent()
+    session.open(session.pictures)
+    session.host({ type: "welcome", count: 1 })
+    session.context.touchMode(true)
+    session.context.touchCommand("tap 0 1 2")
+    assert.deepEqual(session.sent, ["ready"])
+  } finally {
+    session.context.close()
+  }
+})

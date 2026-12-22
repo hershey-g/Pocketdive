@@ -42,6 +42,11 @@ struct Monitor: View {
 }
 struct Home: View {
   @StateObject var link = Link()
+  @StateObject private var lens = MetaLens()
+  @State private var framing = PrivateFraming()
+  @State private var snapshotAt: Date?
+  @State private var zoomTick = 0
+  @State private var sideways = false
   @State private var menu: MenuViewer?
   @State private var cameraHelp = false
   @State var pair = false
@@ -74,22 +79,46 @@ struct Home: View {
         #endif
         let scene: MenuScene = phase == .active ? .active : phase == .background ? .background : .inactive
         menu?.scene = scene
+        link.micSceneChanged(phase == .active ? .active : phase == .background ? .background : .inactive)
         let plan = MenuPairingLifecycle.plan(scene: scene, pairing: menu?.pairingPhase ?? .idle)
         privacy = plan.coverScreen
         if plan.stopCapture {
-          link.mute()
+          link.stopTouchControl()
+          menu?.stopTouchControl()
           menu?.stopTalking()
           menu?.endCamera(notice: nil, tellMac: true)
         }
         // A pairing waiting for its code stays connected (the viewer holds a background task).
         if plan.holdBackgroundTask { menu?.noteAway() }
-        if plan.closeLink { link.close() }
+        if plan.closeLink {
+          link.close()
+          stopLens()
+        }
         if plan.suspendViewer { menu?.suspend() }
         if phase == .active {
           refreshTrusted()
           restoreMenu()
           menu?.resume()
         }
+      }
+      .onOpenURL { lens.handleURL($0) }
+      .onChange(of: lens.active) {
+        link.mute()
+        link.metaActive = lens.active
+        if !lens.active { snapshotAt = nil }
+      }
+      .onChange(of: lens.status) {
+        if lens.status == "Snapshot expired" { snapshotAt = nil }
+      }
+      .onChange(of: link.display) { clearSnapshot() }
+      .onChange(of: link.displayRequests.targetRevision) {
+        if link.display != .main { clearSnapshot() }
+      }
+      .onChange(of: link.selected) {
+        if link.selected == nil { sideways = false }
+      }
+      .onReceive(NotificationCenter.default.publisher(for: AVAudioSession.routeChangeNotification)) { _ in
+        link.routeChanged()
       }
       .onReceive(NotificationCenter.default.publisher(for: AVAudioSession.interruptionNotification))
     { _ in
@@ -105,7 +134,7 @@ struct Home: View {
         }
       ) { pairing }
       .alert(
-        "Pocketdive", isPresented: Binding(get: { !link.alert.isEmpty && !Home.hidesAlerts }, set: { _ in link.alert = "" })
+        "Pairhop", isPresented: Binding(get: { !link.alert.isEmpty && !Home.hidesAlerts }, set: { _ in link.alert = "" })
       ) {
         Button("OK") { link.alert = "" }
       } message: {
@@ -121,7 +150,7 @@ struct Home: View {
         }
       }
       .alert(
-        "Pocketdive", isPresented: Binding(get: { !trustNotice.isEmpty }, set: { _ in trustNotice = "" })
+        "Pairhop", isPresented: Binding(get: { !trustNotice.isEmpty }, set: { _ in trustNotice = "" })
       ) {
         Button("OK") { trustNotice = "" }
       } message: {
@@ -133,6 +162,8 @@ struct Home: View {
         Text("Your iPhone will need a fresh QR and code to pair with it again.")
       }
       .task {
+        link.onConnectionLoss = { [weak lens = self.lens] in lens?.stop() }
+        link.micSceneChanged(phase == .active ? .active : phase == .background ? .background : .inactive)
         refreshTrusted()
         if phase == .active {
           restoreMenu()
@@ -233,6 +264,7 @@ struct Home: View {
       connecting = false
       switch result {
       case .found(let invite):
+        stopLens()
         link.close()
         closeMenu()
         pair = false
@@ -267,6 +299,7 @@ struct Home: View {
   }
 
   private func connectMenu(_ invite: MenuInvite) {
+    stopLens()
     link.close()
     closeMenu()
     pair = false
@@ -294,7 +327,7 @@ struct Home: View {
         Button("Enter manually") { scan = false }
       } else {
         Text(
-          "Open Pocketdive in your Mac menu bar and scan its QR. For a private Wi-Fi or VPN connection, you can also scan or paste an R1 invitation."
+          "Open Pairhop in your Mac menu bar and scan its QR. For a private Wi-Fi or VPN connection, you can also scan or paste an R1 invitation."
         )
         .foregroundStyle(.secondary)
         if DataScannerViewController.isSupported {
@@ -396,7 +429,7 @@ struct Home: View {
         PocketdiveSky()
         LinearGradient(colors: [ink.opacity(0.55), .clear], startPoint: .leading, endPoint: .trailing)
         VStack(alignment: .leading, spacing: 5) {
-          Text("Pocketdive").font(.system(size: 27, weight: .bold, design: .rounded))
+          Text("Pairhop").font(.system(size: 27, weight: .bold, design: .rounded))
           Text("Skydive in your pocket.").font(.footnote.weight(.medium))
         }.foregroundStyle(.white).padding(18)
       }.aspectRatio(2, contentMode: .fit).clipShape(.rect(cornerRadius: 22))
@@ -461,52 +494,241 @@ struct Home: View {
           }
         }.padding(.top, 12)
       }
+      if !link.list.isEmpty || lens.active {
+        HStack {
+          Button(lens.active ? "Disconnect glasses" : "Connect glasses") {
+            if lens.active { stopLens() } else { lens.connect() }
+          }.font(.subheadline.weight(.semibold)).foregroundStyle(ocean).frame(minHeight: 44)
+          if !lens.status.isEmpty {
+            Text(lens.status).font(.footnote).foregroundStyle(.secondary)
+          }
+        }
+      }
       Label("Private network · iPhone app", systemImage: "lock.fill").font(.footnote).foregroundStyle(
         .secondary
       ).frame(maxWidth: .infinity).padding()
     }.padding(.horizontal, 20).padding(.top, 10)
   }
+  private func clearSnapshot() {
+    guard snapshotAt != nil else { return }
+    snapshotAt = nil
+    lens.clear()
+  }
+
+  private func stopLens() {
+    snapshotAt = nil
+    link.metaActive = false
+    lens.stop()
+  }
+
   func session(_ p: Peer) -> some View {
     GeometryReader { proxy in
-      let vertical = proxy.size.height > proxy.size.width
-      let w = max(proxy.size.width, proxy.size.height)
-      let h = min(proxy.size.width, proxy.size.height)
+      let rotate = sideways && proxy.size.height > proxy.size.width
+      sessionContent(p)
+        .frame(width: rotate ? proxy.size.height : proxy.size.width,
+               height: rotate ? proxy.size.width : proxy.size.height)
+        .rotationEffect(.degrees(rotate ? 90 : 0))
+        .position(x: proxy.size.width / 2, y: proxy.size.height / 2)
+    }
+  }
+
+  private func sessionContent(_ p: Peer) -> some View {
+    let key = PrivateFraming.Key(peer: p.id, display: link.display)
+    let touch: ((TouchAction) -> Void)?
+    if link.touchControl.isGranted {
+      touch = { action in link.sendTouch(action) }
+    } else {
+      touch = nil
+    }
+    return VStack(spacing: 8) {
+      HStack {
+        Text(p.name).font(.headline).lineLimit(1)
+        Spacer()
+        Button("Disconnect") {
+          stopLens()
+          link.close()
+        }.foregroundStyle(ocean).frame(minHeight: 44)
+      }
+      if link.displayCount == 2 {
+        HStack(spacing: 8) {
+          ForEach(PrivateDisplay.allCases) { display in
+            Button(display.label) {
+              link.selectDisplay(display)
+            }
+            .frame(maxWidth: .infinity, minHeight: 44)
+            .background(link.display == display ? ocean.opacity(0.30) : panel, in: .capsule)
+            .accessibilityAddTraits(link.display == display ? .isSelected : [])
+          }
+        }
+      }
       ZStack {
         Color.black
         if let frame = link.image {
-          RemoteCanvas(frame: frame).id(p.id)
+          RemoteCanvas(
+            frame: frame, zoomTick: zoomTick, onDetail: link.setDetail,
+            onTouch: touch,
+            framing: framing, framingKey: key
+          ).id(key)
         } else {
-          ProgressView().tint(.white)
+          VStack(spacing: 8) {
+            ProgressView().tint(.white)
+            Text(link.status.isEmpty ? "Loading display" : link.status)
+              .font(.footnote).foregroundStyle(.secondary)
+          }
         }
-        HStack {
-          Button {
-            link.close()
-          } label: {
-            Image(systemName: "xmark").font(.system(size: 18, weight: .semibold))
-              .frame(width: 46, height: 46).background(.black.opacity(0.66), in: Circle())
-              .overlay(Circle().stroke(.white.opacity(0.28)))
-          }.accessibilityLabel("Close")
+      }.clipShape(.rect(cornerRadius: 12))
+      HStack {
+        Button {
+          Task { await link.toggle() }
+        } label: {
+          Label(link.speaking ? "Mute" : lens.active ? "Use Bluetooth mic" : "Unmute",
+                systemImage: link.speaking ? "mic.fill" : "mic.slash.fill")
+            .foregroundStyle(link.speaking ? .mint : .white)
+        }
+        .keyboardShortcut(.space, modifiers: [.control, .option])
+        .disabled(link.image == nil).frame(minHeight: 44)
+        Spacer()
+        Button {
+          zoomTick += 1
+        } label: {
+          Label("Zoom", systemImage: "plus.magnifyingglass")
+        }.disabled(link.image == nil || link.touchControl.isGranted).frame(minHeight: 44)
+        Menu {
+          Button(sideways ? "Upright view" : "Landscape view") { sideways.toggle() }
+          if !lens.active && !link.speaking && link.image != nil {
+            Button("Unmute Bluetooth mic") {
+              Task { await link.toggle(bluetoothOnly: true) }
+            }
+          }
+          if link.touchControlAvailable {
+            Button(link.touchControl.title) { link.toggleTouchControl() }
+          }
+          if link.displayRequests.ready {
+            ForEach(PrivateDisplayRequests.Kind.allCases, id: \.self) { kind in
+              Button(kind.label) { link.requestDisplay(kind) }
+                .disabled(link.displayRequests.pending != nil || link.touchControl != .viewOnly)
+            }
+          }
+        } label: {
+          Label("Viewer options", systemImage: "ellipsis.circle").labelStyle(.iconOnly)
+            .frame(width: 44, height: 44)
+        }
+      }
+      if link.touchControl != .viewOnly {
+        TouchControlButton(mode: link.touchControl, toggle: link.toggleTouchControl)
+      }
+      if !link.inputRoute.isEmpty {
+        Text("Mic: " + link.inputRoute).font(.footnote).foregroundStyle(.secondary)
+      }
+      if !link.displayRequests.notice.isEmpty {
+        Text(link.displayRequests.notice).font(.footnote).foregroundStyle(.secondary)
+      }
+      HStack {
+        if lens.active {
+          Button(snapshotAt == nil ? "Show on glasses" : "Refresh snapshot") {
+            guard link.image != nil, let image = framing.crop(for: key), lens.show(image) else { return }
+            snapshotAt = .now
+          }
+          .disabled(link.image == nil || link.display == .both)
           Spacer()
-          Button {
-            Task { await link.toggle() }
-          } label: {
-            Image(systemName: link.speaking ? "mic.fill" : "mic.slash.fill")
-              .font(.system(size: 22, weight: .semibold))
-              .foregroundStyle(link.speaking ? ink : Color.white)
-              .frame(width: 56, height: 56)
-              .background(link.speaking ? Color.mint : Color.black.opacity(0.72), in: Circle())
-              .overlay(Circle().stroke(link.speaking ? Color.mint : .white.opacity(0.42)))
-          }.accessibilityLabel(link.speaking ? "Mute" : "Unmute")
-            .keyboardShortcut(.space, modifiers: [.control, .option]).disabled(link.image == nil)
-        }.padding(.horizontal, 28).padding(.bottom, 32).frame(
-          maxHeight: .infinity, alignment: .bottom)
-      }.frame(width: w, height: h).rotationEffect(.degrees(vertical ? 90 : 0))
-        .position(x: proxy.size.width / 2, y: proxy.size.height / 2)
-    }.ignoresSafeArea().statusBarHidden().persistentSystemOverlays(.hidden)
+          Button("Disconnect glasses") { stopLens() }
+        } else {
+          Button("Connect glasses") { lens.connect() }
+          Spacer()
+        }
+      }.font(.subheadline.weight(.semibold)).foregroundStyle(ocean).frame(minHeight: 44)
+      if lens.active && link.display == .both {
+        Text("Choose Main or Second to show it on glasses.")
+          .font(.footnote).foregroundStyle(.secondary)
+      } else if let snapshotAt {
+        snapshotAge(since: snapshotAt)
+      }
+      if !lens.status.isEmpty {
+        Text(lens.status).font(.footnote).foregroundStyle(.secondary)
+      }
+    }
+    .padding(.horizontal, 16).frame(maxWidth: 900).padding(.bottom, 8)
+  }
+  private func snapshotAge(since time: Date) -> some View {
+    TimelineView(.periodic(from: time, by: 1)) { context in
+      let age = max(0, Int(context.date.timeIntervalSince(time)))
+      let stale = age >= 15
+      let message = "Snapshot requested \(age)s ago" + (stale ? " · Stale" : "")
+      Text(message).font(.footnote).foregroundStyle(stale ? Color.orange : Color.secondary)
+    }
+  }
+
+}
+
+@MainActor final class PrivateFraming {
+  struct Key: Hashable {
+    let peer: Data
+    let display: PrivateDisplay
+  }
+
+  struct Position {
+    let zoom: CGFloat
+    let center: CGPoint
+  }
+
+  var positions: [Key: Position] = [:]
+  weak var canvas: DesktopScroll?
+  func crop(for key: Key) -> UIImage? {
+    guard let canvas, canvas.framingKey == key,
+      let source = canvas.picture.image?.cgImage else { return nil }
+    let picture = canvas.picture
+    guard let pixels = PrivateCrop.pixels(
+      visible: canvas.convert(canvas.bounds, to: picture), imageBounds: picture.bounds,
+      imagePixels: CGSize(width: source.width, height: source.height)),
+      let crop = source.cropping(to: pixels) else { return nil }
+    return UIImage(cgImage: crop)
   }
 }
 
-// The scroll view never posts pointer or keyboard events to the host.
+struct TouchControlButton: View {
+  let mode: TouchControlMode
+  let toggle: () -> Void
+  var body: some View {
+    Button(action: toggle) {
+      Label(mode.title, systemImage: mode.isGranted ? "hand.tap.fill" : "hand.tap")
+        .font(.system(size: 14, weight: .semibold)).foregroundStyle(.white)
+        .padding(.horizontal, 12).frame(minHeight: 44)
+        .background(mode.isGranted ? Color.blue : Color(white: 0.14), in: Capsule())
+    }
+    .accessibilityHint(mode == .requesting ? "Approve the request on your Mac" :
+      mode == .viewOnly ? "Request permission on the Mac to click, drag and scroll" : "")
+  }
+}
+
+struct TouchPoint {
+  let x: Int
+  let y: Int
+
+  init?(_ position: CGPoint, within bounds: CGRect) {
+    guard bounds.width > 0, bounds.height > 0, position.x.isFinite, position.y.isFinite,
+      position.x >= bounds.minX, position.x <= bounds.maxX,
+      position.y >= bounds.minY, position.y <= bounds.maxY
+    else { return nil }
+    x = Int(((position.x - bounds.minX) / bounds.width * 10_000).rounded())
+    y = Int(((position.y - bounds.minY) / bounds.height * 10_000).rounded())
+  }
+}
+
+enum TouchAction {
+  case tap(TouchPoint)
+  case drag(TouchPoint, TouchPoint)
+  case scroll(TouchPoint, Int)
+
+  func command(display: Int) -> String {
+    switch self {
+    case .tap(let point): return "tap \(display) \(point.x) \(point.y)"
+    case .drag(let start, let end): return "drag \(display) \(start.x) \(start.y) \(end.x) \(end.y)"
+    case .scroll(let point, let lines): return "scroll \(display) \(point.x) \(point.y) \(lines)"
+    }
+  }
+}
+
+// Local navigation is the default. Touch input requires explicit control in this live session.
 struct RemoteCanvas: UIViewRepresentable {
   let frame: UIImage
   /// Changing this toggles between fit and a closer look, for a zoom button.
@@ -514,15 +736,23 @@ struct RemoteCanvas: UIViewRepresentable {
   /// The selected display. Switching displays returns to the fit view.
   var screen = 0
   var onDetail: ((Bool) -> Void)? = nil
+  var onTouch: ((TouchAction) -> Void)? = nil
+  var framing: PrivateFraming? = nil
+  var framingKey: PrivateFraming.Key? = nil
   func makeUIView(context: Context) -> DesktopScroll {
     let view = DesktopScroll()
     view.zoomTick = zoomTick
     view.screen = screen
     view.onDetail = onDetail
+    view.setTouchHandler(onTouch)
+    framing?.canvas = view
+    view.framing = framing
+    view.framingKey = framingKey
     return view
   }
   func updateUIView(_ view: DesktopScroll, context: Context) {
     view.onDetail = onDetail
+    view.setTouchHandler(onTouch)
     if view.screen != screen {
       view.screen = screen
       view.refit()
@@ -542,6 +772,14 @@ final class DesktopScroll: UIScrollView, UIScrollViewDelegate {
   var onDetail: ((Bool) -> Void)?
   private var sentDetail: Bool?
   var screen = 0
+  weak var framing: PrivateFraming?
+  var framingKey: PrivateFraming.Key?
+  private var restoringFraming = false
+  private var touchHandler: ((TouchAction) -> Void)?
+  private lazy var zoomTap = UITapGestureRecognizer(target: self, action: #selector(fitOrFill(_:)))
+  private lazy var controlTap = UITapGestureRecognizer(target: self, action: #selector(remoteTap(_:)))
+  private lazy var controlDrag = UIPanGestureRecognizer(target: self, action: #selector(remoteDrag(_:)))
+  private lazy var controlScroll = UIPanGestureRecognizer(target: self, action: #selector(remoteScroll(_:)))
   override init(frame: CGRect) {
     super.init(frame: frame)
     delegate = self
@@ -553,11 +791,54 @@ final class DesktopScroll: UIScrollView, UIScrollViewDelegate {
     minimumZoomScale = 1
     picture.contentMode = .scaleAspectFit
     addSubview(picture)
-    let tap = UITapGestureRecognizer(target: self, action: #selector(fitOrFill(_:)))
-    tap.numberOfTapsRequired = 2
-    addGestureRecognizer(tap)
+    zoomTap.numberOfTapsRequired = 2
+    controlDrag.maximumNumberOfTouches = 1
+    controlScroll.minimumNumberOfTouches = 2
+    controlScroll.maximumNumberOfTouches = 2
+    addGestureRecognizer(zoomTap)
+    for recognizer in [controlTap, controlDrag, controlScroll] as [UIGestureRecognizer] {
+      recognizer.isEnabled = false
+      addGestureRecognizer(recognizer)
+    }
   }
   required init?(coder: NSCoder) { fatalError() }
+  func setTouchHandler(_ handler: ((TouchAction) -> Void)?) {
+    let changed = (touchHandler != nil) != (handler != nil)
+    touchHandler = handler
+    guard changed else { return }
+    let enabled = handler != nil
+    zoomTap.isEnabled = !enabled
+    panGestureRecognizer.isEnabled = !enabled
+    pinchGestureRecognizer?.isEnabled = !enabled
+    controlTap.isEnabled = enabled
+    controlDrag.isEnabled = enabled
+    controlScroll.isEnabled = enabled
+  }
+
+  @objc private func remoteTap(_ recognizer: UITapGestureRecognizer) {
+    guard recognizer.state == .ended, picture.image != nil,
+      let point = TouchPoint(recognizer.location(in: picture), within: picture.bounds)
+    else { return }
+    touchHandler?(.tap(point))
+  }
+
+  @objc private func remoteDrag(_ recognizer: UIPanGestureRecognizer) {
+    guard recognizer.state == .ended, picture.image != nil else { return }
+    let end = recognizer.location(in: picture)
+    let delta = recognizer.translation(in: picture)
+    guard let a = TouchPoint(CGPoint(x: end.x - delta.x, y: end.y - delta.y), within: picture.bounds),
+      let b = TouchPoint(end, within: picture.bounds) else { return }
+    touchHandler?(.drag(a, b))
+  }
+
+  @objc private func remoteScroll(_ recognizer: UIPanGestureRecognizer) {
+    guard recognizer.state == .ended, picture.image != nil,
+      let point = TouchPoint(recognizer.location(in: picture), within: picture.bounds)
+    else { return }
+    let lines = Int((recognizer.translation(in: self).y / 24).rounded())
+    if lines != 0 { touchHandler?(.scroll(point, min(10, max(-10, lines)))) }
+  }
+
   func display(_ image: UIImage) {
     picture.image = image
     let aspect = image.size.width / image.size.height
@@ -575,6 +856,8 @@ final class DesktopScroll: UIScrollView, UIScrollViewDelegate {
     guard source.width > 0, source.height > 0, bounds.width > 0, bounds.height > 0,
       viewport != bounds.size
     else { return }
+    let previous = framingKey.flatMap { framing?.positions[$0] }
+    restoringFraming = true
     viewport = bounds.size
     setZoomScale(1, animated: false)
     let ratio = min(bounds.width / source.width, bounds.height / source.height)
@@ -583,13 +866,36 @@ final class DesktopScroll: UIScrollView, UIScrollViewDelegate {
     contentSize = picture.frame.size
     centerImage()
     contentOffset = CGPoint(x: -contentInset.left, y: -contentInset.top)
+    if let previous {
+      setZoomScale(previous.zoom, animated: false)
+      let center = picture.convert(
+        CGPoint(x: previous.center.x * picture.bounds.width, y: previous.center.y * picture.bounds.height),
+        to: self)
+      contentOffset = CGPoint(
+        x: min(max(center.x - bounds.width / 2, -contentInset.left), contentSize.width - bounds.width + contentInset.right),
+        y: min(max(center.y - bounds.height / 2, -contentInset.top), contentSize.height - bounds.height + contentInset.bottom))
+    }
+    restoringFraming = false
     reportDetail()
   }
   func viewForZooming(in scrollView: UIScrollView) -> UIView? { picture }
   func scrollViewDidZoom(_ scrollView: UIScrollView) {
     centerImage()
-    reportDetail()
+    rememberFraming()
+    if !restoringFraming { reportDetail() }
   }
+  func scrollViewDidScroll(_ scrollView: UIScrollView) {
+    rememberFraming()
+  }
+
+  private func rememberFraming() {
+    guard let framingKey, !restoringFraming, picture.bounds.width > 0, picture.bounds.height > 0 else { return }
+    let center = convert(CGPoint(x: bounds.midX, y: bounds.midY), to: picture)
+    framing?.positions[framingKey] = .init(
+      zoom: zoomScale,
+      center: CGPoint(x: center.x / picture.bounds.width, y: center.y / picture.bounds.height))
+  }
+
   private func reportDetail() {
     guard let onDetail, viewport != .zero else { return }
     let pixels = max(picture.frame.width, picture.frame.height) * traitCollection.displayScale

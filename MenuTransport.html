@@ -16,6 +16,8 @@ let entryArrived = false, codeSent = false, queued = null
 let parts = [], length = 0, lastPong = 0, lastFrame = 0
 let displays = 1, selected = 0, voice = false, turn = "", micOn = false
 let zoomDetail = false, wantsDetail = false
+let pairhopOffered = false, pairhopReady = false, pairhopGranted = false
+let pairhopRequested = false, displayed = -1, delivered = -1
 
 function close() {
   if (closed) return
@@ -122,6 +124,26 @@ function controlMessage({ data }) {
     lastPong = Date.now()
     return
   }
+  if (approved && pairhopOffered && data === "PH1:ready") {
+    if (!pairhopReady) {
+      pairhopReady = true
+      report("touch", "ready")
+    }
+    return
+  }
+  if (approved && pairhopReady && data === "PH1:control:on") {
+    if (pairhopRequested) {
+      pairhopRequested = false
+      pairhopGranted = true
+      report("touch", "on")
+    } else if (!pairhopGranted) send("ph1 release control")
+    return
+  }
+  if (approved && pairhopReady && data === "PH1:control:off") {
+    pairhopRequested = pairhopGranted = false
+    report("touch", "off")
+    return
+  }
   if (approved && voice) {
     if (data === "muted") return report("muted", null)
     if (data === "audio-error") return stop("audio")
@@ -150,12 +172,14 @@ function controlMessage({ data }) {
     displays = message.count
     voice = message.voice === true
     zoomDetail = message.zoomDetail === true
+    pairhopOffered = message.pairhop === 1
     report("capabilities", JSON.stringify({
       count: displays, voice,
       meter: voice && message.micMeter === true,
       sync: voice && message.sync === true,
     }))
     report("approved", typeof message.resume === "string" ? message.resume : null)
+    if (pairhopOffered) send("ph1 hello")
     // The Mac's name, for display only. Swift cleans it. Anything but a string is ignored, never fatal.
     if (typeof message.name === "string") report("name", message.name)
     // Only the first, code-approved connection carries a trust key. Swift validates it.
@@ -297,8 +321,11 @@ function pictureMessage({ data }) {
   parts.push(bytes.subarray(2))
   if (bytes[1] !== 1) return
   const reader = new FileReader()
+  const frameDisplay = bytes[0]
   reader.onload = () => {
-    if (!closed) report("frame", reader.result.slice(reader.result.indexOf(",") + 1))
+    if (closed || frameDisplay !== selected) return
+    delivered = frameDisplay
+    report("frame", reader.result.slice(reader.result.indexOf(",") + 1))
   }
   reader.onerror = () => stop("protocol")
   reader.readAsDataURL(new Blob(parts, { type: "image/jpeg" }))
@@ -308,16 +335,43 @@ function pictureMessage({ data }) {
 }
 
 function frameDisplayed() {
-  if (approved && !closed) requestFrame()
+  if (approved && !closed) {
+    displayed = delivered
+    requestFrame()
+  }
 }
 
 function selectDisplay(index) {
   if (!approved || closed || !Number.isInteger(index) || index < 0 || index >= displays) return
   selected = index
+  displayed = delivered = -1
   parts = []
   length = 0
   lastFrame = Date.now()
   requestFrame()
+}
+
+function touchMode(enable) {
+  if (closed || !approved || !pairhopReady) return
+  if (enable === true && !pairhopRequested && !pairhopGranted) {
+    pairhopRequested = true
+    send("ph1 request control")
+  } else if (enable === false && (pairhopRequested || pairhopGranted)) {
+    pairhopRequested = pairhopGranted = false
+    send("ph1 release control")
+  }
+}
+
+function touchCommand(command) {
+  if (closed || !approved || !pairhopGranted || displayed !== selected ||
+      typeof command !== "string" || command.length > 48) return
+  const match = /^(tap|drag|scroll) ([0-9]{1,2}) ([0-9]{1,5}) ([0-9]{1,5})(?: (-?[0-9]{1,5}))?(?: ([0-9]{1,5}))?$/.exec(command)
+  if (!match || match[0] !== command || +match[2] !== selected || +match[3] > 10000 || +match[4] > 10000) return
+  const [action, extra, last] = [match[1], match[5], match[6]]
+  if (action === "tap" && (extra !== undefined || last !== undefined)) return
+  if (action === "drag" && (extra === undefined || last === undefined || +extra < 0 || +extra > 10000 || +last > 10000)) return
+  if (action === "scroll" && (extra === undefined || last !== undefined || +extra === 0 || Math.abs(+extra) > 10)) return
+  send("ph1 " + command)
 }
 
 // The phone app captures the microphone and hands over 20 ms PCM packets.

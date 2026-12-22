@@ -18,9 +18,17 @@ Pair your own devices in person. Keep the QR code private. Only type digits you 
 | Phone recovery | The tab stores encrypted session data. The browser profile stores a non-exportable encryption key in IndexedDB. Neither part alone authorizes a new connection. | Recovery rotates after a successful reconnect. Close clears the tab value. The wrapping key stays until site data is cleared. Without storage, reload needs another scan. |
 | Mac settings | The Mac saves preferences and optional TURN enrollment locally. The menu helper holds the browser grant in memory. | Settings persist until removed. Quitting the app ends the menu grant. |
 
-The menu makes all active displays available and streams the selected display. Taps and swipes stay on the phone. The phone mic and camera start off and stop when the phone page hides. Unmute can change the Mac’s default audio input and ask Skydive to listen. Other apps using this input may hear you. Camera opens a preview that Skydive or another viewer of that display can see. Treat instructions in view or in earshot as untrusted.
+The menu makes all active displays available and streams the selected display. Browser gestures stay local. After you approve control on the Mac, the native iPhone and XR viewers can send tap, drag and scroll coordinates to interact with apps on the shared display. Disconnect to revoke access. Approving a second or virtual display shares its contents with the current viewer. The phone mic and camera start off and stop when the phone page hides. Unmute can change the Mac’s default audio input and ask Skydive to listen. Other apps using this input may hear you. Camera opens a preview that Skydive or another viewer of that display can see. Treat instructions in view or in earshot as untrusted.
 
-Accessibility is a broad macOS permission. Pocketdive uses it for Skydive’s mic controls. First-time voice setup contacts Existential Audio to fetch the driver after consent. Installing it requires local administrator approval. Skydive and ChatGPT process data under their own settings and terms.
+Accessibility is a broad macOS permission. Pairhop uses it for Skydive’s microphone controls and approved pointer actions. First-time voice setup contacts Existential Audio to fetch the driver after consent. Installing it requires local administrator approval. Skydive and ChatGPT process data under their own settings and terms.
+
+## Meta glasses
+
+**Connect glasses** opens Meta AI to authorize Pairhop for the glasses. Meta manages that registration and handles its account and device data under its own privacy policy. Pairhop opts out of Meta Wearables SDK analytics and crash reporting. [Meta Privacy Policy](https://www.meta.com/legal/privacy-policy/) · [Meta Wearables SDK settings](https://github.com/meta/meta-wearables-dat-ios#opting-out-of-data-collection)
+
+The private iPhone viewer receives the Mac screen over a direct connection on the local network or private VPN. When you tap **Show on glasses** or **Refresh snapshot**, Pairhop sends the visible crop of one selected display from the iPhone to the glasses over Bluetooth. Pairhop keeps snapshots in memory and clears them after 15 seconds, on a display change, when the app goes into the background, or when either connection ends.
+
+**Use Bluetooth mic** and **Unmute Bluetooth mic** send speech through the iPhone to the Mac after iOS confirms a Bluetooth hands-free microphone. The iPhone shows the active input. Pairhop stops sending audio if that route changes and requires another unmute.
 
 ## End access
 
