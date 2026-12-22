@@ -165,6 +165,7 @@ func makeCode(_ invitation: String) -> NSImage? {
         pocketLink = nil
         forgetCopiedLink()
         privateInvitation = nil
+        showsPrivateQR = false
         clearCopiedPrivateInvitation()
       }
     }
@@ -175,6 +176,7 @@ func makeCode(_ invitation: String) -> NSImage? {
   @Published var linkCopied = false
   private var copiedChange: Int?
   private var privateInvitation: String?
+  @Published private(set) var showsPrivateQR = false
   @Published private(set) var privateInvitationCopied = false
   private var privatePasteboard: (board: NSPasteboard, changeCount: Int)?
   private var privatePasteboardExpiry: Task<Void, Never>?
@@ -485,6 +487,7 @@ func makeCode(_ invitation: String) -> NSImage? {
     popoverOpen = false
     phoneDigits = ""
     voiceSetup = false
+    showsPrivateQR = false
     if privateMode && paired && child == nil {
       privateSharing(false)
       return
@@ -783,14 +786,21 @@ func makeCode(_ invitation: String) -> NSImage? {
     }
     if privateMode && paired && !popoverOpen {
       privateSharing(false)
+      notice = Model.privateSharingStoppedNotice
       return
     }
     notice =
       "Couldn’t run the host. Stop any Terminal copy of Pocketdive and check Keychain access, then turn sharing on again."
   }
+  static let privateSharingStoppedNotice = "Private sharing stopped unexpectedly. Choose Add Pairhop XR to try again."
+
+  var canEnterPrivateSharing: Bool { !connected && (!trustedListening || trustedIdle) }
   var canPairXR: Bool {
-    showsPairedCard && !privateMode && !connected && !recovering && !browser && !running
+    showsPairedCard && !privateMode && canEnterPrivateSharing && !recovering && !browser && !running
       && !installingMic && !isLockedNow && (child == nil || trustedIdle)
+  }
+  func setPrivateQRVisible(_ visible: Bool) {
+    showsPrivateQR = visible && running && qr != nil
   }
   func pairXR() {
     guard canPairXR else { return }
@@ -798,8 +808,10 @@ func makeCode(_ invitation: String) -> NSImage? {
     notice = ""
   }
   func privateSharing(_ active: Bool) {
-    guard !connected, !active || !trustedListening || trustedIdle else { return }
-    if pocket || trustedListening || (!active && privateMode && child != nil) { stop("private-mode") }
+    guard !connected, !active || canEnterPrivateSharing else { return }
+    let leavingPrivateMode = privateMode && !active
+    if pocket || trustedListening || (leavingPrivateMode && child != nil) { stop("private-mode") }
+    if leavingPrivateMode { notice = forgetPending ? forgetFailedNotice : "" }
     privateMode = active
     if !active {
       shareSecondDisplay = false
@@ -1279,11 +1291,17 @@ func makeCode(_ invitation: String) -> NSImage? {
     case "web": webReady = browser && value == "ready"
     case "confirm": confirmBrowser(value)
     case "ready":
-      guard !browser, !pocket, !trustedListening, value.hasPrefix("R1:"), let code = makeCode(value) else { return }
+      guard !browser, !pocket, !trustedListening else { return }
+      guard value.hasPrefix("R1:"), let code = makeCode(value) else {
+        stop("invalid-private-invitation")
+        notice = "Couldn’t create a private invitation. Try turning on Sharing again."
+        return
+      }
       clearCopiedPrivateInvitation()
       privateInvitation = value
       qr = code
       running = true
+      setPrivateQRVisible(privateMode && paired)
       updateIcon?()
       if !testMode && !CGPreflightScreenCaptureAccess() {
         notice = "Allow Screen Recording in Settings to share the Mac’s display."

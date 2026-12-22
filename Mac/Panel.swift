@@ -8,18 +8,17 @@ private let sky = Bundle.main.url(forResource: "sky", withExtension: "webp").fla
 
 struct Panel: View {
   @ObservedObject var m: Model
-  @State private var pair = false
   @State private var settings = false
   @State private var advanced = false
+  @State private var privatePairingBlocked = false
   @State private var terms = false
   @State private var accessHelp = false
   @State private var confirmForget = false
   @FocusState private var codeFocused: Bool
 
-  init(m: Model, confirmingForget: Bool = false, showingPrivateQR: Bool = false) {
+  init(m: Model, confirmingForget: Bool = false) {
     _m = ObservedObject(wrappedValue: m)
     _confirmForget = State(initialValue: confirmingForget)
-    _pair = State(initialValue: showingPrivateQR)
   }
 
   var body: some View {
@@ -29,9 +28,9 @@ struct Panel: View {
     }.frame(width: 358).frame(maxHeight: m.menuHeight)
       .fixedSize(horizontal: false, vertical: true).background(ink)
       .onDisappear {
-        pair = false; settings = false; advanced = false; terms = false; accessHelp = false; confirmForget = false
+        settings = false; advanced = false; terms = false; accessHelp = false; confirmForget = false
+        privatePairingBlocked = false
       }
-      .onChange(of: m.running) { _, running in pair = running && m.privateMode && m.paired }
       .task {
         while !Task.isCancelled && !m.testMode {
           do { try await Task.sleep(for: .seconds(1)) } catch { return }
@@ -369,7 +368,12 @@ struct Panel: View {
       Divider()
       Text("Other ways to connect").font(.headline)
       Button("Pair from a browser on this Mac") { m.openPocketdive() }
-      Button("Use Pairhop XR or the iPhone app") { m.privateSharing(true); settings = false; advanced = false }
+      Button("Use Pairhop XR or the iPhone app") {
+        m.privateSharing(true)
+        privatePairingBlocked = !m.privateMode
+        if m.privateMode { settings = false; advanced = false }
+      }
+      if privatePairingBlocked { detail("Your iPhone is reconnecting. Try again in a moment.") }
     }
   }
 
@@ -387,7 +391,7 @@ struct Panel: View {
       detail("Turn on Sharing when you’re ready. Your iPhone stays paired and can reconnect when you return.")
     }
     if !m.running && !m.notice.isEmpty { detail(m.notice) }
-    if pair, let qr = m.qr {
+    if m.showsPrivateQR, let qr = m.qr {
       code(qr).frame(maxWidth: .infinity)
       detail("Scan in Pairhop XR or the iPhone app. This reusable invitation is private.")
       HStack(spacing: 14) {
@@ -396,7 +400,7 @@ struct Panel: View {
         } else {
           Button("Copy R1 invitation") { m.copyPrivateInvitation() }
         }
-        Button("Done") { pair = false }
+        Button("Done") { m.setPrivateQRVisible(false) }
       }
       detail("The copy stays on this Mac and clears after one minute. Use the QR on your glasses.")
     } else {
@@ -405,12 +409,11 @@ struct Panel: View {
       detail("Use the same Wi-Fi or a VPN that reaches this Mac.")
       meter
       if m.running {
-        action("Pair a device", "qrcode") { pair = true }.disabled(m.qr == nil)
+        action("Pair a device", "qrcode") { m.setPrivateQRVisible(true) }.disabled(m.qr == nil)
       }
     }
     if !m.connected && (m.paired || !m.running) {
       action(m.paired ? "Back to paired iPhone" : "Back to browser pairing", "chevron.left") {
-        pair = false
         m.privateSharing(false)
       }
     }
