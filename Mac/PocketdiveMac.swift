@@ -498,7 +498,7 @@ func makeCode(_ invitation: String) -> NSImage? {
     phoneDigits = ""
     voiceSetup = false
     showsPrivateQR = false
-    if privateMode && paired && child == nil {
+    if privateMode && child == nil {
       privateSharing(false)
       return
     }
@@ -805,16 +805,13 @@ func makeCode(_ invitation: String) -> NSImage? {
   static let privateSharingStoppedNotice = "Private sharing stopped unexpectedly. Choose Pairhop XR to try again."
 
   var canEnterPrivateSharing: Bool { !connected && (!trustedListening || trustedIdle) }
-  var showsPairXRShortcut: Bool {
-    switch mainScreen {
-    case .setup, .pairedNeedsScreen, .pairedCard, .pairing, .sessionClosed:
-      !remote && !voiceSetup && !installingMic && !pairing && !verifyingPhone && !codeEntry && !submitted
-    case .privateViewer, .live, .verification:
-      false
-    }
+  private var canOfferPairXR: Bool {
+    !privateMode && !running && !browser && !connected && !remote && !poppedOut
+      && !installingMic && !pairing && !verifyingPhone && !codeEntry && !submitted
   }
+  var showsPairXRShortcut: Bool { canOfferPairXR && !voiceSetup }
   var canPairXR: Bool {
-    showsPairXRShortcut && canEnterPrivateSharing && !recovering && !quitting && !isLockedNow
+    canOfferPairXR && canEnterPrivateSharing && !recovering && !quitting && !isLockedNow
       && (child == nil || pocket || trustedIdle)
   }
   func setPrivateQRVisible(_ visible: Bool) {
@@ -824,7 +821,8 @@ func makeCode(_ invitation: String) -> NSImage? {
     guard canPairXR else { return }
     cancelPermissionWait()
     privateSharing(true)
-    notice = ""
+    voiceSetup = false
+    notice = forgetPending ? forgetFailedNotice : ""
   }
   func privateSharing(_ active: Bool) {
     guard !connected, !active || canEnterPrivateSharing else { return }

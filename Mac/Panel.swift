@@ -10,6 +10,7 @@ struct Panel: View {
   @ObservedObject var m: Model
   @State private var settings = false
   @State private var advanced = false
+  @State private var privatePairingBlocked = false
   @State private var terms = false
   @State private var accessHelp = false
   @State private var confirmForget = false
@@ -28,6 +29,7 @@ struct Panel: View {
       .fixedSize(horizontal: false, vertical: true).background(ink)
       .onDisappear {
         settings = false; advanced = false; terms = false; accessHelp = false; confirmForget = false
+        privatePairingBlocked = false
       }
       .task {
         while !Task.isCancelled && !m.testMode {
@@ -57,7 +59,7 @@ struct Panel: View {
           preferences
         } else {
           if m.showsPairXRShortcut && !confirmForget {
-            Button { m.pairXR() } label: {
+            Button(action: openPairXR) {
               HStack {
                 Label("Pairhop XR", systemImage: "vision.pro")
                 Spacer()
@@ -69,8 +71,8 @@ struct Panel: View {
               .contentShape(Rectangle())
             }
             .buttonStyle(.plain)
-            .disabled(!m.canPairXR)
             .accessibilityHint("Open sharing for your glasses")
+            if privatePairingBlocked { detail(pairXRBlockedMessage) }
           }
           switch m.mainScreen {
           case .privateViewer: privateViewer
@@ -381,11 +383,26 @@ struct Panel: View {
       Divider()
       Text("Other ways to connect").font(.headline)
       Button("Pair from a browser on this Mac") { m.openPocketdive() }
-      Button("Use Pairhop XR or the iPhone app") {
-        m.pairXR()
-        if m.privateMode { settings = false; advanced = false }
-      }.disabled(!m.privateMode && !m.canPairXR)
+      if !m.poppedOut {
+        Button("Use Pairhop XR or the iPhone app", action: openPairXR)
+        if privatePairingBlocked { detail(pairXRBlockedMessage) }
+      }
     }
+  }
+
+  private func openPairXR() {
+    m.pairXR()
+    privatePairingBlocked = !m.privateMode
+    if m.privateMode {
+      settings = false
+      advanced = false
+    }
+  }
+  private var pairXRBlockedMessage: String {
+    if m.trustedListening && !m.trustedIdle {
+      return "Your iPhone is reconnecting. Try again in a moment."
+    }
+    return "Pairhop XR is unavailable right now. Try again in a moment."
   }
 
   @ViewBuilder private var privateViewer: some View {
