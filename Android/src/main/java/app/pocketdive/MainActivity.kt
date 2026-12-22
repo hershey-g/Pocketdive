@@ -710,7 +710,9 @@ class MainActivity : ComponentActivity() {
     override fun onConfigurationChanged(newConfig: Configuration) {
         super.onConfigurationChanged(newConfig)
         if (displayConfiguration.densityDpi != newConfig.densityDpi ||
-            displayConfiguration.fontScale != newConfig.fontScale
+            displayConfiguration.fontScale != newConfig.fontScale ||
+            displayConfiguration.screenWidthDp != newConfig.screenWidthDp ||
+            displayConfiguration.screenHeightDp != newConfig.screenHeightDp
         ) {
             redrawLiveViewer?.invoke()
         }
