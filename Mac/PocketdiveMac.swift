@@ -1254,9 +1254,15 @@ func makeCode(_ invitation: String) -> NSImage? {
     testMode ? (pairhopActiveDisplays.first ?? 0) : CGMainDisplayID()
   }
   private var firstExtendedDisplay: CGDirectDisplayID? {
-    pairhopActiveDisplays.first {
-      $0 != pairhopMainDisplay && (testMode || CGDisplayMirrorsDisplay($0) == kCGNullDirectDisplay)
+    Self.firstExtendedDisplay(in: pairhopActiveDisplays, main: pairhopMainDisplay,
+      excluding: pairhopVirtualDisplay?.displayID) {
+      !testMode && CGDisplayMirrorsDisplay($0) != kCGNullDirectDisplay
     }
+  }
+  static func firstExtendedDisplay(in displays: [CGDirectDisplayID], main: CGDirectDisplayID,
+                                   excluding virtual: CGDirectDisplayID?,
+                                   isMirrored: (CGDirectDisplayID) -> Bool) -> CGDirectDisplayID? {
+    displays.first { $0 != main && $0 != virtual && !isMirrored($0) }
   }
   private var canPostPairhopPointer: Bool {
     testMode ? testPairhopPointer != nil : AXIsProcessTrusted() && CGPreflightScreenCaptureAccess()
@@ -1308,10 +1314,8 @@ func makeCode(_ invitation: String) -> NSImage? {
       }
       if sendPairhopDecision(session, .second, allow: true, display: display) {
         pairhopSharedDisplay = display
-        if pairhopVirtualDisplay?.displayID != display {
-          pairhopVirtualDisplay?.close()
-          pairhopVirtualDisplay = nil
-        }
+        pairhopVirtualDisplay?.close()
+        pairhopVirtualDisplay = nil
       }
     case .virtual:
       guard privatePairhopViewer, !testMode, PairhopVirtualDisplay.isSupported else {

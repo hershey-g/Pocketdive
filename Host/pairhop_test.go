@@ -178,3 +178,31 @@ func TestPairhopExplicitReleaseAcknowledgesBothTransports(t *testing.T) {
 		})
 	}
 }
+
+func TestPairhopRejectsBusyAndThrottledRequests(t *testing.T) {
+	now := time.Now()
+	var replies, requests []string
+	p := newPairhop(true, true, func(s string) { replies = append(replies, s) })
+	p.event = func(event string, value any) {
+		if event == "ph-request" {
+			requests = append(requests, value.(string))
+		}
+	}
+	p.hello()
+	defer p.end()
+	p.command("request control", now)
+	p.command("request control", now.Add(100*time.Millisecond))
+	p.command("request virtual", now.Add(200*time.Millisecond))
+	p.command("release control", now.Add(300*time.Millisecond))
+	p.command("request control", now.Add(400*time.Millisecond))
+	p.command("request second", now.Add(500*time.Millisecond))
+	p.command("request second", now.Add(time.Second))
+	want := []string{"PH1:ready", "PH1:virtual:off", "PH1:control:off", "PH1:control:off", "PH1:second:off"}
+	if !slices.Equal(replies, want) {
+		t.Errorf("replies = %q, want %q", replies, want)
+	}
+	if len(requests) != 2 || !strings.HasSuffix(requests[0], " control") ||
+		!strings.HasSuffix(requests[1], " second") || p.pending != "second" {
+		t.Fatalf("requests = %q, pending = %q", requests, p.pending)
+	}
+}

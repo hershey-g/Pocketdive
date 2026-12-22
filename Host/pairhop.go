@@ -179,11 +179,16 @@ func (p *pairhopSession) command(text string, now time.Time) {
 		if kind != "control" && !(p.private && (kind == "second" || kind == "virtual")) {
 			return
 		}
-		if p.pending != "" || now.Sub(p.lastRequest) < time.Second {
+		// The original prompt will answer a repeat of the pending request.
+		if p.pending == kind {
 			return
 		}
 		if kind == "control" && p.control {
 			p.reply("PH1:control:on")
+			return
+		}
+		if p.pending != "" || now.Sub(p.lastRequest) < time.Second {
+			p.reply("PH1:" + kind + ":off")
 			return
 		}
 		if kind != "control" && p.releaseControl() {

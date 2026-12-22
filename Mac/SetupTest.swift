@@ -1996,11 +1996,7 @@ private func b64(_ text: String) -> String { Data(text.utf8).base64EncodedString
     m.share(true)
     guard let helper = m.child, let pipe = log.pipes.last else { return bad("synthetic helper did not start") }
     func take(_ line: String) { _ = m.take(line, from: helper) }
-    func drain() -> String {
-      var bytes = [UInt8](repeating: 0, count: 512)
-      let n = read(pipe.fileHandleForReading.fileDescriptor, &bytes, bytes.count)
-      return n > 0 ? String(decoding: bytes.prefix(n), as: UTF8.self) : ""
-    }
+    func drain() -> String { drained(pipe) }
     take("ready R1:synthetic-self-test")
     take("session 127.0.0.1")
     take("ph-start 8")
@@ -2031,16 +2027,28 @@ private func b64(_ text: String) -> String { Data(text.utf8).base64EncodedString
     take("ph-pointer 8 scroll 906 50 50 1")
     guard dispatched.count == 2, dispatched.last == .init(display: 805, action: .drag(0, 0, 10_000, 10_000))
     else { return bad("display grant leaked past exact selection") }
-    m.screenLocked = true
-    take("ph-pointer 8 tap 701 5 6")
-    m.screenLocked = false
     take("ph-release 8 control")
     take("ph-pointer 8 tap 701 5 6")
     take("ph-end 8")
     take("ph-start 8")
     take("ph-request 8 control")
     guard !m.pairhopControlActive, m.pairhopConsent == nil, dispatched.count == 2
-    else { return bad("lock, release or session end left control active") }
+    else { return bad("release or session end left control active") }
+    take("ph-start 9")
+    take("ph-request 9 control")
+    m.decidePairhop(true)
+    guard m.pairhopControlActive, drain() == "ph-decision 9 control 1\n"
+    else { return bad("lock fixture did not have an active control grant") }
+    m.screenDidLock()
+    guard m.screenLocked, !m.pairhopControlActive, m.child == nil, !m.connected
+    else { return bad("screen lock did not clear the live grant and session") }
+    m.screenDidUnlock()
+    guard !m.pairhopControlActive, !m.take("ph-pointer 9 tap 701 5 6", from: helper), dispatched.count == 2
+    else { return bad("the previous helper regained control after unlock") }
+    let onlyVirtual = Model.firstExtendedDisplay(in: [701, 805], main: 701, excluding: 805) { _ in false }
+    let withPhysical = Model.firstExtendedDisplay(in: [701, 805, 906, 907], main: 701, excluding: 805) { $0 == 906 }
+    guard onlyVirtual == nil, withPhysical == 907
+    else { return bad("second display selection must exclude the Pairhop virtual display and mirrors") }
     let bounds = CGRect(x: -500, y: 10, width: 100, height: 200)
     guard PairhopPointer.point(10_000, 10_000, in: bounds) == CGPoint(x: -401, y: 209)
     else { return bad("pointer transform leaves the display") }
