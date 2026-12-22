@@ -73,15 +73,27 @@ func TestSession(t *testing.T) {
 }
 func TestSecondDisplaySharingRequiresHostConsent(t *testing.T) {
 	host := Host{}
-	if host.wantsDisplayPair("pair") {
+	if host.allowsSecondDisplay() {
 		t.Fatal("a paired device can request the second display without host consent")
 	}
 	host.secondDisplay = true
-	if host.wantsDisplayPair("pair") != (runtime.GOOS == "darwin") {
+	if host.allowsSecondDisplay() != (runtime.GOOS == "darwin") {
 		t.Fatal("second display sharing must require consent and a Mac host")
 	}
-	if host.wantsDisplayPair("") {
-		t.Fatal("ordinary frame requests must still show the main display after host consent")
+	for _, mode := range []string{"second", "pair", "second-detail", "pair-detail"} {
+		frame, count := demoFrame(parseFrameRequest(mode, true), false)
+		im, err := jpeg.Decode(bytes.NewReader(frame))
+		if err != nil || count != 1 {
+			t.Fatalf("%s did not return a single JPEG without consent: %v", mode, err)
+		}
+		r, _, b, _ := im.At(400, 150).RGBA()
+		wantWidth := 800
+		if strings.HasSuffix(mode, "-detail") {
+			wantWidth *= 2
+		}
+		if r >= b || im.Bounds().Dx() != wantWidth {
+			t.Fatalf("%s showed more than the main display without consent", mode)
+		}
 	}
 }
 
@@ -134,6 +146,66 @@ func TestFramePairOptIn(t *testing.T) {
 			if leftB <= leftR || rightR <= rightB || gapR > 4096 || gapG > 4096 || gapB > 4096 {
 				t.Fatal("pair must contain two distinct displays with a dark divider")
 			}
+		}
+	}
+}
+
+func TestXRFrameModes(t *testing.T) {
+	token := strings.Repeat("t", 43)
+	server := httptest.NewServer(&Host{demo: true, token: token})
+	defer server.Close()
+	header := http.Header{"Authorization": []string{"Bearer " + token}}
+	conn, _, err := websocket.DefaultDialer.Dial("ws"+server.URL[4:]+"/session", header)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer conn.Close()
+	conn.SetReadDeadline(time.Now().Add(5 * time.Second))
+
+	mac := runtime.GOOS == "darwin"
+	for _, test := range []struct {
+		mode, xr      string
+		width, height int
+	}{
+		{"main", "aura", 800, 500},
+		{"second", "aura", 800, 500},
+		{"pair", "android", 1616, 500},
+		{"main-detail", "aura", 1600, 1000},
+		{"second-detail", "aura", 1600, 1000},
+		{"pair-detail", "android", 3232, 1000},
+		{"", "", 800, 500},
+		{"main", "other", 800, 500},
+	} {
+		if err := conn.WriteJSON(Event{Op: "frame", Text: test.mode, XR: test.xr}); err != nil {
+			t.Fatal(err)
+		}
+		if test.xr == "aura" || test.xr == "android" {
+			want := "XR1:1"
+			if mac {
+				want = "XR1:2"
+			}
+			kind, data, err := conn.ReadMessage()
+			if err != nil || kind != websocket.TextMessage || string(data) != want {
+				t.Fatalf("%s metadata: %d %q %v", test.mode, kind, data, err)
+			}
+		}
+		kind, data, err := conn.ReadMessage()
+		if err != nil || kind != websocket.BinaryMessage || len(data) > 8*1024*1024 {
+			t.Fatalf("%s JPEG: kind %d, %d bytes, %v", test.mode, kind, len(data), err)
+		}
+		image, err := jpeg.Decode(bytes.NewReader(data))
+		if err != nil {
+			t.Fatal(err)
+		}
+		if !mac && strings.HasPrefix(test.mode, "pair") {
+			test.width = 800 * (test.height / 500)
+		}
+		if image.Bounds().Dx() != test.width || image.Bounds().Dy() != test.height {
+			t.Fatalf("%s size %v, want %dx%d", test.mode, image.Bounds().Size(), test.width, test.height)
+		}
+		r, _, b, _ := image.At(test.width/4, test.height/4).RGBA()
+		if (r > b) != (mac && strings.HasPrefix(test.mode, "second")) {
+			t.Fatalf("%s returned wrong display", test.mode)
 		}
 	}
 }

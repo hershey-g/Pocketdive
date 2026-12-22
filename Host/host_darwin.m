@@ -47,7 +47,7 @@ static CGImageRef copyScreenshot(DisplayCapture *capture, bool detail, bool boun
     CGFloat scale = detail
         ? MIN(capture->filter.pointPixelScale, 2560 / MAX(rect.size.width, rect.size.height))
         : MIN(1, 1280 / rect.size.width);
-    // A paired canvas is at most 2576 × 2160, including the gap.
+    // A private frame stays within 2160 high, including when it combines displays.
     if (bounded) scale = MIN(scale, 2160 / rect.size.height);
     SCStreamConfiguration *config = [[[SCStreamConfiguration alloc] init] autorelease];
     config.width = MAX(1, lround(rect.size.width * scale));
@@ -119,8 +119,7 @@ static CGDirectDisplayID secondaryDisplay(CGDirectDisplayID main) {
     return secondary;
 }
 
-static CGImageRef copyDisplayPair(CGImageRef primary, CGImageRef secondary) {
-    const size_t gap = 16;
+static CGImageRef copyDisplayPair(CGImageRef primary, CGImageRef secondary, size_t gap) {
     size_t primaryWidth = CGImageGetWidth(primary);
     size_t primaryHeight = CGImageGetHeight(primary);
     size_t secondaryWidth = CGImageGetWidth(secondary);
@@ -147,32 +146,54 @@ static CGImageRef copyDisplayPair(CGImageRef primary, CGImageRef secondary) {
     return image;
 }
 
-void *grabPair(int *size) {
-    static DisplayCapture primaryCapture, secondaryCapture;
+static void *encodePrivateJPEG(CGImageRef image, int *size, bool detail) {
     const NSUInteger byteLimit = 8 * 1024 * 1024;
+    if (CGImageGetWidth(image) > 12000000 / CGImageGetHeight(image)) return NULL;
+    void *jpeg = encodeJPEG(image, size, detail ? @0.76 : @0.64, byteLimit);
+    if (!jpeg) jpeg = encodeJPEG(image, size, @0.45, byteLimit);
+    return jpeg;
+}
+
+// Mode values are shared with displayMode in main.go.
+enum { PrivateMain, PrivateSecond, PrivatePair };
+void *grabPrivate(int *size, int *displayCount, int mode, bool detail, bool allowSecond) {
+    static DisplayCapture primaryCapture, secondaryCapture;
     @autoreleasepool {
+        *displayCount = 1;
         if (!CGPreflightScreenCaptureAccess() && !CGRequestScreenCaptureAccess()) return NULL;
         CGDirectDisplayID main = CGMainDisplayID();
-        CGDirectDisplayID secondary = secondaryDisplay(main);
+        CGDirectDisplayID secondary = allowSecond ? secondaryDisplay(main) : kCGNullDirectDisplay;
         if (!secondary) clearCapture(&secondaryCapture);
-        if (!prepareCapture(&primaryCapture, main, true)) return NULL;
-        CGImageRef primaryImage = copyScreenshot(&primaryCapture, false, true);
-        if (!primaryImage) return NULL;
-
-        void *jpeg = NULL;
-        if (secondary && prepareCapture(&secondaryCapture, secondary, true)) {
-            CGImageRef secondaryImage = copyScreenshot(&secondaryCapture, false, true);
-            if (secondaryImage) {
-                CGImageRef pair = copyDisplayPair(primaryImage, secondaryImage);
-                CGImageRelease(secondaryImage);
-                if (pair) {
-                    jpeg = encodeJPEG(pair, size, @0.64, byteLimit);
-                    if (!jpeg) jpeg = encodeJPEG(pair, size, @0.45, byteLimit);
-                    CGImageRelease(pair);
-                }
-            }
+        bool secondReady = secondary && prepareCapture(&secondaryCapture, secondary, true);
+        *displayCount = secondReady ? 2 : 1;
+        CGImageRef secondaryImage = secondReady && mode != PrivateMain
+            ? copyScreenshot(&secondaryCapture, detail, true) : NULL;
+        if (mode != PrivateMain && !secondaryImage) *displayCount = 1;
+        if (mode == PrivateSecond && secondaryImage) {
+            void *jpeg = encodePrivateJPEG(secondaryImage, size, detail);
+            CGImageRelease(secondaryImage);
+            secondaryImage = NULL;
+            if (jpeg) return jpeg;
+            *displayCount = 1;
         }
-        if (!jpeg) jpeg = encodeJPEG(primaryImage, size, @0.64, byteLimit);
+
+        CGImageRef primaryImage = prepareCapture(&primaryCapture, main, true)
+            ? copyScreenshot(&primaryCapture, detail, true) : NULL;
+        if (!primaryImage) {
+            if (secondaryImage) CGImageRelease(secondaryImage);
+            return NULL;
+        }
+        void *jpeg = NULL;
+        if (secondaryImage) {
+            CGImageRef pair = copyDisplayPair(primaryImage, secondaryImage, detail ? 32 : 16);
+            CGImageRelease(secondaryImage);
+            if (pair) {
+                jpeg = encodePrivateJPEG(pair, size, detail);
+                CGImageRelease(pair);
+            }
+            if (!jpeg) *displayCount = 1;
+        }
+        if (!jpeg) jpeg = encodePrivateJPEG(primaryImage, size, detail);
         CGImageRelease(primaryImage);
         return jpeg;
     }

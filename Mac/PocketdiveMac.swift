@@ -1310,6 +1310,10 @@ func makeCode(_ invitation: String) -> NSImage? {
       phoneNamed(value)
     case "trust":
       handleTrust(value)
+    case "xr-client":
+      guard running, connected, !browser, !pocket, !trustedListening else { return }
+      if value == "aura" { peer = "Pairhop XR · XREAL Aura" }
+      if value == "android" { peer = "Pairhop XR · Android" }
     case "session":
       if value == "-" {
         if trustedListening {
