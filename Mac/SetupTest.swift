@@ -2074,7 +2074,7 @@ private func b64(_ text: String) -> String { Data(text.utf8).base64EncodedString
     take("ph-device 1 \(device)")
     take("ph-request 1 control")
     guard m.canRememberPairhopDevice, !m.rememberPairhopDevice, !m.pairhopControlActive else { return bad("default consent") }
-    m.rememberPairhopDevice = true
+    m.setRememberPairhopDevice(true)
     m.decidePairhop(false)
     guard m.pairhopRememberedDevices.isEmpty, drained(pipe) == "ph-decision 1 control 0\n" else { return bad("denied device was remembered") }
     take("ph-request 1 control")
@@ -2083,7 +2083,7 @@ private func b64(_ text: String) -> String { Data(text.utf8).base64EncodedString
     guard m.pairhopRememberedDevices.isEmpty, drained(pipe) == "ph-decision 1 control 1\n" else { return bad("unchecked approval was remembered") }
     take("ph-release 1 control")
     take("ph-request 1 control")
-    m.rememberPairhopDevice = true
+    m.setRememberPairhopDevice(true)
     m.decidePairhop(true)
     guard m.pairhopRememberedDevices == [device], drained(pipe) == "ph-decision 1 control 1\n" else { return bad("opt-in was not saved") }
     take("ph-end 1")
@@ -2113,7 +2113,7 @@ private func b64(_ text: String) -> String { Data(text.utf8).base64EncodedString
           Model(defaults: defaults).pairhopRememberedDevices.isEmpty else { return bad("revocation left live or remembered control") }
     take("ph-request 2 control")
     guard m.pairhopConsent == .control, !m.pairhopControlActive else { return bad("revoked device skipped a new prompt") }
-    m.rememberPairhopDevice = true
+    m.setRememberPairhopDevice(true)
     m.decidePairhop(true)
     m.stop()
     let offline = Model(defaults: defaults)

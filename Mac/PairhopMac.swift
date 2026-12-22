@@ -162,7 +162,7 @@ func makeCode(_ invitation: String) -> NSImage? {
   @Published private(set) var pairhopControlActive = false
   @Published private(set) var pairhopRememberedDevices: Set<String>
   @Published private var pairhopVerifiedDevice: String?
-  @Published var rememberPairhopDevice = false
+  @Published private(set) var rememberPairhopDevice = false
   private static let pairhopRememberedDevicesKey = "pairhop.control.rememberedDevices"
   private var pairhopRequiresManualControl = false
   private var pairhopSession: UInt64?
@@ -1310,6 +1310,11 @@ func makeCode(_ invitation: String) -> NSImage? {
   var canRememberPairhopDevice: Bool {
     guard pairhopConsent == .control, privatePairhopViewer, let fingerprint = pairhopVerifiedDevice else { return false }
     return !pairhopRememberedDevices.contains(fingerprint)
+  }
+
+  func setRememberPairhopDevice(_ remember: Bool) {
+    guard (testMode || PairhopPointer.localConsentEvent), canRememberPairhopDevice else { return }
+    rememberPairhopDevice = remember
   }
 
   func forgetPairhopDevice(_ fingerprint: String) {

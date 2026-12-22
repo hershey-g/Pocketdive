@@ -102,7 +102,8 @@ struct Panel: View {
             heading(consent.title, "lock.shield")
             detail(consent.detail)
             if m.canRememberPairhopDevice {
-              Toggle("Remember this device", isOn: $m.rememberPairhopDevice).toggleStyle(.checkbox)
+              Toggle("Remember this device", isOn: Binding(get: { m.rememberPairhopDevice },
+                set: { m.setRememberPairhopDevice($0) })).toggleStyle(.checkbox)
               detail("Allow control when this device asks in a future private session.")
             }
             HStack(spacing: 14) {
