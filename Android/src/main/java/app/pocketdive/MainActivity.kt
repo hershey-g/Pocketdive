@@ -379,6 +379,7 @@ class MainActivity : ComponentActivity() {
         var latency: Double? = null
         var lastStatusUpdate = 0L
         var toolsVisible = true
+        var touchingTools = false
         var screenButtons = emptyMap<Screen, Button>()
         lateinit var tools: View
         lateinit var qualityLabel: TextView
@@ -433,7 +434,7 @@ class MainActivity : ComponentActivity() {
         val hideTools = object : Runnable {
             override fun run() {
                 if (!connected) return
-                if (tools.hasFocus() || (getSystemService(android.view.accessibility.AccessibilityManager::class.java)
+                if (touchingTools || tools.hasFocus() || (getSystemService(android.view.accessibility.AccessibilityManager::class.java)
                         ?.isTouchExplorationEnabled == true)) {
                     root.postDelayed(this, 3_000)
                     return
@@ -442,11 +443,14 @@ class MainActivity : ComponentActivity() {
                 syncControls()
             }
         }
-        fun setTools(visible: Boolean = true) {
+        fun refreshToolsTimeout() {
             root.removeCallbacks(hideTools)
+            if (toolsVisible && connected) root.postDelayed(hideTools, 3_000)
+        }
+        fun setTools(visible: Boolean = true) {
             toolsVisible = visible
             syncControls()
-            if (visible && connected) root.postDelayed(hideTools, 3_000)
+            refreshToolsTimeout()
         }
         fun choose(option: Screen) {
             screen = option
@@ -534,7 +538,22 @@ class MainActivity : ComponentActivity() {
                 }
             }
             val maxToolsHeight = dp((resources.configuration.screenHeightDp - 152).coerceAtLeast(96))
+            touchingTools = false
             tools = object : ScrollView(this) {
+                override fun dispatchTouchEvent(event: MotionEvent): Boolean {
+                    when (event.actionMasked) {
+                        MotionEvent.ACTION_DOWN -> touchingTools = true
+                        MotionEvent.ACTION_UP, MotionEvent.ACTION_CANCEL -> touchingTools = false
+                    }
+                    refreshToolsTimeout()
+                    return super.dispatchTouchEvent(event)
+                }
+
+                override fun onScrollChanged(left: Int, top: Int, oldLeft: Int, oldTop: Int) {
+                    super.onScrollChanged(left, top, oldLeft, oldTop)
+                    refreshToolsTimeout()
+                }
+
                 override fun onMeasure(widthMeasureSpec: Int, heightMeasureSpec: Int) {
                     val parentLimit = if (MeasureSpec.getMode(heightMeasureSpec) == MeasureSpec.UNSPECIFIED) {
                         maxToolsHeight

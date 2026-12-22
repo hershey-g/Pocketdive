@@ -50,5 +50,4 @@ On an XR headset, check Home Space launch, resizing, controller or hand selectio
 
 ## Beta and Play
 
-
 Build the separate direct-install beta with `gradle assembleBeta` and the Play app bundle with `gradle bundleRelease`. Both outputs require signing outside the checkout. The beta uses `app.pocketdive.beta` and separate storage. No pairing information migrates between the two apps. See [Play checklist](play/checklist.md) and [listing text](play/listing.md).
