@@ -2,6 +2,11 @@
 package main
 
 import (
+	"crypto/ecdsa"
+	"crypto/elliptic"
+	"crypto/rand"
+	"crypto/sha256"
+	"encoding/hex"
 	"fmt"
 	"runtime"
 	"strconv"
@@ -14,6 +19,13 @@ import (
 var pairhopSerial atomic.Uint64
 var activePairhop sync.Map // authenticated transport session ID -> *pairhopSession
 
+const (
+	pairhopCommandLimit = 96
+	pairhopProofPrefix  = "proof "
+	// An uncompressed P-256 key and a DER signature of at most 72 bytes.
+	pairhopProofLimit = len(pairhopProofPrefix) + 87 + 1 + 96
+)
+
 func pairhopSupported() bool { return panel && runtime.GOOS == "darwin" }
 
 type pairhopSession struct {
@@ -22,13 +34,16 @@ type pairhopSession struct {
 	private, demo            bool
 	control                  bool
 	pending                  string
+	challenge                string
 	secondID                 uint32
+	secondRevision           uint64
 	secondKind               string
 	shared                   map[int]uint32
 	lastRequest, lastPointer time.Time
 	reply                    func(string)
 	event                    func(string, any)
 	activeDisplay            func(uint32) bool
+	legacySecondDisplay      func() uint32
 }
 
 func newPairhop(private, demo bool, reply func(string)) *pairhopSession {
@@ -47,6 +62,12 @@ func (p *pairhopSession) hello() {
 	activePairhop.Store(p.id, p)
 	p.event("ph-start", p.id)
 	p.reply("PH1:ready")
+	if p.private {
+		var challenge [32]byte
+		rand.Read(challenge[:])
+		p.challenge = b64.EncodeToString(challenge[:])
+		p.reply("PH1:challenge:" + p.challenge)
+	}
 }
 
 func (p *pairhopSession) end() {
@@ -58,7 +79,9 @@ func (p *pairhopSession) end() {
 		p.id = 0
 		p.control = false
 		p.pending = ""
+		p.challenge = ""
 		p.secondID = 0
+		p.secondRevision = 0
 		p.secondKind = ""
 		p.shared = nil
 		p.lastRequest = time.Time{}
@@ -66,30 +89,52 @@ func (p *pairhopSession) end() {
 	}
 }
 
-func (p *pairhopSession) setPrivateShared(watchOnly bool, display int, id uint32, revision uint64) {
+func (p *pairhopSession) setPrivateShared(mode displayMode, id uint32, revision uint64, hasSecond bool) {
 	p.mu.Lock()
 	defer p.mu.Unlock()
-	if watchOnly || id == 0 {
+	if id == 0 || revision != p.secondRevision || mode == bothDisplays {
 		p.shared = nil
 		return
 	}
-	switch displayMode(display) {
+	switch mode {
 	case mainDisplay:
-		p.shared = map[int]uint32{display: id}
+		if p.shared == nil {
+			p.shared = make(map[int]uint32)
+		}
+		// Keep the other solo window's target only while it still matches
+		// the active, permitted secondary display.
+		if secondary := p.shared[int(secondDisplay)]; secondary != 0 &&
+			(!hasSecond || secondary == id || secondary != p.currentSecond()) {
+			delete(p.shared, int(secondDisplay))
+		}
+		p.shared[int(mainDisplay)] = id
 	case secondDisplay:
-		if revision != uint64(p.secondID) || (p.secondID != 0 && id != p.secondID) {
+		if !hasSecond || id != p.currentSecond() {
 			p.shared = nil
 			return
 		}
-		// A viewer can fetch a solo secondary frame for a separate view-only window.
-		// Keep its existing main target unless that display is now the secondary.
+		// A solo secondary replaces only that target, unless the capture
+		// now shows that the previous main target is the secondary.
 		if p.shared == nil || p.shared[int(mainDisplay)] == id {
 			p.shared = make(map[int]uint32)
 		}
-		p.shared[display] = id
+		p.shared[int(secondDisplay)] = id
 	default:
 		p.shared = nil
 	}
+}
+
+// Called under mu. The legacy sharing switch follows the first extended
+// display, so recheck the current selection before honoring a prior frame.
+func (p *pairhopSession) currentSecond() uint32 {
+	id := p.secondID
+	if id == 0 && p.legacySecondDisplay != nil {
+		id = p.legacySecondDisplay()
+	}
+	if id != 0 && p.activeDisplay(id) {
+		return id
+	}
+	return 0
 }
 
 func (p *pairhopSession) markShared(display int, id uint32) {
@@ -101,16 +146,20 @@ func (p *pairhopSession) markShared(display int, id uint32) {
 	p.shared[display] = id
 }
 
-func (p *pairhopSession) target() (uint32, bool) {
+func (p *pairhopSession) target() (uint32, uint64, bool) {
 	p.mu.Lock()
 	defer p.mu.Unlock()
-	return p.secondID, p.id != 0
+	return p.secondID, p.secondRevision, p.id != 0
 }
 
 func fieldsPairhop(text string) []string {
-	if len(text) == 0 || len(text) > 96 {
+	if len(text) == 0 || len(text) > pairhopCommandLimit {
 		return nil
 	}
+	return splitPairhop(text)
+}
+
+func splitPairhop(text string) []string {
 	for _, c := range []byte(text) {
 		if c < ' ' || c > '~' {
 			return nil
@@ -176,6 +225,10 @@ func parsePairhopPointer(fields []string) (pairhopPointer, bool) {
 }
 
 func (p *pairhopSession) command(text string, now time.Time) {
+	if strings.HasPrefix(text, pairhopProofPrefix) {
+		p.proveDevice(text)
+		return
+	}
 	fields := fieldsPairhop(text)
 	if len(fields) == 0 {
 		return
@@ -217,7 +270,14 @@ func (p *pairhopSession) command(text string, now time.Time) {
 	}
 	point, ok := parsePairhopPointer(fields)
 	id := p.shared[point.index]
-	if !ok || !p.control || p.demo || id == 0 || !p.activeDisplay(id) || now.Sub(p.lastPointer) < time.Second/30 {
+	if !ok || !p.control || p.demo || id == 0 {
+		return
+	}
+	if p.private && point.index == int(secondDisplay) && id != p.currentSecond() {
+		delete(p.shared, point.index)
+		return
+	}
+	if !p.activeDisplay(id) || now.Sub(p.lastPointer) < time.Second/30 {
 		return
 	}
 	p.lastPointer = now
@@ -226,6 +286,37 @@ func (p *pairhopSession) command(text string, now time.Time) {
 		message += " " + strconv.Itoa(v)
 	}
 	p.event("ph-pointer", message)
+}
+
+func (p *pairhopSession) proveDevice(text string) {
+	p.mu.Lock()
+	defer p.mu.Unlock()
+	if !p.private || p.id == 0 || p.challenge == "" || len(text) > pairhopProofLimit {
+		return
+	}
+	challenge := p.challenge
+	p.challenge = ""
+	fields := splitPairhop(text)
+	if len(fields) != 3 || len(fields[1]) != 87 || len(fields[2]) < 11 || len(fields[2]) > 96 {
+		return
+	}
+	publicBytes, err := b64.Strict().DecodeString(fields[1])
+	if err != nil || len(publicBytes) != 65 {
+		return
+	}
+	publicKey, err := ecdsa.ParseUncompressedPublicKey(elliptic.P256(), publicBytes)
+	if err != nil {
+		return
+	}
+	signature, err := b64.Strict().DecodeString(fields[2])
+	if err != nil {
+		return
+	}
+	message := sha256.Sum256([]byte("Pairhop control v1:" + challenge))
+	if ecdsa.VerifyASN1(publicKey, message[:], signature) {
+		fingerprint := sha256.Sum256(publicBytes)
+		p.event("ph-device", fmt.Sprintf("%d %s", p.id, hex.EncodeToString(fingerprint[:])))
+	}
 }
 
 func (p *pairhopSession) releaseControl() bool {
@@ -303,10 +394,12 @@ func (p *pairhopSession) decision(id uint64, kind string, allow bool, display ui
 		}
 		p.secondKind = kind
 		p.secondID = display
+		p.secondRevision++
 		p.shared = nil
 	} else if p.secondKind == kind {
 		p.secondKind = ""
 		p.secondID = 0
+		p.secondRevision++
 		p.shared = nil
 	}
 	value := "off"

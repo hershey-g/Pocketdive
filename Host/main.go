@@ -367,6 +367,9 @@ func (h *Host) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 			_ = c.Close()
 		}
 	})
+	if h.allowsSecondDisplay() {
+		ph.legacySecondDisplay = pairhopLegacySecondDisplay
+	}
 	defer ph.end()
 	go func() {
 		defer close(joined)
@@ -399,13 +402,13 @@ func (h *Host) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 					}
 				}
 				var actualDisplay uint32
-				target, supportsPointer := ph.target()
+				target, revision, supportsPointer := ph.target()
 				request.exactSecond = target
 				if supportsPointer && !h.demo {
 					request.actualDisplay = &actualDisplay
 				}
 				b, displayCount := h.captureFrame(request, capturePrivateFrame)
-				if newTarget, _ := ph.target(); request.mode != mainDisplay && target != newTarget {
+				if newTarget, newRevision, _ := ph.target(); request.mode != mainDisplay && revision != newRevision {
 					// The local grant changed mid-capture. Never send that frame.
 					// Use main for this reply and apply the new grant to the next request.
 					request.mode = mainDisplay
@@ -425,7 +428,7 @@ func (h *Host) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 					c.Close()
 					return
 				}
-				ph.setPrivateShared(request.mode == bothDisplays, int(request.mode), actualDisplay, uint64(target))
+				ph.setPrivateShared(request.mode, actualDisplay, revision, displayCount == 2)
 			}
 		}
 	}()
@@ -538,7 +541,8 @@ func valid(v Event) bool {
 	case "type":
 		return len(v.Text) > 0 && len(v.Text) <= 1024 && utf8.ValidString(v.Text) && !strings.ContainsRune(v.Text, 0)
 	case "pairhop":
-		return len(v.Text) <= 96
+		return len(v.Text) <= pairhopCommandLimit ||
+			(len(v.Text) <= pairhopProofLimit && strings.HasPrefix(v.Text, pairhopProofPrefix))
 	case "frame", "mic", "mute", "back", "enter":
 		return true
 	case "open", "voice":

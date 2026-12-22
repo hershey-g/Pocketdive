@@ -61,7 +61,7 @@ private func isClosed(_ pipe: Pipe) -> Bool {
 @MainActor extension Model {
   // Exercise the QR gate without asking macOS for a permission or making a room.
   func testSetup() -> Bool {
-    guard testMode, child == nil, testStopListening(), testRemotePair(), testTrust(), testTrustLifecycle(), testFollowups(), testPairCode(), testRemoteCode(), testPairedCard(), testMainMenuXR(), testPairedXR(), testPairhopConsent(), testQAFixes() else { return false }
+    guard testMode, child == nil, testStopListening(), testRemotePair(), testTrust(), testTrustLifecycle(), testFollowups(), testPairCode(), testRemoteCode(), testPairedCard(), testMainMenuXR(), testPairedXR(), testPairhopConsent(), testRememberedPairhopDevice(), testQAFixes() else { return false }
     let sample = Model(defaults: testDefaults())
     sample.testMode = true
     sample.continueWithoutVoice()
@@ -2052,6 +2052,74 @@ private func b64(_ text: String) -> String { Data(text.utf8).base64EncodedString
     let bounds = CGRect(x: -500, y: 10, width: 100, height: 200)
     guard PairhopPointer.point(10_000, 10_000, in: bounds) == CGPoint(x: -401, y: 209)
     else { return bad("pointer transform leaves the display") }
+    return true
+  }
+
+  private func testRememberedPairhopDevice() -> Bool {
+    func bad(_ label: String) -> Bool { print("FAIL remembered Pairhop device: " + label); return false }
+    let defaults = testDefaults()
+    let device = String(repeating: "ab", count: 32)
+    let (m, _, log) = followupHarness(stored: nil, defaults: defaults)
+    defer { m.stop() }
+    m.displayProvider = { [701, 805] }
+    m.testPairhopPointer = { _ in }
+    m.popoverOpen = true
+    m.pairXR()
+    m.share(true)
+    guard let helper = m.child, let pipe = log.pipes.last else { return bad("fixture helper did not start") }
+    func take(_ line: String) { _ = m.take(line, from: helper) }
+    take("ready R1:synthetic-self-test")
+    take("session 127.0.0.1")
+    take("ph-start 1")
+    take("ph-device 1 \(device)")
+    take("ph-request 1 control")
+    guard m.canRememberPairhopDevice, !m.rememberPairhopDevice, !m.pairhopControlActive else { return bad("default consent") }
+    m.rememberPairhopDevice = true
+    m.decidePairhop(false)
+    guard m.pairhopRememberedDevices.isEmpty, drained(pipe) == "ph-decision 1 control 0\n" else { return bad("denied device was remembered") }
+    take("ph-request 1 control")
+    guard !m.rememberPairhopDevice else { return bad("remember carried into a new prompt") }
+    m.decidePairhop(true)
+    guard m.pairhopRememberedDevices.isEmpty, drained(pipe) == "ph-decision 1 control 1\n" else { return bad("unchecked approval was remembered") }
+    take("ph-release 1 control")
+    take("ph-request 1 control")
+    m.rememberPairhopDevice = true
+    m.decidePairhop(true)
+    guard m.pairhopRememberedDevices == [device], drained(pipe) == "ph-decision 1 control 1\n" else { return bad("opt-in was not saved") }
+    take("ph-end 1")
+    take("ph-start 2")
+    take("ph-request 2 control")
+    guard m.pairhopConsent == .control, !m.canRememberPairhopDevice, !m.pairhopControlActive else { return bad("unproven session received remembered control") }
+    m.decidePairhop(false)
+    _ = drained(pipe)
+    take("ph-device 2 \(device)")
+    guard !m.pairhopControlActive, drained(pipe).isEmpty else { return bad("proof activated control before a request") }
+    take("ph-request 2 second")
+    guard m.pairhopConsent == .second, drained(pipe).isEmpty else { return bad("saved device skipped second display approval") }
+    m.decidePairhop(false)
+    _ = drained(pipe)
+    take("ph-request 2 control")
+    guard m.pairhopConsent == nil, m.pairhopControlActive, drained(pipe) == "ph-decision 2 control 1\n" else { return bad("remembered device did not get requested control") }
+    let relaunched = Model(defaults: defaults)
+    guard relaunched.pairhopRememberedDevices == [device], !relaunched.pairhopControlActive else { return bad("grant did not survive relaunch in view-only mode") }
+    m.revokePairhopControl()
+    guard !m.pairhopControlActive, drained(pipe) == "ph-decision 2 control 0\n" else { return bad("stop did not terminate remembered control") }
+    take("ph-request 2 control")
+    guard m.pairhopConsent == .control, !m.pairhopControlActive else { return bad("remembered device bypassed Stop in the current session") }
+    m.decidePairhop(true)
+    _ = drained(pipe)
+    m.forgetPairhopDevice(device)
+    guard !m.pairhopControlActive, drained(pipe) == "ph-decision 2 control 0\n",
+          Model(defaults: defaults).pairhopRememberedDevices.isEmpty else { return bad("revocation left live or remembered control") }
+    take("ph-request 2 control")
+    guard m.pairhopConsent == .control, !m.pairhopControlActive else { return bad("revoked device skipped a new prompt") }
+    m.rememberPairhopDevice = true
+    m.decidePairhop(true)
+    m.stop()
+    let offline = Model(defaults: defaults)
+    guard offline.pairhopRememberedDevices == [device] else { return bad("offline grant did not load") }
+    offline.forgetPairhopDevice(device)
+    guard Model(defaults: defaults).pairhopRememberedDevices.isEmpty else { return bad("offline revocation was unavailable") }
     return true
   }
 

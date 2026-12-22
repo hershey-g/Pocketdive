@@ -2,6 +2,10 @@
 package main
 
 import (
+	"crypto/ecdsa"
+	"crypto/elliptic"
+	"crypto/rand"
+	"crypto/sha256"
 	"fmt"
 	"runtime"
 	"slices"
@@ -42,7 +46,7 @@ func TestPairhopOptInConsentAndDisplayScope(t *testing.T) {
 	}
 	p.hello()
 	p.hello()
-	if !slices.Equal(replies, []string{"PH1:ready"}) || len(events) != 1 {
+	if len(replies) != 2 || replies[0] != "PH1:ready" || !strings.HasPrefix(replies[1], "PH1:challenge:") || len(events) != 1 {
 		t.Fatal("hello should run once")
 	}
 	oldID := p.id
@@ -58,7 +62,7 @@ func TestPairhopOptInConsentAndDisplayScope(t *testing.T) {
 	if len(events) != 2 {
 		t.Fatal("pointer before a displayed frame")
 	}
-	p.setPrivateShared(false, 0, 10, 0)
+	p.setPrivateShared(mainDisplay, 10, 0, true)
 	p.command("tap 1 1 2", now)
 	p.command("tap 0 1 2", now)
 	p.command("tap 0 1 2", now.Add(time.Millisecond))
@@ -72,7 +76,7 @@ func TestPairhopOptInConsentAndDisplayScope(t *testing.T) {
 		t.Fatal("virtual prompt received before revoking control")
 	}
 	acceptPairhopDecision(fmt.Sprintf("ph-decision %d virtual 1 20", p.id))
-	target, _ := p.target()
+	target, revision, _ := p.target()
 	if target != 20 || replies[len(replies)-1] != "PH1:virtual:on" {
 		t.Fatal("grant picked wrong secondary")
 	}
@@ -82,27 +86,27 @@ func TestPairhopOptInConsentAndDisplayScope(t *testing.T) {
 	// A superseded frame, a fallback without any actual secondary, and Both
 	// must never be treated as a displayed solo monitor.
 	for _, stub := range []struct {
-		both   bool
+		mode   displayMode
 		actual uint32
 		target uint64
 	}{
-		{false, 10, 0}, {false, 0, 20}, {true, 20, 20},
+		{secondDisplay, 10, 0}, {secondDisplay, 0, revision}, {bothDisplays, 20, revision},
 	} {
 		before := len(events)
-		p.setPrivateShared(stub.both, 1, stub.actual, stub.target)
+		p.setPrivateShared(stub.mode, stub.actual, stub.target, true)
 		p.command("tap 1 1 2", now.Add(3*time.Second))
 		if len(events) != before {
 			t.Fatal("inactive or combined display accepted a pointer")
 		}
 	}
-	p.setPrivateShared(false, 1, 20, 20)
+	p.setPrivateShared(secondDisplay, 20, revision, true)
 	p.command("scroll 1 1 2 -5", now.Add(4*time.Second))
 	if events[len(events)-1] != fmt.Sprintf("ph-pointer %d scroll 20 1 2 -5", p.id) {
 		t.Fatal(events)
 	}
 	p.end()
 	p.hello()
-	if target, _ := p.target(); target != 0 || len(p.shared) != 0 {
+	if target, revision, _ := p.target(); target != 0 || revision != 0 || len(p.shared) != 0 {
 		t.Fatal("old display scope crossed sessions")
 	}
 	p.command("request control", now.Add(5*time.Second))
@@ -112,7 +116,7 @@ func TestPairhopOptInConsentAndDisplayScope(t *testing.T) {
 	}
 }
 
-func TestPairhopAlternatingSoloFramesRetainMainControl(t *testing.T) {
+func TestPairhopAlternatingSoloFramesRetainBothControlTargets(t *testing.T) {
 	p := newPairhop(true, false, func(string) {})
 	var pointer string
 	p.event = func(name string, value any) {
@@ -120,7 +124,8 @@ func TestPairhopAlternatingSoloFramesRetainMainControl(t *testing.T) {
 			pointer = value.(string)
 		}
 	}
-	p.activeDisplay = func(id uint32) bool { return id == 10 || id == 20 }
+	activeSecond := true
+	p.activeDisplay = func(id uint32) bool { return id == 10 || (id == 20 && activeSecond) }
 	p.hello()
 	defer p.end()
 	now := time.Now()
@@ -139,32 +144,52 @@ func TestPairhopAlternatingSoloFramesRetainMainControl(t *testing.T) {
 	}
 	p.command("request second", now)
 	p.decision(p.id, "second", true, 20)
+	_, revision, _ := p.target()
 	now = now.Add(time.Second)
 	p.command("request control", now)
 	p.decision(p.id, "control", true, 0)
 
-	p.setPrivateShared(false, int(secondDisplay), 20, 20)
+	p.setPrivateShared(secondDisplay, 20, revision, true)
 	checkTap(0, 0) // A secondary frame never creates a main target.
-	p.setPrivateShared(false, int(mainDisplay), 10, 20)
-	checkTap(1, 0) // Main still clears the previous secondary target.
-	p.setPrivateShared(false, int(secondDisplay), 20, 20)
+	p.setPrivateShared(mainDisplay, 10, revision, true)
+	checkTap(1, 20)
+	p.setPrivateShared(secondDisplay, 20, revision, true)
 	checkTap(0, 10)
 	checkTap(1, 20)
+	activeSecond = false
+	p.setPrivateShared(mainDisplay, 10, revision, true)
+	activeSecond = true
+	checkTap(1, 0) // An inactive display must be fetched again after it returns.
+	checkTap(0, 10)
 	for _, frame := range []struct {
-		watchOnly bool
-		actual    uint32
-		revision  uint64
+		mode     displayMode
+		actual   uint32
+		revision uint64
 	}{
-		{false, 0, 20},  // Fallback.
-		{false, 20, 30}, // Superseded grant.
-		{false, 10, 20}, // Capture differs from the approved display.
-		{true, 20, 20},  // Combined comparison view.
+		{secondDisplay, 0, revision},  // Fallback.
+		{secondDisplay, 20, 0},        // Superseded grant.
+		{secondDisplay, 10, revision}, // Capture differs from the approved display.
+		{bothDisplays, 20, revision},  // Combined comparison view.
 	} {
-		p.setPrivateShared(false, int(mainDisplay), 10, 20)
-		p.setPrivateShared(frame.watchOnly, int(secondDisplay), frame.actual, frame.revision)
+		p.setPrivateShared(mainDisplay, 10, revision, true)
+		p.setPrivateShared(frame.mode, frame.actual, frame.revision, true)
 		checkTap(0, 0)
 		checkTap(1, 0)
 	}
+	p.decision(p.id, "second", false, 0)
+	_, legacyRevision, _ := p.target()
+	legacySecond := uint32(20)
+	p.legacySecondDisplay = func() uint32 { return legacySecond }
+	p.setPrivateShared(secondDisplay, 20, legacyRevision, true)
+	checkTap(1, 20)
+	p.setPrivateShared(mainDisplay, 10, legacyRevision, true)
+	checkTap(1, 20)
+	checkTap(0, 10)
+	legacySecond = 30
+	checkTap(1, 0) // The old display can still be active if it is no longer selected.
+	legacySecond = 20
+	checkTap(1, 0) // A fresh solo frame is required after the change.
+	checkTap(0, 10)
 }
 
 func TestPairhopDemoAndWebRTCUseScopedCommands(t *testing.T) {
@@ -209,6 +234,9 @@ func TestPairhopExplicitReleaseAcknowledgesBothTransports(t *testing.T) {
 			}
 			p.hello()
 			defer p.end()
+			if transport.private {
+				replies = append(replies[:1], replies[2:]...)
+			}
 			p.command("release control", now)
 			p.command("request control", now)
 			p.command("release control", now)
@@ -245,6 +273,7 @@ func TestPairhopRejectsBusyAndThrottledRequests(t *testing.T) {
 	}
 	p.hello()
 	defer p.end()
+	replies = append(replies[:1], replies[2:]...)
 	p.command("request control", now)
 	p.command("request control", now.Add(100*time.Millisecond))
 	p.command("request virtual", now.Add(200*time.Millisecond))
@@ -259,5 +288,87 @@ func TestPairhopRejectsBusyAndThrottledRequests(t *testing.T) {
 	if len(requests) != 2 || !strings.HasSuffix(requests[0], " control") ||
 		!strings.HasSuffix(requests[1], " second") || p.pending != "second" {
 		t.Fatalf("requests = %q, pending = %q", requests, p.pending)
+	}
+}
+
+func TestPairhopDeviceProofIsPrivateFreshAndSeparateFromConsent(t *testing.T) {
+	key, err := ecdsa.GenerateKey(elliptic.P256(), rand.Reader)
+	if err != nil {
+		t.Fatal(err)
+	}
+	public, err := key.PublicKey.Bytes()
+	if err != nil {
+		t.Fatal(err)
+	}
+	fingerprint := sha256.Sum256(public)
+	var replies, devices []string
+	reply := func(s string) { replies = append(replies, s) }
+	event := func(name string, value any) {
+		if name == "ph-device" {
+			devices = append(devices, value.(string))
+		}
+	}
+	p := newPairhop(true, true, reply)
+	p.event = event
+	defer p.end()
+	challenge := func() string {
+		t.Helper()
+		p.hello()
+		got, ok := strings.CutPrefix(replies[len(replies)-1], "PH1:challenge:")
+		bytes, err := b64.DecodeString(got)
+		if !ok || err != nil || len(bytes) != 32 {
+			t.Fatal("missing or invalid challenge")
+		}
+		return got
+	}
+	proof := func(challenge string) string {
+		t.Helper()
+		digest := sha256.Sum256([]byte("Pairhop control v1:" + challenge))
+		signature, err := ecdsa.SignASN1(rand.Reader, key, digest[:])
+		if err != nil {
+			t.Fatal(err)
+		}
+		line := "proof " + b64.EncodeToString(public) + " " + b64.EncodeToString(signature)
+		if !valid(Event{Op: "pairhop", Text: line}) || valid(Event{Op: "pairhop", Text: strings.Repeat("x", len(line))}) {
+			t.Fatal("incorrect proof command limit")
+		}
+		return line
+	}
+	now := time.Now()
+	first := challenge()
+	firstProof := proof(first)
+	p.command(firstProof, now)
+	p.command(firstProof, now)
+	want := fmt.Sprintf("%d %x", p.id, fingerprint)
+	if !slices.Equal(devices, []string{want}) || p.pending != "" || p.control {
+		t.Fatal("proof must report the fingerprint once without granting control")
+	}
+	p.command("request control", now)
+	if p.pending != "control" || p.control {
+		t.Fatal("proof did not keep consent mechanism")
+	}
+	p.end()
+	second := challenge()
+	if second == first {
+		t.Fatal("challenge repeated across sessions")
+	}
+	p.command(firstProof, now)
+	p.command(proof(second), now)
+	if len(devices) != 1 {
+		t.Fatal("replayed proof authenticated or a failed verification was reusable")
+	}
+	p.end()
+	p.command(proof(second), now)
+	p.command(proof(challenge()), now)
+	if len(devices) != 2 || devices[1] != fmt.Sprintf("%d %x", p.id, fingerprint) {
+		t.Fatal("same device did not authenticate against a new challenge")
+	}
+	publicSession := newPairhop(false, true, reply)
+	publicSession.event = event
+	publicSession.hello()
+	defer publicSession.end()
+	publicSession.command(firstProof, now)
+	if replies[len(replies)-1] != "PH1:ready" || len(devices) != 2 {
+		t.Fatal("WebRTC exposed private device proof")
 	}
 }

@@ -11,6 +11,7 @@ struct Panel: View {
   private let onSizeChange: ((CGSize) -> Void)?
   @State private var settings = false
   @State private var advanced = false
+  @State private var trustedDevices = false
   @State private var privatePairingBlocked = false
   @State private var terms = false
   @State private var accessHelp = false
@@ -31,7 +32,7 @@ struct Panel: View {
       .fixedSize(horizontal: false, vertical: true).background(ink)
       .onGeometryChange(for: CGSize.self) { $0.size } action: { onSizeChange?($0) }
       .onDisappear {
-        settings = false; advanced = false; terms = false; accessHelp = false; confirmForget = false
+        settings = false; advanced = false; trustedDevices = false; terms = false; accessHelp = false; confirmForget = false
         privatePairingBlocked = false
       }
       .task {
@@ -58,6 +59,8 @@ struct Panel: View {
       VStack(alignment: .leading, spacing: 14) {
         if advanced {
           advancedSettings
+        } else if trustedDevices {
+          trustedControlDevices
         } else if settings {
           preferences
         } else {
@@ -98,6 +101,10 @@ struct Panel: View {
           VStack(alignment: .leading, spacing: 8) {
             heading(consent.title, "lock.shield")
             detail(consent.detail)
+            if m.canRememberPairhopDevice {
+              Toggle("Remember this device", isOn: $m.rememberPairhopDevice).toggleStyle(.checkbox)
+              detail("Allow control when this device asks in a future private session.")
+            }
             HStack(spacing: 14) {
               Button("Deny") { m.decidePairhop(false) }
               Button("Allow") { m.decidePairhop(true) }
@@ -123,6 +130,7 @@ struct Panel: View {
         HStack {
           Button {
             if advanced { advanced = false; return }
+            if trustedDevices { trustedDevices = false; return }
             m.cancelPermissionWait()
             if !settings && m.pocket && !m.connected { m.stop() }
             settings.toggle()
@@ -369,6 +377,14 @@ struct Panel: View {
     permission("Screen Recording", "display", m.screenOK) { m.permissions(false) }
     permission("Accessibility", "accessibility", m.accessOK) { m.permissions(true) }
     Divider()
+    Button { trustedDevices = true } label: {
+      HStack {
+        Label("Trusted control devices", systemImage: "lock.shield")
+        Spacer()
+        Image(systemName: "chevron.right")
+      }.font(.system(size: 13, weight: .medium)).contentShape(Rectangle())
+    }.buttonStyle(.plain)
+    Divider()
     Button { advanced = true } label: {
       HStack {
         Label("Advanced", systemImage: "slider.horizontal.3")
@@ -379,6 +395,22 @@ struct Panel: View {
     Divider()
     Text("Pairhop by Hershey G").font(.system(size: 13, weight: .semibold))
     detail("Pairhop lets you see your Mac’s screens, show your phone camera and talk to Skydive from your phone. Skydive is a product of OpenAI. Pairhop is an independent project and is not affiliated with or endorsed by OpenAI.")
+  }
+
+  @ViewBuilder private var trustedControlDevices: some View {
+    heading("Trusted control devices", "lock.shield")
+    if m.pairhopRememberedDevices.isEmpty {
+      detail("No devices remembered for remote control.")
+    }
+    ForEach(m.pairhopRememberedDevices.sorted(), id: \.self) { fingerprint in
+      let name = "Device " + fingerprint.prefix(12).uppercased()
+      HStack {
+        Text(name).font(.system(size: 13))
+        Spacer()
+        Button("Revoke") { m.forgetPairhopDevice(fingerprint) }
+          .accessibilityLabel("Revoke control for " + name)
+      }
+    }
   }
 
   private func permission(_ title: String, _ symbol: String, _ granted: Bool,

@@ -157,6 +157,7 @@ static void *encodePrivateJPEG(CGImageRef image, int *size, bool detail) {
 // Mode values are shared with displayMode in main.go.
 enum { PrivateMain, PrivateSecond, PrivatePair };
 int activePairhopDisplay(unsigned int id) { return id != kCGNullDirectDisplay && CGDisplayIsActive(id); }
+unsigned int legacyPairhopSecondDisplay(void) { return secondaryDisplay(CGMainDisplayID()); }
 void *grabPrivate(int *size, int *displayCount, int mode, bool detail, bool allowSecond,
                   unsigned int exactSecond, unsigned int *actualDisplay) {
     static DisplayCapture primaryCapture, secondaryCapture;

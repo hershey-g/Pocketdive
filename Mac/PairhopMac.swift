@@ -160,6 +160,11 @@ func makeCode(_ invitation: String) -> NSImage? {
   private var privatePeerAddress: String?
   @Published private(set) var pairhopConsent: PairhopPermission?
   @Published private(set) var pairhopControlActive = false
+  @Published private(set) var pairhopRememberedDevices: Set<String>
+  @Published private var pairhopVerifiedDevice: String?
+  @Published var rememberPairhopDevice = false
+  private static let pairhopRememberedDevicesKey = "pairhop.control.rememberedDevices"
+  private var pairhopRequiresManualControl = false
   private var pairhopSession: UInt64?
   private var pairhopLastSession: UInt64 = 0
   private var pairhopSharedDisplay: CGDirectDisplayID?
@@ -408,6 +413,8 @@ func makeCode(_ invitation: String) -> NSImage? {
   var trustedIdle: Bool { trustedListening && !connected && Date() >= trustedBusyUntil }
   init(defaults: UserDefaults = .standard) {
     self.defaults = defaults
+    pairhopRememberedDevices = Set((defaults.stringArray(forKey: Self.pairhopRememberedDevicesKey) ?? [])
+      .filter(Self.validDigest))
     forgetPending = defaults.bool(forKey: Self.forgetPendingKey)
     // Assigned here, not in the declarations: the observers above write to `defaults`.
     autoListen = defaults.object(forKey: "autoListen") as? Bool ?? true
@@ -1249,7 +1256,13 @@ func makeCode(_ invitation: String) -> NSImage? {
   }
   private var privatePairhopViewer: Bool { running && !browser && !pocket && !trustedListening }
   private var pairhopActiveDisplays: [CGDirectDisplayID] {
-    (displayProvider ?? currentDisplayIDs)()
+    if let displayProvider { return displayProvider() }
+    // Use the helper's capture ordering for legacy second-display sharing.
+    var count: UInt32 = 0
+    guard CGGetActiveDisplayList(0, nil, &count) == .success, count > 0 else { return [] }
+    var active = [CGDirectDisplayID](repeating: 0, count: Int(count))
+    guard CGGetActiveDisplayList(count, &active, &count) == .success else { return [] }
+    return Array(active.prefix(Int(count)))
   }
   private var pairhopMainDisplay: CGDirectDisplayID {
     testMode ? (pairhopActiveDisplays.first ?? 0) : CGMainDisplayID()
@@ -1278,35 +1291,60 @@ func makeCode(_ invitation: String) -> NSImage? {
     pairhopSession = nil
     pairhopConsent = nil
     pairhopControlActive = false
+    pairhopVerifiedDevice = nil
+    rememberPairhopDevice = false
+    pairhopRequiresManualControl = false
     pairhopSharedDisplay = nil
     pairhopVirtualDisplay?.close()
     pairhopVirtualDisplay = nil
   }
 
-  func revokePairhopControl() {
+  func revokePairhopControl(requireManualApproval: Bool = true) {
     guard pairhopControlActive, let session = pairhopSession else { return }
+    if requireManualApproval { pairhopRequiresManualControl = true }
     pairhopControlActive = false
     _ = sendPairhopDecision(session, .control, allow: false)
+    updateIcon?()
+  }
+
+  var canRememberPairhopDevice: Bool {
+    guard pairhopConsent == .control, privatePairhopViewer, let fingerprint = pairhopVerifiedDevice else { return false }
+    return !pairhopRememberedDevices.contains(fingerprint)
+  }
+
+  func forgetPairhopDevice(_ fingerprint: String) {
+    guard (testMode || PairhopPointer.localConsentEvent), pairhopRememberedDevices.remove(fingerprint) != nil else { return }
+    defaults.set(pairhopRememberedDevices.sorted(), forKey: Self.pairhopRememberedDevicesKey)
+    if pairhopVerifiedDevice == fingerprint { revokePairhopControl() }
+  }
+
+  private func approvePairhopControl(_ session: UInt64, remembering fingerprint: String? = nil) {
+    guard canPostPairhopPointer else {
+      _ = sendPairhopDecision(session, .control, allow: false)
+      notice = "Allow Screen Recording and Accessibility on this Mac before approving control."
+      return
+    }
+    pairhopControlActive = sendPairhopDecision(session, .control, allow: true) && pairhopSession == session
+    if pairhopControlActive, let fingerprint {
+      pairhopRememberedDevices.insert(fingerprint)
+      defaults.set(pairhopRememberedDevices.sorted(), forKey: Self.pairhopRememberedDevicesKey)
+    }
     updateIcon?()
   }
 
   func decidePairhop(_ allow: Bool) {
     guard testMode || PairhopPointer.localConsentEvent else { return }
     guard let kind = pairhopConsent, let session = pairhopSession else { return }
+    let remember = rememberPairhopDevice && canRememberPairhopDevice ? pairhopVerifiedDevice : nil
     pairhopConsent = nil
+    rememberPairhopDevice = false
     guard allow, pairhopViewerConnected else {
       _ = sendPairhopDecision(session, kind, allow: false)
       return
     }
     switch kind {
     case .control:
-      guard canPostPairhopPointer else {
-        _ = sendPairhopDecision(session, .control, allow: false)
-        notice = "Allow Screen Recording and Accessibility on this Mac before approving control."
-        return
-      }
-      pairhopControlActive = sendPairhopDecision(session, .control, allow: true) && pairhopSession == session
-      updateIcon?()
+      approvePairhopControl(session, remembering: remember)
     case .second:
       guard privatePairhopViewer, let display = firstExtendedDisplay else {
         _ = sendPairhopDecision(session, .second, allow: false)
@@ -1356,6 +1394,11 @@ func makeCode(_ invitation: String) -> NSImage? {
     }
     guard pairhopViewerConnected else { return }
     switch words[0] {
+    case "ph-device":
+      guard privatePairhopViewer, pairhopVerifiedDevice == nil, words.count == 3 else { return }
+      let fingerprint = String(words[2])
+      guard Self.validDigest(fingerprint) else { return }
+      pairhopVerifiedDevice = fingerprint
     case "ph-request":
       guard words.count == 3, let kind = PairhopPermission(rawValue: String(words[2])) else { return }
       if pairhopConsent != nil {
@@ -1366,13 +1409,20 @@ func makeCode(_ invitation: String) -> NSImage? {
         _ = sendPairhopDecision(session, kind, allow: false)
         return
       }
-      revokePairhopControl()
+      revokePairhopControl(requireManualApproval: false)
       guard pairhopSession == session else { return }
+      if kind == .control, !pairhopRequiresManualControl, privatePairhopViewer, let fingerprint = pairhopVerifiedDevice,
+         pairhopRememberedDevices.contains(fingerprint) {
+        approvePairhopControl(session)
+        return
+      }
+      rememberPairhopDevice = false
       pairhopConsent = kind
       showSetup?()
     case "ph-release":
       guard words.count == 3, words[2] == "control" else { return }
       if pairhopConsent == .control { pairhopConsent = nil }
+      rememberPairhopDevice = false
       let hadControl = pairhopControlActive
       pairhopControlActive = false
       if hadControl { updateIcon?() }

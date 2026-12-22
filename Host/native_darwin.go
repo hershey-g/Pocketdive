@@ -10,6 +10,7 @@ package main
 void *grab(int *, unsigned int, int, int);
 void *grabPrivate(int *, int *, int, _Bool, _Bool, unsigned int, unsigned int *);
 int activePairhopDisplay(unsigned int);
+unsigned int legacyPairhopSecondDisplay(void);
 int cableAvailableNative(void);
 int audio(void*,int);
 void silence(void);
@@ -52,6 +53,7 @@ func capturePrivateFrame(request frameRequest, allowSecond bool) ([]byte, int) {
 	return C.GoBytes(p, n), int(displayCount)
 }
 func pairhopDisplayActive(id uint32) bool { return C.activePairhopDisplay(C.uint(id)) != 0 }
+func pairhopLegacySecondDisplay() uint32  { return uint32(C.legacyPairhopSecondDisplay()) }
 
 func play(b []byte) bool { return C.audio(unsafe.Pointer(&b[0]), C.int(len(b))) != 0 }
 func stopAudio()         { C.silence() }
