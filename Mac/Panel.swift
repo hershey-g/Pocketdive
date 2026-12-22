@@ -367,20 +367,21 @@ struct Panel: View {
       Divider()
       Text("Other ways to connect").font(.headline)
       Button("Pair from a browser on this Mac") { m.openPocketdive() }
-      Button("Use the private iPhone app") { m.privateSharing(true); settings = false; advanced = false }
+      Button("Use Pairhop XR or the iPhone app") { m.privateSharing(true); settings = false; advanced = false }
     }
   }
 
   @ViewBuilder private var privateViewer: some View {
     HStack {
-      Text("Private iPhone app").font(.headline)
+      Text("Private app sharing").font(.headline)
       Spacer()
       Text(m.status).foregroundStyle(.secondary)
       Toggle("Sharing", isOn: Binding(get: { m.running }, set: { m.share($0) })).labelsHidden()
     }
+    detail("Pairhop XR can see both Mac displays once paired.")
     if pair, let qr = m.qr {
       code(qr).frame(maxWidth: .infinity)
-      detail("Scan in the iPhone app. This private invitation is reusable.")
+      detail("Scan in Pairhop XR or the iPhone app. This private invitation is reusable.")
       Button("Done") { pair = false }
     } else {
       Text(m.peer).lineLimit(1)
@@ -388,7 +389,7 @@ struct Panel: View {
       detail("Use the same Wi-Fi or a VPN that reaches this Mac.")
       meter
       if m.running {
-        action("Pair iPhone app", "qrcode") { pair = true }.disabled(m.qr == nil)
+        action("Pair a device", "qrcode") { pair = true }.disabled(m.qr == nil)
       } else {
         action("Back to browser pairing", "qrcode.viewfinder") { m.privateSharing(false) }
       }
