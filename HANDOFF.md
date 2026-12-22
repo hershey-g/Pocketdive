@@ -67,9 +67,11 @@ The iPhone target resolves Meta Wearables DAT 1.2.0 through Swift Package Manage
 
 Developer Mode uses the default `META_APP_ID` of `0` and an unset `CLIENT_TOKEN`. For a Wearables Developer Center release channel, override those values through local Xcode build settings and set the corresponding Apple team in Signing & Capabilities. Keep identifiers and tokens for your Meta project out of Git. The display uses Bluetooth LE and requires the Bluetooth usage description and `bluetooth-central` declaration. Bluetooth Classic accessories and glasses camera over Wi-Fi are outside this integration. The iPhone target signs with its own app-specific Keychain group and links the DAT display and core modules. DAT analytics and crash reporting are opted out. [Meta Display Access sample](https://github.com/meta/meta-wearables-dat-ios/tree/main/samples/DisplayAccess)
 
-Start a private viewer session with a synthetic Mac. Tap **Connect** in the glasses controls, grant Bluetooth if prompted, and finish authorization in Meta AI. Back in Pairhop, tap **Connect** again to start Display. Select one monitor and tap **Show on glasses**. Confirm that only the requested snapshot appears and its time advances after another explicit tap. Check that the snapshot clears after 15 seconds, including during a stalled send, and on a monitor change, backgrounding, or disconnect. Verify on the hardware that a previously requested snapshot cannot reappear after leaving the viewer. On models without a lens display, confirm the phone viewer remains available.
+Start a viewer session with a synthetic Mac. Tap **Connect glasses**, grant Bluetooth if prompted, and finish authorization in Meta AI. Back in Pairhop, tap **Connect glasses** again to start Display. Select one monitor and tap **Show on glasses**. Confirm that only the requested snapshot appears and its time advances after another explicit tap. Check that the snapshot clears after 15 seconds, including during a stalled send, and on a monitor change, backgrounding, or disconnect. Verify on the hardware that a previously requested snapshot cannot reappear after leaving the viewer. On models without a lens display, confirm the phone viewer remains available.
 
-A simulator compile verifies the SDK is linked. Run the [simulator lens smoke test](Tests/MetaLensSmoke/README.md) for the MockDeviceKit display lifecycle. Verify authorization, legibility, clearing and timing separately on the physical Display. Keep the prototype in the foreground. The lens path sends individual images over Bluetooth LE.
+Tap **Start live** once a desktop frame is visible on the iPhone. Watch a moving window or changing desktop for at least 10 seconds. Try **Both** when the Mac allows sharing two displays and the composed frame is visible on the phone. The send rate counts SDK completions. Measure visible motion and delay separately on the hardware. Tap **Stop live** and verify the lens clears. Repeat while switching displays, changing display approval, backgrounding Pairhop, disconnecting, and pausing the desktop feed. Confirm that Live clears and requires a new tap to start again.
+
+A simulator compile verifies the SDK is linked. Run the [simulator lens smoke test](Tests/MetaLensSmoke/README.md) for snapshot and Live checks with MockDeviceKit. Verify authorization, legibility, clearing and timing separately on the physical Display. Keep the app in the foreground. The lens path sends individual images over Bluetooth LE.
 
 ### Mac menu QR prototype
 
@@ -115,7 +117,7 @@ The native iPhone and XR apps start in view-only mode. Only the Mac menu can aut
 | Files | Responsibility |
 | --- | --- |
 | `Pocketdive.swift`, `Link.swift` | SwiftUI device list, rotated scroll view, local gestures, QR scan, Keychain, pinned WebSocket and microphone conversion. |
-| `MetaLens.swift` | Meta authorization, foreground lens session and temporary snapshots. |
+| `MetaLens.swift` | Meta authorization, foreground lens session, temporary snapshots and Live desktop frames. |
 | `Pocketdive.xcodeproj`, `Info.plist` | iOS target, signing, camera, microphone and network descriptions. The macOS app builds separately. |
 | `Mac/PocketdiveMac.swift`, `Mac/Panel.swift` | SwiftUI menu bar, helper lifetime, QR rendering, status events, login and permissions. |
 | `Mac/MenuMark.swift`, `Mac/MenuPlacement.swift`, `Mac/SetupTest.swift` | Menu icon, screen bounds and simulated setup checks. |
