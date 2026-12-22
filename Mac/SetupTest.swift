@@ -2995,16 +2995,20 @@ private func b64(_ text: String) -> String { Data(text.utf8).base64EncodedString
       m.autoListen = false
       m.event("voice 1")
       guard m.auraActive, mic.claimed else { return bad("XR voice claims the cable") }
+      let initialRestores = mic.restores
+      let initialPresses = m.listening.presses
       mic.inputReadFailed = true
       sky.button = .stop
       sky.capture = .capturing
       m.event("session -")
       pump(0.3)
-      guard mic.claimed, mic.restores == 0, m.listening.presses == 0, m.micRecoveryNotice == Model.waitingNotice
+      guard mic.claimed, mic.restores == initialRestores, m.listening.presses == initialPresses,
+            m.micRecoveryNotice == Model.waitingNotice
       else { return bad("XR disconnect with unreadable input must wait without switching or pressing") }
       mic.inputReadFailed = false
       pump(0.2)
-      guard m.listening.presses == 1, mic.restores == 0 else { return bad("Skydive must confirm mute after the cable is found") }
+      guard m.listening.presses == initialPresses + 1, mic.restores == initialRestores
+      else { return bad("Skydive must confirm mute after the cable is found") }
       sky.button = .start
       sky.capture = .idle
       pump(0.3)
