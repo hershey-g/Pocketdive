@@ -20,6 +20,7 @@ import com.google.zxing.ReaderException
 import com.google.zxing.common.HybridBinarizer
 import com.google.zxing.qrcode.QRCodeReader
 import java.util.concurrent.Executors
+import java.util.concurrent.atomic.AtomicBoolean
 
 internal class Scanner(private val activity: ComponentActivity) {
     val view = PreviewView(activity).apply {
@@ -48,11 +49,7 @@ internal class Scanner(private val activity: ComponentActivity) {
                 val current = future.get()
                 provider = current
                 current.availableCameraInfos.sortedBy { info ->
-                    when (runCatching { info.lensFacing }.getOrNull()) {
-                        CameraSelector.LENS_FACING_BACK -> 0
-                        CameraSelector.LENS_FACING_FRONT -> 2
-                        else -> 1
-                    }
+                    scanCameraPriority(runCatching { info.lensFacing }.getOrNull())
                 }.iterator()
             } catch (_: Exception) {
                 result(null)
@@ -83,17 +80,16 @@ internal class Scanner(private val activity: ComponentActivity) {
             tryNext()
             return
         }
-        var first = true
+        val awaitingFrame = AtomicBoolean(true)
         var nextDecode = 0L
         var reportedInvalid = false
         analysis.setAnalyzer(executor) { image ->
             try {
-                if (first) {
-                    first = false
+                if (awaitingFrame.compareAndSet(true, false)) {
                     main.post {
                         if (!stopped && current.isBound(analysis)) {
                             clearDeadline()
-                            status("Aim at the private QR code on your Mac.")
+                            status("Aim at the private QR code on your computer.")
                         }
                     }
                 }
@@ -111,7 +107,7 @@ internal class Scanner(private val activity: ComponentActivity) {
                     main.post {
                         if (!stopped && current.isBound(analysis)) {
                             if (peer != null) result(peer)
-                            else status("Use the private QR code from Pair a device on your Mac.")
+                            else status("Use the private R1 QR code from your computer.")
                         }
                     }
                 }
@@ -121,7 +117,15 @@ internal class Scanner(private val activity: ComponentActivity) {
         }
         val cameraState = camera.cameraInfo.cameraState
         val observer = Observer<CameraState> { state ->
-            if (state.error != null) tryNext()
+            when (scanErrorAction(state, deadline != null)) {
+                ScanErrorAction.KEEP_CAMERA -> Unit
+                ScanErrorAction.WAIT_FOR_RECOVERY -> {
+                    awaitingFrame.set(true)
+                    status("Waiting for camera…")
+                    watchStartup { tryNext() }
+                }
+                ScanErrorAction.TRY_NEXT_CAMERA -> tryNext()
+            }
         }
         releaseCamera = {
             cameraState.removeObserver(observer)
@@ -148,6 +152,21 @@ internal class Scanner(private val activity: ComponentActivity) {
         releaseCamera?.invoke()
         executor.shutdown()
     }
+}
+
+internal fun scanCameraPriority(lensFacing: Int?): Int = when (lensFacing) {
+    CameraSelector.LENS_FACING_BACK -> 0
+    CameraSelector.LENS_FACING_FRONT -> 2
+    else -> 1
+}
+
+internal enum class ScanErrorAction { KEEP_CAMERA, WAIT_FOR_RECOVERY, TRY_NEXT_CAMERA }
+
+internal fun scanErrorAction(state: CameraState, deadlineRunning: Boolean): ScanErrorAction {
+    val error = state.error ?: return ScanErrorAction.KEEP_CAMERA
+    if (error.type == CameraState.ErrorType.CRITICAL) return ScanErrorAction.TRY_NEXT_CAMERA
+    // CameraX retries recoverable errors. Repeated state updates must not extend the deadline.
+    return if (deadlineRunning) ScanErrorAction.KEEP_CAMERA else ScanErrorAction.WAIT_FOR_RECOVERY
 }
 
 internal fun readQr(data: ByteArray, rowStride: Int, width: Int, height: Int, pixelStride: Int = 1): String? {
