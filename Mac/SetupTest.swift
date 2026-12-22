@@ -61,7 +61,7 @@ private func isClosed(_ pipe: Pipe) -> Bool {
 @MainActor extension Model {
   // Exercise the QR gate without asking macOS for a permission or making a room.
   func testSetup() -> Bool {
-    guard testMode, child == nil, testStopListening(), testRemotePair(), testTrust(), testTrustLifecycle(), testFollowups(), testPairCode(), testRemoteCode(), testPairedCard(), testPairedXR(), testQAFixes() else { return false }
+    guard testMode, child == nil, testStopListening(), testRemotePair(), testTrust(), testTrustLifecycle(), testFollowups(), testPairCode(), testRemoteCode(), testPairedCard(), testMainMenuXR(), testPairedXR(), testQAFixes() else { return false }
     let sample = Model(defaults: testDefaults())
     sample.testMode = true
     sample.continueWithoutVoice()
@@ -1921,6 +1921,53 @@ private func b64(_ text: String) -> String { Data(text.utf8).base64EncodedString
 }
 
 @MainActor extension Model {
+  private func testMainMenuXR() -> Bool {
+    func bad(_ label: String) -> Bool { print("FAIL main menu XR: " + label); return false }
+    let (m, store, log) = followupHarness(stored: nil)
+    defer { m.stop() }
+
+    m.popoverOpen = true
+    guard m.mainScreen == .setup, m.canPairXR, renderPanel(m, name: "xr-home-setup")
+    else { return bad("XR shortcut on unpaired setup") }
+    m.screenLocked = true
+    m.pairXR()
+    guard !m.canPairXR, !m.privateMode, log.args.isEmpty else { return bad("locked Mac enters XR") }
+    m.screenLocked = false
+    m.installingMic = true
+    m.pairXR()
+    guard !m.canPairXR, !m.privateMode, log.args.isEmpty else { return bad("XR interrupts microphone setup") }
+    m.installingMic = false
+
+    m.pairXR()
+    guard m.mainScreen == .privateViewer, !m.running, !m.shareSecondDisplay, log.args.isEmpty
+    else { return bad("setup shortcut starts sharing without consent") }
+    m.privateSharing(false)
+    guard m.mainScreen == .pairing, let pairingHelper = m.child, log.args.count == 1, m.canPairXR
+    else { return bad("back resumes unpaired iPhone pairing") }
+    guard renderPanel(m, name: "xr-home-pairing") else { return bad("pairing menu layout") }
+
+    m.pairXR()
+    guard m.mainScreen == .privateViewer, m.child == nil, !m.running, !m.shareSecondDisplay, log.args.count == 1,
+          isClosed(log.pipes[0]), store.value == nil else { return bad("idle pairing switches without sharing or setting trust") }
+    m.privateSharing(false)
+    guard m.mainScreen == .pairing, let nextHelper = m.child, nextHelper !== pairingHelper, log.args.count == 2
+    else { return bad("back creates a fresh pairing") }
+
+    m.event("pairing 1")
+    m.pairXR()
+    guard !m.canPairXR, !m.privateMode, m.child === nextHelper, log.args.count == 2
+    else { return bad("XR interrupts a phone joining") }
+    m.event("verify entry")
+    m.pairXR()
+    guard !m.canPairXR, !m.privateMode, m.child === nextHelper, m.codeEntry
+    else { return bad("XR interrupts verification") }
+    m.event("session pocket")
+    m.pairXR()
+    guard !m.canPairXR, !m.privateMode, m.child === nextHelper, m.connected
+    else { return bad("XR interrupts a live iPhone") }
+    return true
+  }
+
   private func testPairedXR() -> Bool {
     func bad(_ label: String) -> Bool { print("FAIL paired XR: " + label); return false }
     let (m, store, log) = followupHarness()
