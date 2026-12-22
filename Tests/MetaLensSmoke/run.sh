@@ -4,8 +4,13 @@ set -euo pipefail
 cd "$(dirname "$0")/../.."
 scratch=$(mktemp -d "${RUNNER_TEMP:-${TMPDIR:-/tmp}}/meta-lens.XXXXXXXX")
 device=
+console_pid=
 bundle=local.pocketdive.metalenssmoke
 cleanup() {
+  if [[ -n "$console_pid" ]]; then
+    kill "$console_pid" 2>/dev/null || true
+    wait "$console_pid" 2>/dev/null || true
+  fi
   if [[ -n "$device" ]]; then
     xcrun simctl shutdown "$device" >/dev/null 2>&1 || true
     xcrun simctl delete "$device" >/dev/null 2>&1 || true
@@ -45,13 +50,19 @@ fi
 
 xcrun simctl bootstatus "$device" -b
 xcrun simctl install "$device" "$scratch/build/Build/Products/Debug-iphonesimulator/MetaLensSmoke.app"
-xcrun simctl launch --stderr="$scratch/smoke.log" "$device" "$bundle"
+xcrun simctl launch --console "$device" "$bundle" >"$scratch/smoke.log" 2>&1 &
+console_pid=$!
 
 for ((second=0; second<100; second++)); do
   if grep -qsE 'META TEST (PASS|FAIL|CONFIG FAIL)' "$scratch/smoke.log"; then
     grep 'META TEST' "$scratch/smoke.log"
     grep -q 'META TEST PASS' "$scratch/smoke.log"
     exit
+  fi
+  if ! kill -0 "$console_pid" 2>/dev/null; then
+    cat "$scratch/smoke.log"
+    echo 'MetaLensSmoke exited before reporting a result.' >&2
+    exit 1
   fi
   sleep 1
 done
