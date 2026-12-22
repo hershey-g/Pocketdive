@@ -396,7 +396,7 @@ func (h *Host) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		}
 	}()
 	speaking := false
-	xrIdentified := false
+	xrClient := ""
 	var meter, detailUntil time.Time
 	for {
 		deadline := time.Now().Add(frameReadTimeout)
@@ -444,12 +444,12 @@ func (h *Host) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		}
 		switch v.Op {
 		case "frame":
-			xr := v.XR == "aura" || v.XR == "android"
-			if xr && !xrIdentified {
-				emit("xr-client", v.XR)
-				xrIdentified = true
+			metadata, updatedClient := xrFrameClient(xrClient, v.XR)
+			if updatedClient != xrClient {
+				xrClient = updatedClient
+				emit("xr-client", xrClient)
 			}
-			request := parseFrameRequest(v.Text, xr)
+			request := parseFrameRequest(v.Text, metadata)
 			select {
 			case frames <- request:
 				if request.detail {
@@ -469,6 +469,25 @@ func (h *Host) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		}
 	}
 }
+
+// Older XR viewers identify their hardware once. The iPhone can enter and leave
+// Meta viewing while keeping the same authenticated connection.
+func xrFrameClient(current, requested string) (metadata bool, updated string) {
+	switch requested {
+	case "aura", "android":
+		if current == "" {
+			return true, requested
+		}
+	case "ios", "meta":
+		if current == "" || current == "ios" || current == "meta" {
+			return true, requested
+		}
+	default:
+		return false, current
+	}
+	return true, current
+}
+
 func valid(v Event) bool {
 	switch v.Op {
 	case "move", "click":

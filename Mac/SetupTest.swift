@@ -2061,6 +2061,8 @@ private func b64(_ text: String) -> String { Data(text.utf8).base64EncodedString
     m.copyPrivateInvitation(to: board)
     m.event("xr-client aura")
     guard !m.auraActive else { return bad("Aura metadata before a live session") }
+    m.event("xr-client meta")
+    guard m.glassesMode == nil else { return bad("Meta metadata before a live session") }
     m.event("session 127.0.0.1")
     guard !m.auraActive, m.microphoneStatusLabel == "Device mic off"
     else { return bad("unidentified private viewer microphone label") }
@@ -2091,6 +2093,25 @@ private func b64(_ text: String) -> String { Data(text.utf8).base64EncodedString
     guard badgeUpdates.last == false else { return bad("Aura disconnect does not clear the badge") }
     m.event("session 127.0.0.1")
     guard !m.auraActive else { return bad("stale Aura status on the next private session") }
+    guard !m.take("xr-client meta", from: helper), m.glassesMode == nil
+    else { return bad("stale helper activates Meta") }
+    var glassesUpdates: [GlassesStatus.Mode?] = []
+    m.updateIcon = { [weak m] in glassesUpdates.append(m?.glassesMode) }
+    m.event("xr-client meta")
+    guard m.glassesMode == .meta, glassesUpdates == [.meta],
+          m.status == "Meta glasses mode active", m.peer == "iPhone · Meta glasses · 127.0.0.1",
+          m.microphoneStatusLabel == "Device mic off"
+    else { return bad("Meta glasses mode, menu status or microphone label") }
+    m.event("xr-client ios")
+    guard m.connected, m.glassesMode == nil, glassesUpdates == [.meta, nil],
+          m.status == "Connected", m.peer == "iPhone · 127.0.0.1"
+    else { return bad("leaving Meta glasses mode keeps the iPhone session") }
+    m.event("xr-client meta")
+    m.event("session -")
+    guard !m.connected, m.glassesMode == nil, glassesUpdates == [.meta, nil, .meta, nil]
+    else { return bad("Meta mode persists after disconnect") }
+    m.event("session 127.0.0.1")
+    guard m.glassesMode == nil else { return bad("stale Meta status on the next private session") }
     m.event("xr-client aura")
     guard m.auraActive else { return bad("Aura reconnect must reactivate status") }
     m.share(false)

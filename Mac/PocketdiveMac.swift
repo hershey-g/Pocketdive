@@ -158,10 +158,12 @@ func makeCode(_ invitation: String) -> NSImage? {
   @Published var peer = Host.current().localizedName ?? "This Mac"
   private var privatePeerAddress: String?
   private var privateXrClient: String?
-  var auraActive: Bool {
-    running && connected && !browser && !pocket && !trustedListening
-      && privatePeerAddress != nil && privateXrClient == "aura"
+  var glassesMode: GlassesStatus.Mode? {
+    guard running, connected, !browser, !pocket, !trustedListening,
+      privatePeerAddress != nil, let privateXrClient else { return nil }
+    return GlassesStatus.Mode(rawValue: privateXrClient)
   }
+  var auraActive: Bool { glassesMode == .aura }
   @Published var notice = ""
   @Published var micRecoveryNotice: String?
   @Published var driver = Inputs.cable != nil
@@ -198,6 +200,7 @@ func makeCode(_ invitation: String) -> NSImage? {
     if pocket { return connected ? "iPhone connected" : "Pair iPhone" }
     if trustedListening { return connected ? "iPhone connected" : "Ready for your iPhone" }
     if browser { return connected ? "Browser connected" : "Connecting" }
+    if glassesMode == .meta { return GlassesStatus.Mode.meta.title }
     return running ? (connected ? "Connected" : "Sharing") : "Off"
   }
   var child: Process?
@@ -1342,12 +1345,14 @@ func makeCode(_ invitation: String) -> NSImage? {
       guard running, connected, !browser, !pocket, !trustedListening, let privatePeerAddress else { return }
       let device: String
       switch value {
-      case "aura": device = "XREAL Aura"
-      case "android": device = "Android"
+      case "aura": device = "Pairhop XR · XREAL Aura"
+      case "android": device = "Pairhop XR · Android"
+      case "ios": device = "iPhone"
+      case "meta": device = "iPhone · Meta glasses"
       default: return
       }
       privateXrClient = value
-      peer = "Pairhop XR · " + device + " · " + privatePeerAddress
+      peer = device + " · " + privatePeerAddress
       updateIcon?()
     case "session":
       if value == "-" {
@@ -1575,7 +1580,7 @@ func makeCode(_ invitation: String) -> NSImage? {
   private var menuArea = CGRect.zero
   private var fitting = false
   private var modeTimer: Timer?
-  private let auraStatus = AuraStatus()
+  private let glassesStatus = GlassesStatus()
   func applicationDidFinishLaunching(_ n: Notification) {
     model.testMode = CommandLine.arguments.contains("--self-test")
     if model.testMode {
@@ -1764,7 +1769,7 @@ func makeCode(_ invitation: String) -> NSImage? {
   }
   @objc func screensChanged() {
     model.displaysChanged()
-    auraStatus.update(visible: model.auraActive)
+    glassesStatus.update(mode: model.glassesMode)
   }
   @objc func recheckMode() { model.recheckTrustedMode() }
   /// A phone joined and the six digits are due: bring the app forward and make
@@ -1794,7 +1799,7 @@ func makeCode(_ invitation: String) -> NSImage? {
     let badge = model.voice ? "mic.fill" : model.connected ? "iphone.gen3" : model.running ? "display" : nil
     item.button?.image = MenuMark.image(status: badge)
     item.button?.toolTip = "Pocketdive · " + model.status
-    auraStatus.update(visible: model.auraActive)
+    glassesStatus.update(mode: model.glassesMode)
   }
   @objc func toggle() {
     if pairWindow != nil {

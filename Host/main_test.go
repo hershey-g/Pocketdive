@@ -46,7 +46,11 @@ func TestSession(t *testing.T) {
 	}
 	c.SetReadDeadline(time.Now().Add(time.Second * 3))
 	for _, op := range []string{"mic", "mute", "move", "click", "type", "frame"} {
-		if e := c.WriteJSON(Event{Op: op, X: 0.2, Y: 0.2, Text: "ok"}); e != nil {
+		request := Event{Op: op, X: 0.2, Y: 0.2, Text: "ok"}
+		if op != "frame" {
+			request.XR = "meta"
+		}
+		if e := c.WriteJSON(request); e != nil {
 			t.Fatal(e)
 		}
 		if op == "mic" || op == "mute" {
@@ -204,13 +208,17 @@ func TestXRFrameModes(t *testing.T) {
 		{"main-detail", "aura", 1600, 1000},
 		{"second-detail", "aura", 1600, 1000},
 		{"pair-detail", "android", 3232, 1000},
+		{"pair", "ios", 1616, 500},
+		{"second", "meta", 800, 500},
+		{"main-detail", "meta", 1600, 1000},
+		{"main", "ios", 800, 500},
 		{"", "", 800, 500},
 		{"main", "other", 800, 500},
 	} {
 		if err := conn.WriteJSON(Event{Op: "frame", Text: test.mode, XR: test.xr}); err != nil {
 			t.Fatal(err)
 		}
-		if test.xr == "aura" || test.xr == "android" {
+		if test.xr == "aura" || test.xr == "android" || test.xr == "ios" || test.xr == "meta" {
 			want := "XR1:1"
 			if mac {
 				want = "XR1:2"
@@ -237,6 +245,31 @@ func TestXRFrameModes(t *testing.T) {
 		r, _, b, _ := image.At(test.width/4, test.height/4).RGBA()
 		if (r > b) != (mac && strings.HasPrefix(test.mode, "second")) {
 			t.Fatalf("%s returned wrong display", test.mode)
+		}
+	}
+}
+
+func TestXRViewerIdentityTransitions(t *testing.T) {
+	for _, test := range []struct {
+		current, request, next string
+		metadata               bool
+	}{
+		{"", "ios", "ios", true},
+		{"", "meta", "meta", true},
+		{"ios", "meta", "meta", true},
+		{"meta", "ios", "ios", true},
+		{"meta", "meta", "meta", true},
+		{"meta", "", "meta", false},
+		{"meta", "Meta", "meta", false},
+		{"", "aura", "aura", true},
+		{"", "android", "android", true},
+		{"aura", "android", "aura", true},
+		{"aura", "meta", "aura", true},
+		{"meta", "aura", "meta", true},
+	} {
+		metadata, next := xrFrameClient(test.current, test.request)
+		if metadata != test.metadata || next != test.next {
+			t.Errorf("%q to %q: got (%t, %q), want (%t, %q)", test.current, test.request, metadata, next, test.metadata, test.next)
 		}
 	}
 }

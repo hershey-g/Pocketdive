@@ -2,16 +2,29 @@
 import AppKit
 
 /// Shows only the viewing mode, with no device name, address, or session data.
-@MainActor final class AuraStatus {
+@MainActor final class GlassesStatus {
+  enum Mode: String {
+    case aura, meta
+
+    var title: String {
+      switch self {
+      case .aura: return "Viewing via XREAL glasses"
+      case .meta: return "Meta glasses mode active"
+      }
+    }
+  }
+
   private var panels: [NSNumber: NSPanel] = [:]
   private let size = NSSize(width: 212, height: 32)
+  private var mode: Mode?
 
-  func update(visible: Bool) {
-    guard visible else {
+  func update(mode: Mode?) {
+    if mode != self.mode {
       for panel in panels.values { panel.orderOut(nil) }
       panels.removeAll()
-      return
+      self.mode = mode
     }
+    guard let mode else { return }
     var current: [NSNumber: NSPanel] = [:]
     for screen in NSScreen.screens {
       guard let id = screen.deviceDescription[NSDeviceDescriptionKey("NSScreenNumber")] as? NSNumber else { continue }
@@ -23,7 +36,7 @@ import AppKit
         if panel.frame != frame { panel.setFrame(frame, display: true) }
         current[id] = panel
       } else {
-        let panel = makePanel(frame: frame)
+        let panel = makePanel(frame: frame, title: mode.title)
         panel.orderFrontRegardless()
         current[id] = panel
       }
@@ -32,7 +45,7 @@ import AppKit
     panels = current
   }
 
-  private func makePanel(frame: NSRect) -> NSPanel {
+  private func makePanel(frame: NSRect, title text: String) -> NSPanel {
     let panel = NSPanel(contentRect: frame, styleMask: [.borderless, .nonactivatingPanel],
       backing: .buffered, defer: false)
     panel.level = .floating
@@ -52,7 +65,7 @@ import AppKit
     view.layer?.cornerRadius = 10
     panel.contentView = view
 
-    let title = NSTextField(labelWithString: "Viewing via XREAL glasses")
+    let title = NSTextField(labelWithString: text)
     title.font = .systemFont(ofSize: 15, weight: .semibold)
     title.textColor = NSColor(srgbRed: 0.83, green: 1, blue: 0.96, alpha: 1)
     title.translatesAutoresizingMaskIntoConstraints = false
