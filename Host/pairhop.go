@@ -56,6 +56,13 @@ func (p *pairhopSession) end() {
 		activePairhop.Delete(p.id)
 		p.event("ph-end", p.id)
 		p.id = 0
+		p.control = false
+		p.pending = ""
+		p.secondID = 0
+		p.secondKind = ""
+		p.shared = nil
+		p.lastRequest = time.Time{}
+		p.lastPointer = time.Time{}
 	}
 }
 

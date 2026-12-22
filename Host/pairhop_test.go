@@ -102,6 +102,9 @@ func TestPairhopOptInConsentAndDisplayScope(t *testing.T) {
 	}
 	p.end()
 	p.hello()
+	if target, _ := p.target(); target != 0 || len(p.shared) != 0 {
+		t.Fatal("old display scope crossed sessions")
+	}
 	p.command("request control", now.Add(5*time.Second))
 	acceptPairhopDecision(fmt.Sprintf("ph-decision %d control 1", oldID))
 	if oldID == p.id || p.control {
