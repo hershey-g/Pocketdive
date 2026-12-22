@@ -673,28 +673,11 @@ struct Home: View {
     guard let canvas, canvas.framingKey == key,
       let source = canvas.picture.image?.cgImage else { return nil }
     let picture = canvas.picture
-    let rect = canvas.convert(canvas.bounds, to: picture).intersection(picture.bounds)
-    guard !rect.isNull, picture.bounds.width > 0, picture.bounds.height > 0 else { return nil }
-    let width = CGFloat(source.width)
-    let height = CGFloat(source.height)
-    let pixels = CGRect(
-      x: rect.minX / picture.bounds.width * width, y: rect.minY / picture.bounds.height * height,
-      width: rect.width / picture.bounds.width * width, height: rect.height / picture.bounds.height * height
-    ).integral
-    guard let crop = source.cropping(to: pixels) else { return nil }
+    guard let pixels = PrivateCrop.pixels(
+      visible: canvas.convert(canvas.bounds, to: picture), imageBounds: picture.bounds,
+      imagePixels: CGSize(width: source.width, height: source.height)),
+      let crop = source.cropping(to: pixels) else { return nil }
     return UIImage(cgImage: crop)
-  }
-}
-
-enum TouchControlMode: Equatable {
-  case viewOnly, requesting, granted
-  var isGranted: Bool { self == .granted }
-  var title: String {
-    switch self {
-    case .viewOnly: return "Control"
-    case .requesting: return "Cancel request"
-    case .granted: return "Stop control"
-    }
   }
 }
 

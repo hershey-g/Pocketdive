@@ -1,9 +1,16 @@
 // SPDX-License-Identifier: GPL-3.0-only
 import Foundation
 
-// Compile alongside the PrivateDisplay and PrivateDisplayRequests declarations from Link.swift.
+// Run scripts/test_private_viewer.sh to test the viewer protocol without opening a Mac session.
 @main struct PrivateViewerTests {
   static func main() {
+    displayRequests()
+    touchGrant()
+    visibleCrop()
+    print("Private viewer protocol and crop checks passed")
+  }
+
+  private static func displayRequests() {
     var requests = PrivateDisplayRequests()
     precondition(!requests.request(.second))
     precondition(!requests.accept("PH1:virtual:on"))
@@ -25,6 +32,75 @@ import Foundation
     precondition(!requests.request(.virtual))
     precondition(PrivateDisplay.both.request == "pair")
     precondition(PrivateDisplay.second.request == "second")
-    print("Private viewer protocol checks passed")
+    precondition(PrivateDisplay.second.received(available: 1) == .main)
+    precondition(PrivateDisplay.both.received(available: 1) == .main)
+    precondition(PrivateDisplay.second.received(available: 2) == .second)
+  }
+
+  private static func touchGrant() {
+    var grant = PrivateTouchGrant()
+    precondition(!grant.request(display: .main, ready: false))
+    precondition(!grant.request(display: .both, ready: true))
+    precondition(grant.receive("PH1:control:on", ready: false, visible: .main) == .ignored)
+    precondition(grant.index(for: .main) == nil)
+    precondition(grant.request(display: .second, ready: true))
+    precondition(grant.index(for: .second) == nil)
+    precondition(grant.receive("PH1:control:on", ready: true, visible: .second) == .ignored)
+    precondition(grant.mode == .granted)
+    precondition(grant.index(for: .second) == 1)
+    precondition(grant.index(for: .both) == nil)
+    precondition(grant.index(for: nil) == nil)
+
+    let fallback = PrivateDisplay.second.received(available: 1)
+    precondition(grant.index(for: fallback) == nil)
+    precondition(grant.stop())
+    precondition(grant.index(for: .second) == nil)
+    precondition(!grant.request(display: fallback, ready: true))
+    precondition(grant.receive("PH1:control:on", ready: true, visible: fallback) == .ignored)
+    precondition(grant.index(for: fallback) == nil)
+    precondition(grant.receive("PH1:control:off", ready: true, visible: fallback) == .ignored)
+
+    precondition(grant.request(display: .main, ready: true))
+    precondition(grant.receive("PH1:control:on", ready: true, visible: .second) == .release)
+    precondition(grant.index(for: .second) == nil)
+    precondition(!grant.request(display: .main, ready: true))
+    precondition(grant.receive("PH1:control:off", ready: true, visible: .main) == .ignored)
+
+    precondition(grant.request(display: .main, ready: true))
+    precondition(grant.stop())
+    precondition(grant.receive("PH1:control:on", ready: true, visible: .main) == .ignored)
+    precondition(grant.mode == .viewOnly)
+    precondition(!grant.request(display: .main, ready: true))
+    precondition(grant.receive("PH1:control:off", ready: true, visible: .main) == .ignored)
+
+    precondition(grant.request(display: .main, ready: true))
+    precondition(grant.receive("PH1:control:off", ready: true, visible: .main) == .denied)
+    precondition(grant.request(display: .main, ready: true))
+    precondition(grant.receive("PH1:control:on", ready: true, visible: .main) == .ignored)
+    precondition(grant.index(for: .main) == 0)
+    precondition(grant.receive("PH1:control:off", ready: true, visible: .main) == .ignored)
+    precondition(grant.index(for: .main) == nil)
+
+    grant = PrivateTouchGrant()
+    precondition(grant.receive("PH1:control:on", ready: true, visible: .main) == .release)
+    precondition(grant.index(for: .main) == nil)
+  }
+
+  private static func visibleCrop() {
+    let bounds = CGRect(x: 0, y: 0, width: 400, height: 200)
+    let pixels = CGSize(width: 1600, height: 800)
+    precondition(PrivateCrop.pixels(
+      visible: CGRect(x: -20, y: -100, width: 440, height: 400),
+      imageBounds: bounds, imagePixels: pixels) == CGRect(x: 0, y: 0, width: 1600, height: 800))
+    precondition(PrivateCrop.pixels(
+      visible: CGRect(x: 100, y: 25, width: 150, height: 100),
+      imageBounds: bounds, imagePixels: pixels) == CGRect(x: 400, y: 100, width: 600, height: 400))
+    precondition(PrivateCrop.pixels(
+      visible: CGRect(x: -10, y: 50, width: 50, height: 200),
+      imageBounds: bounds, imagePixels: pixels) == CGRect(x: 0, y: 200, width: 160, height: 600))
+    precondition(PrivateCrop.pixels(
+      visible: CGRect(x: 400, y: 0, width: 100, height: 100),
+      imageBounds: bounds, imagePixels: pixels) == nil)
+    precondition(PrivateCrop.pixels(visible: bounds, imageBounds: .zero, imagePixels: pixels) == nil)
   }
 }

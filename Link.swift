@@ -332,6 +332,90 @@ enum PrivateDisplay: String, Identifiable, CaseIterable {
   var id: Self { self }
   var label: String { rawValue.capitalized }
   var request: String { self == .both ? "pair" : rawValue }
+
+  func received(available: Int) -> Self { available == 2 ? self : .main }
+}
+
+enum TouchControlMode: Equatable {
+  case viewOnly, requesting, granted
+  var isGranted: Bool { self == .granted }
+  var title: String {
+    switch self {
+    case .viewOnly: return "Control"
+    case .requesting: return "Cancel request"
+    case .granted: return "Stop control"
+    }
+  }
+}
+
+struct PrivateTouchGrant {
+  enum Reply { case ignored, release, denied }
+
+  private var display: PrivateDisplay?
+  private var awaitingRelease = false
+  private(set) var mode = TouchControlMode.viewOnly
+
+  mutating func request(display: PrivateDisplay, ready: Bool) -> Bool {
+    guard ready, display != .both, !awaitingRelease, mode == .viewOnly else { return false }
+    self.display = display
+    mode = .requesting
+    return true
+  }
+
+  mutating func receive(_ message: String, ready: Bool, visible: PrivateDisplay?) -> Reply {
+    guard ready else { return .ignored }
+    switch message {
+    case "PH1:control:on":
+      guard mode == .requesting, let display, display == visible else {
+        mode = .viewOnly
+        display = nil
+        guard !awaitingRelease else { return .ignored }
+        awaitingRelease = true
+        return .release
+      }
+      mode = .granted
+      return .ignored
+    case "PH1:control:off":
+      let declined = mode == .requesting
+      mode = .viewOnly
+      display = nil
+      awaitingRelease = false
+      return declined ? .denied : .ignored
+    default: return .ignored
+    }
+  }
+
+  mutating func stop() -> Bool {
+    guard mode != .viewOnly else { return false }
+    mode = .viewOnly
+    display = nil
+    awaitingRelease = true
+    return true
+  }
+
+  func index(for visible: PrivateDisplay?) -> Int? {
+    guard mode == .granted, let display, display == visible else { return nil }
+    switch display {
+    case .main: return 0
+    case .second: return 1
+    case .both: return nil
+    }
+  }
+}
+
+enum PrivateCrop {
+  static func pixels(visible: CGRect, imageBounds: CGRect, imagePixels: CGSize) -> CGRect? {
+    let rect = visible.intersection(imageBounds)
+    guard !rect.isEmpty, imageBounds.width > 0, imageBounds.height > 0,
+      imagePixels.width > 0, imagePixels.height > 0
+    else { return nil }
+    return CGRect(
+      x: (rect.minX - imageBounds.minX) / imageBounds.width * imagePixels.width,
+      y: (rect.minY - imageBounds.minY) / imageBounds.height * imagePixels.height,
+      width: rect.width / imageBounds.width * imagePixels.width,
+      height: rect.height / imageBounds.height * imagePixels.height
+    ).integral.intersection(CGRect(origin: .zero, size: imagePixels))
+  }
 }
 
 struct PrivateDisplayRequests {
@@ -411,9 +495,10 @@ private final class PrivateAudioTurn: @unchecked Sendable {
   @Published private(set) var status = ""
   @Published private(set) var speaking = false
   @Published private(set) var inputRoute = ""
-  @Published private(set) var touchControl = TouchControlMode.viewOnly
+  @Published private var touchGrant = PrivateTouchGrant()
   @Published private(set) var displayRequests = PrivateDisplayRequests()
   @Published var alert = ""
+  var touchControl: TouchControlMode { touchGrant.mode }
   var touchControlAvailable: Bool {
     displayRequests.ready && image != nil && display != .both
   }
@@ -496,7 +581,7 @@ private final class PrivateAudioTurn: @unchecked Sendable {
             let available = metadata ?? 1
             let oldCount = displayCount
             displayCount = available
-            let receivedDisplay: PrivateDisplay = available == 2 ? requestedDisplay : .main
+            let receivedDisplay = requestedDisplay.received(available: available)
             if available == 1 && display != .main {
               selectFallbackDisplay()
             } else if oldCount == 1, available == 2,
@@ -514,16 +599,13 @@ private final class PrivateAudioTurn: @unchecked Sendable {
             switch message {
             case "XR1:1": metadata = 1
             case "XR1:2": metadata = 2
-            case "PH1:control:on":
-              if touchControl == .requesting && touchControlAvailable {
-                touchControl = .granted
-              } else if displayRequests.ready {
-                send("pairhop", fields: ["text": "release control"])
-                touchControl = .viewOnly
+            case "PH1:control:on", "PH1:control:off":
+              let response = touchGrant.receive(message, ready: displayRequests.ready, visible: image == nil ? nil : display)
+              switch response {
+              case .release: send("pairhop", fields: ["text": "release control"])
+              case .denied: alert = "Touch control was declined or unavailable."
+              case .ignored: break
               }
-            case "PH1:control:off":
-              if touchControl == .requesting { alert = "Touch control was declined or unavailable." }
-              touchControl = .viewOnly
             case let reply where displayRequests.accept(reply): break
             default:
               if message.hasPrefix("Audio") {
@@ -594,19 +676,18 @@ private final class PrivateAudioTurn: @unchecked Sendable {
   func toggleTouchControl() {
     guard touchControlAvailable, displayRequests.pending == nil else { return }
     if touchControl == .viewOnly {
-      touchControl = .requesting
+      guard touchGrant.request(display: display, ready: displayRequests.ready) else { return }
       send("pairhop", fields: ["text": "request control"])
     } else {
       stopTouchControl()
     }
   }
   func sendTouch(_ action: TouchAction) {
-    guard touchControl == .granted, touchControlAvailable else { return }
-    send("pairhop", fields: ["text": action.command(display: display == .main ? 0 : 1)])
+    guard displayRequests.ready, let index = touchGrant.index(for: image == nil ? nil : display) else { return }
+    send("pairhop", fields: ["text": action.command(display: index)])
   }
   func stopTouchControl() {
-    guard touchControl != .viewOnly else { return }
-    touchControl = .viewOnly
+    guard touchGrant.stop() else { return }
     send("pairhop", fields: ["text": "release control"])
   }
   func requestDisplay(_ kind: PrivateDisplayRequests.Kind) {
@@ -654,6 +735,7 @@ private final class PrivateAudioTurn: @unchecked Sendable {
     image = nil
     displayCount = 1
     displayRequests = PrivateDisplayRequests()
+    touchGrant = PrivateTouchGrant()
     selectFallbackDisplay()
   }
   func close() {
