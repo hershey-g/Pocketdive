@@ -16,7 +16,7 @@ Skydive is a product of OpenAI. Pairhop is an independent project and is not aff
 
 ## Set up once
 
-For screen sharing and camera only, open [pocketdive.ai](https://pocketdive.ai/) in Chrome on your Mac. Scan the QR code with your phone and confirm the digits on the Mac. [How to use the browser alone](Web/README.md#optional-desktop-website).
+For screen sharing and camera only, open [pairhop.app](https://pairhop.app/) in Chrome on your Mac. Scan the QR code with your phone and confirm the digits on the Mac. [How to use the browser alone](Web/README.md#optional-desktop-website).
 
 For voice and automatic sharing of every display, build the Mac menu app. You need an Apple silicon Mac with macOS 14 or later, Apple’s Command Line Tools and Go 1.26.12 or newer. From Terminal, clone the project and build it. If you already extracted the source ZIP, open its folder and run just the last command.
 
@@ -34,7 +34,7 @@ After the self-test passes, move **Pocketdive.app** from the printed output fold
 
 ## Connect
 
-Click the parachute in the Mac menu bar. Scan the QR with your iPhone camera. In Mac 0.5.1 and later the link opens [pocketdive.ai](https://pocketdive.ai/). Check the address before connecting. **Enter the six digits shown on your own phone into the menu**, then click **Connect my phone**. Never use digits someone sent you. A wrong answer, dismissing the menu or waiting a minute cancels the attempt. Older Mac builds through 0.4.4 lack this check. Update before sharing.
+Click the parachute in the Mac menu bar. Scan the QR with your iPhone camera. The link opens your Mac’s pairing site. Check the address before connecting. **Enter the six digits shown on your own phone into the menu**, then click **Connect my phone**. Never use digits someone sent you. A wrong answer, dismissing the menu or waiting a minute cancels the attempt. Older Mac builds through 0.4.4 lack this check. Update before sharing.
 
 Approving gives that phone access to every connected display and, when enabled, voice commands to Skydive. Pair in private. If an unexpected prompt appears, decline it. [See how pairing and recovery work](PRIVACY.md).
 

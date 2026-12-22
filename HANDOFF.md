@@ -163,6 +163,6 @@ xcodebuild -exportArchive ... # method app-store-connect, destination upload
 
 Bump `CURRENT_PROJECT_VERSION` (and `CFBundleVersion` in Info.plist) before each upload. The API key is the 1Password document in the Shared vault used by Meetspike's `ios/release-testflight.py`.
 
-Away from home: pocketdive.ai's TURN enrollment is the site owner's Vercel project, so this Mac is not enrolled. Use Tailscale on both the Mac and the iPhone instead. The helper offers its Tailscale 100.x address as a host candidate, so the phone reaches it through the tunnel on cellular.
+Away from home: the public pairing site's TURN enrollment belongs to that site owner's Vercel project, so this Mac is not enrolled. Use Tailscale on both the Mac and the iPhone instead. The helper offers its Tailscale 100.x address as a host candidate, so the phone reaches it through the tunnel on cellular.
 
 Mac menu (local build in /Applications): pairing now survives a closed menu for 150 s and the menu reopens itself for the six digits. "Open Skydive" launches Skydive directly. The app is signed with the Apple Development identity so privacy grants survive rebuilds.

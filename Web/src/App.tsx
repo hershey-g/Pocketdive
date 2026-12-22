@@ -461,7 +461,7 @@ export default function App() {
                 <p>
                   {macVersion
                     ? "Visit github.com/hershey-g/Pocketdive on your Mac to download Pairhop. Scan the code in the Mac menu bar with your phone’s camera."
-                    : "Open pocketdive.ai on your Mac, or click Pairhop in the menu bar. Scan the code with your phone’s camera."}
+                    : "Open pairhop.app on your Mac, or click Pairhop in the menu bar. Scan the code with your phone’s camera."}
                 </p>
                 <ProjectLink />
                 <button className="minor" onClick={() => setGuest(false)}>

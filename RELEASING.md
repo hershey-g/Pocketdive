@@ -35,7 +35,7 @@ Before deploying, complete the source review above and compare its ZIP with the 
 
 ## Check the public repository
 
-- Confirm that [GitHub](https://github.com/hershey-g/Pocketdive), the link on [pocketdive.ai](https://pocketdive.ai/) and the installation instructions point to the same project. Verify an anonymous clone and compare its license with the source ZIP.
+- Confirm that [GitHub](https://github.com/hershey-g/Pocketdive), the link on [pairhop.app](https://pairhop.app/) and the installation instructions point to the same project. Verify an anonymous clone and compare its license with the source ZIP.
 - Check [private reporting](SECURITY.md), secret scanning and branch protections. Keep fork workflows read-only and keep deployment credentials and metered TURN access out of preview builds.
 - Verify a change to the public website against a clean checkout. Publish the reviewed ZIP with that site so visitors can get the matching source even while development continues.
 

@@ -6,7 +6,7 @@ The QR opens a standard HTTPS link. The phone browser needs WebRTC and Web Crypt
 
 ## Optional desktop website
 
-For a single window, individual Chrome tabs or a Mac without the app, open [the website](https://pocketdive.ai/) in Chrome on the Mac. Use the browser QR, type the six digits from your phone in the Mac tab and approve. Chrome asks the Mac user to pick each display, tab or window separately. This picker applies only to the desktop website. Keep the Mac tab open without reloading it. If the phone loses service, only previously approved screen tracks that are still live will be reattached. The phone can switch tracks, zoom and pan. For camera use, keep its preview visible to Skydive or float it in picture-in-picture.
+For a single window, individual Chrome tabs or a Mac without the app, open [the website](https://pairhop.app/) in Chrome on the Mac. Use the browser QR, type the six digits from your phone in the Mac tab and approve. Chrome asks the Mac user to pick each display, tab or window separately. This picker applies only to the desktop website. Keep the Mac tab open without reloading it. If the phone loses service, only previously approved screen tracks that are still live will be reattached. The phone can switch tracks, zoom and pan. For camera use, keep its preview visible to Skydive or float it in picture-in-picture.
 
 For voice in the website path, finish setup in the Mac app. Choose **Connect Mac app** in the Mac tab. Allow local network access and the Pairhop launch. Check the digits again in the Mac app before approving. Unmute on your phone and confirm Listening in Skydive. Mute or disconnect to stop. Check the previous input returns. Other apps using the default Mac microphone can hear you too.
 
