@@ -156,6 +156,7 @@ func makeCode(_ invitation: String) -> NSImage? {
   @Published var delay = ""
   @Published var address = privateAddress() ?? "No private network"
   @Published var peer = Host.current().localizedName ?? "This Mac"
+  private var privatePeerAddress: String?
   @Published var notice = ""
   @Published var driver = Inputs.cable != nil
   @Published var login = SMAppService.mainApp.status == .enabled
@@ -996,6 +997,7 @@ func makeCode(_ invitation: String) -> NSImage? {
     delay = ""
     connected = false
     peer = Host.current().localizedName ?? "This Mac"
+    privatePeerAddress = nil
     updateIcon?()
   }
   func copyLink() {
@@ -1310,6 +1312,10 @@ func makeCode(_ invitation: String) -> NSImage? {
       phoneNamed(value)
     case "trust":
       handleTrust(value)
+    case "xr-client":
+      guard running, connected, !browser, !pocket, !trustedListening, let privatePeerAddress else { return }
+      if value == "aura" { peer = "Pairhop XR · XREAL Aura · " + privatePeerAddress }
+      if value == "android" { peer = "Pairhop XR · Android · " + privatePeerAddress }
     case "session":
       if value == "-" {
         if trustedListening {
@@ -1347,6 +1353,7 @@ func makeCode(_ invitation: String) -> NSImage? {
           activeSession = ProcessInfo.processInfo.beginActivity(
             options: [.idleSystemSleepDisabled], reason: "Pocketdive phone session")
         }
+        privatePeerAddress = browser || pocket ? nil : value
         peer = browser || pocket ? "iPhone browser" : "Private viewer · " + value
         connected = true
         updateIcon?()

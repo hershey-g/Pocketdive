@@ -30,7 +30,6 @@ import (
 	"os"
 	"runtime"
 	"strings"
-	"sync"
 	"sync/atomic"
 	"time"
 	"unicode/utf8"
@@ -48,6 +47,7 @@ type Event struct {
 	Op   string
 	X, Y float64
 	Text string
+	XR   string `json:"xr,omitempty"`
 }
 type Host struct {
 	token         string
@@ -213,8 +213,81 @@ func main() {
 	srv := http.Server{Handler: &Host{token: id.Token, demo: *demo, secondDisplay: *secondDisplay}, ReadHeaderTimeout: 5 * time.Second, IdleTimeout: 10 * time.Second, MaxHeaderBytes: 8192}
 	check(srv.Serve(ln))
 }
-func (h *Host) wantsDisplayPair(text string) bool {
-	return text == "pair" && runtime.GOOS == "darwin" && (h.demo || h.secondDisplay)
+
+type displayMode int
+
+const (
+	mainDisplay displayMode = iota
+	secondDisplay
+	bothDisplays
+)
+
+type frameRequest struct {
+	mode   displayMode
+	detail bool
+	xr     bool
+}
+
+func (h *Host) allowsSecondDisplay() bool {
+	return runtime.GOOS == "darwin" && (h.demo || h.secondDisplay)
+}
+
+func (h *Host) captureFrame(request frameRequest, grabPrivate func(frameRequest, bool) ([]byte, int)) ([]byte, int) {
+	allowSecond := h.allowsSecondDisplay()
+	if h.demo {
+		return demoFrame(request, allowSecond)
+	}
+	if !request.xr && !request.detail && (request.mode == mainDisplay || !allowSecond) {
+		return capture(), 1
+	}
+	return grabPrivate(request, allowSecond)
+}
+
+func demoFrame(request frameRequest, allowSecond bool) ([]byte, int) {
+	count := 1
+	if allowSecond {
+		count = 2
+		switch request.mode {
+		case bothDisplays:
+			return fakePair(request.detail), count
+		case secondDisplay:
+			return fakeDisplayPanel(.25, .7, request.detail, true), count
+		}
+	}
+	return fakeDisplay(.5, .5, request.detail), count
+}
+
+func parseFrameRequest(text string, xr bool) frameRequest {
+	switch text {
+	case "second":
+		return frameRequest{mode: secondDisplay, xr: xr}
+	case "pair":
+		return frameRequest{mode: bothDisplays, xr: xr}
+	case "main-detail":
+		return frameRequest{detail: true, xr: xr}
+	case "second-detail":
+		return frameRequest{mode: secondDisplay, detail: true, xr: xr}
+	case "pair-detail":
+		return frameRequest{mode: bothDisplays, detail: true, xr: xr}
+	default:
+		return frameRequest{xr: xr}
+	}
+}
+
+const (
+	frameWriteTimeout = 3 * time.Second
+	frameReadTimeout  = 8 * time.Second
+	detailReadTimeout = 20 * time.Second
+)
+
+func frameWriteBudget(request frameRequest, length int) time.Duration {
+	if !request.detail {
+		return frameWriteTimeout
+	}
+	// Detail JPEGs are capped at 8 MiB. Budget their send at about 5 Mbps
+	// plus the ordinary allowance, with a ceiling inside the read deadline.
+	const bytesPerSecond = 5 * 1024 * 1024 / 8
+	return min(16*time.Second, frameWriteTimeout+time.Duration(length)*time.Second/bytesPerSecond)
 }
 
 func (h *Host) ServeHTTP(w http.ResponseWriter, r *http.Request) {
@@ -253,16 +326,28 @@ func (h *Host) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		defer stopAudio()
 	}
 	c.SetReadLimit(8192)
-	var writes sync.Mutex
-	send := func(t int, data []byte) error {
-		writes.Lock()
-		defer writes.Unlock()
-		c.SetWriteDeadline(time.Now().Add(3 * time.Second))
-		return c.WriteMessage(t, data)
+	// Keep all application writes on the frame goroutine so the reader can
+	// keep handling microphone packets and mute while a JPEG is in flight.
+	writeNotice := func(message string) error {
+		c.SetWriteDeadline(time.Now().Add(frameWriteTimeout))
+		return c.WriteMessage(websocket.TextMessage, []byte(message))
 	}
-	fail := func(s string) { send(websocket.TextMessage, []byte(s)) }
+	sendFrame := func(request frameRequest, data []byte, displayCount int) error {
+		c.SetWriteDeadline(time.Now().Add(frameWriteBudget(request, len(data))))
+		if request.xr {
+			status := []byte("XR1:1")
+			if displayCount == 2 {
+				status = []byte("XR1:2")
+			}
+			if err := c.WriteMessage(websocket.TextMessage, status); err != nil {
+				return err
+			}
+		}
+		return c.WriteMessage(websocket.BinaryMessage, data)
+	}
 	// Keep screen capture off the microphone path.
-	frames := make(chan bool, 1)
+	frames := make(chan frameRequest, 1)
+	notices := make(chan string, 1)
 	done := make(chan struct{})
 	joined := make(chan struct{})
 	defer func() { close(done); c.Close(); <-joined }()
@@ -273,7 +358,12 @@ func (h *Host) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 			select {
 			case <-done:
 				return
-			case pair := <-frames:
+			case notice := <-notices:
+				if writeNotice(notice) != nil {
+					c.Close()
+					return
+				}
+			case request := <-frames:
 				if d := time.Until(next); d > 0 {
 					time.Sleep(d)
 				}
@@ -291,24 +381,14 @@ func (h *Host) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 						return
 					}
 				}
-				var b []byte
-				switch {
-				case h.demo && pair:
-					b = fakePair()
-				case h.demo:
-					b = fake(0.5, 0.5)
-				case pair:
-					b = capturePair()
-				default:
-					b = capture()
-				}
+				b, displayCount := h.captureFrame(request, capturePrivateFrame)
 				if len(b) == 0 {
 					emit("error", "screen")
-					fail("Screen unavailable. Check screen recording access and restart the host.")
+					_ = writeNotice("Screen unavailable. Check screen recording access and restart the host.")
 					c.Close()
 					return
 				}
-				if send(websocket.BinaryMessage, b) != nil {
+				if sendFrame(request, b, displayCount) != nil {
 					c.Close()
 					return
 				}
@@ -316,9 +396,14 @@ func (h *Host) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		}
 	}()
 	speaking := false
-	var meter time.Time
+	xrIdentified := false
+	var meter, detailUntil time.Time
 	for {
-		c.SetReadDeadline(time.Now().Add(8 * time.Second))
+		deadline := time.Now().Add(frameReadTimeout)
+		if detailUntil.After(deadline) {
+			deadline = detailUntil
+		}
+		c.SetReadDeadline(deadline)
 		k, data, e := c.ReadMessage()
 		if e != nil {
 			return
@@ -335,7 +420,10 @@ func (h *Host) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 				speaking = false
 				emit("voice", 0)
 				emit("error", "audio")
-				fail("Audio unavailable. Check your virtual cable.")
+				select {
+				case notices <- "Audio unavailable. Check your virtual cable.":
+				default:
+				}
 			} else if panel && time.Since(meter) > 75*time.Millisecond {
 				meter = time.Now()
 				emit("peak", audioPeak(data))
@@ -356,8 +444,17 @@ func (h *Host) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		}
 		switch v.Op {
 		case "frame":
+			xr := v.XR == "aura" || v.XR == "android"
+			if xr && !xrIdentified {
+				emit("xr-client", v.XR)
+				xrIdentified = true
+			}
+			request := parseFrameRequest(v.Text, xr)
 			select {
-			case frames <- h.wantsDisplayPair(v.Text):
+			case frames <- request:
+				if request.detail {
+					detailUntil = time.Now().Add(detailReadTimeout)
+				}
 			default:
 			}
 		case "mic":
@@ -397,20 +494,29 @@ func fake(x, y float64) []byte {
 }
 
 func fakeDisplay(x, y float64, detail bool) []byte {
+	return fakeDisplayPanel(x, y, detail, false)
+}
+
+func fakeDisplayPanel(x, y float64, detail, secondary bool) []byte {
 	scale := 1
 	if detail {
 		scale = 2
 	}
 	im := image.NewRGBA(image.Rect(0, 0, demoWidth*scale, demoHeight*scale))
-	drawDemoDisplay(im, x, y, scale, false)
+	drawDemoDisplay(im, x, y, scale, secondary)
 	return encodeDemoJPEG(im)
 }
 
-func fakePair() []byte {
-	im := image.NewRGBA(image.Rect(0, 0, 2*demoWidth+displayGap, demoHeight))
-	right := demoWidth + displayGap
-	drawDemoDisplay(im.SubImage(image.Rect(0, 0, demoWidth, demoHeight)).(*image.RGBA), 0.5, 0.5, 1, false)
-	drawDemoDisplay(im.SubImage(image.Rect(right, 0, right+demoWidth, demoHeight)).(*image.RGBA), 0.25, 0.7, 1, true)
+func fakePair(detail bool) []byte {
+	scale := 1
+	if detail {
+		scale = 2
+	}
+	width, height := demoWidth*scale, demoHeight*scale
+	right := width + displayGap*scale
+	im := image.NewRGBA(image.Rect(0, 0, right+width, height))
+	drawDemoDisplay(im.SubImage(image.Rect(0, 0, width, height)).(*image.RGBA), .5, .5, scale, false)
+	drawDemoDisplay(im.SubImage(image.Rect(right, 0, right+width, height)).(*image.RGBA), .25, .7, scale, true)
 	return encodeDemoJPEG(im)
 }
 

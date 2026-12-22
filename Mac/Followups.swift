@@ -43,7 +43,7 @@ enum PairingTrace {
     guard let kind = words.first else { return "empty" }
     let known: Set<String> = [
       "pocket", "code", "verify", "session", "error", "trust", "recovering", "pairing", "photo", "ready", "voice",
-      "peak", "delay", "web", "confirm", "stop-listening", "ice", "transport", "path", "listening", "device",
+      "peak", "delay", "web", "confirm", "stop-listening", "ice", "transport", "path", "listening", "device", "xr-client",
     ]
     guard known.contains(kind) else { return "unknown" }
     let fixed: [String: Set<String>] = [

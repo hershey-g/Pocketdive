@@ -6,8 +6,9 @@ package main
 #cgo CFLAGS: -mmacosx-version-min=14.0
 #cgo LDFLAGS: -framework Foundation -framework ApplicationServices -framework ScreenCaptureKit -framework AudioToolbox -framework CoreAudio -framework ImageIO
 #include <stdlib.h>
+#include <stdbool.h>
 void *grab(int *, unsigned int, int, int);
-void *grabPair(int *);
+void *grabPrivate(int *, int *, int, _Bool, _Bool);
 int cableAvailableNative(void);
 int audio(void*,int);
 void silence(void);
@@ -36,14 +37,14 @@ func grabDisplay(id uint32, detail C.int) []byte {
 	defer C.free(p)
 	return C.GoBytes(p, n)
 }
-func capturePair() []byte {
-	var n C.int
-	p := C.grabPair(&n)
+func capturePrivateFrame(request frameRequest, allowSecond bool) ([]byte, int) {
+	var n, displayCount C.int
+	p := C.grabPrivate(&n, &displayCount, C.int(request.mode), C.bool(request.detail), C.bool(allowSecond))
 	if p == nil {
-		return nil
+		return nil, int(displayCount)
 	}
 	defer C.free(p)
-	return C.GoBytes(p, n)
+	return C.GoBytes(p, n), int(displayCount)
 }
 func play(b []byte) bool { return C.audio(unsafe.Pointer(&b[0]), C.int(len(b))) != 0 }
 func stopAudio()         { C.silence() }

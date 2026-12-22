@@ -1994,6 +1994,12 @@ private func b64(_ text: String) -> String { Data(text.utf8).base64EncodedString
     guard let nextHelper = m.child, nextHelper !== helper, m.take("ready " + invitation, from: nextHelper), m.running
     else { return bad("start private sharing again") }
     m.copyPrivateInvitation(to: board)
+    m.event("session 127.0.0.1")
+    m.event("xr-client aura")
+    guard m.peer == "Pairhop XR · XREAL Aura · 127.0.0.1" else { return bad("Aura peer label") }
+    m.event("xr-client android")
+    m.event("xr-client unknown")
+    guard m.peer == "Pairhop XR · Android · 127.0.0.1" else { return bad("Android peer label") }
     m.share(false)
     guard board.string(forType: .string) == nil, !m.running, !m.privateMode, !m.shareSecondDisplay,
           m.mainScreen == .pairedCard, m.listenerReady, store.value == followupOld else { return bad("return to paired iPhone when sharing stops") }
