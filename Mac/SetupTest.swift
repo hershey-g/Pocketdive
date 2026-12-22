@@ -1927,7 +1927,7 @@ private func b64(_ text: String) -> String { Data(text.utf8).base64EncodedString
     defer { m.stop() }
 
     m.popoverOpen = true
-    guard m.mainScreen == .setup, m.canPairXR, renderPanel(m, name: "xr-home-setup")
+    guard m.mainScreen == .setup, m.showsPairXRShortcut, m.canPairXR, renderPanel(m, name: "xr-home-setup")
     else { return bad("XR shortcut on unpaired setup") }
     m.screenLocked = true
     m.pairXR()
@@ -1944,7 +1944,9 @@ private func b64(_ text: String) -> String { Data(text.utf8).base64EncodedString
     m.privateSharing(false)
     guard m.mainScreen == .pairing, let pairingHelper = m.child, log.args.count == 1, m.canPairXR
     else { return bad("back resumes unpaired iPhone pairing") }
-    guard renderPanel(m, name: "xr-home-pairing") else { return bad("pairing menu layout") }
+    m.event("pocket " + pocketdiveSite.absoluteString + "/#pocket=" + String(repeating: "A", count: 43))
+    guard m.qr != nil, m.showsPairXRShortcut, renderPanel(m, name: "xr-home-pairing")
+    else { return bad("pairing menu layout with a QR") }
 
     m.pairXR()
     guard m.mainScreen == .privateViewer, m.child == nil, !m.running, !m.shareSecondDisplay, log.args.count == 1,
@@ -1955,15 +1957,15 @@ private func b64(_ text: String) -> String { Data(text.utf8).base64EncodedString
 
     m.event("pairing 1")
     m.pairXR()
-    guard !m.canPairXR, !m.privateMode, m.child === nextHelper, log.args.count == 2
+    guard !m.showsPairXRShortcut, !m.canPairXR, !m.privateMode, m.child === nextHelper, log.args.count == 2
     else { return bad("XR interrupts a phone joining") }
     m.event("verify entry")
     m.pairXR()
-    guard !m.canPairXR, !m.privateMode, m.child === nextHelper, m.codeEntry
+    guard !m.showsPairXRShortcut, !m.canPairXR, !m.privateMode, m.child === nextHelper, m.codeEntry
     else { return bad("XR interrupts verification") }
     m.event("session pocket")
     m.pairXR()
-    guard !m.canPairXR, !m.privateMode, m.child === nextHelper, m.connected
+    guard !m.showsPairXRShortcut, !m.canPairXR, !m.privateMode, m.child === nextHelper, m.connected
     else { return bad("XR interrupts a live iPhone") }
     return true
   }
@@ -1975,7 +1977,7 @@ private func b64(_ text: String) -> String { Data(text.utf8).base64EncodedString
     defer { m.stop(); board.releaseGlobally() }
 
     m.opened()
-    guard let listener = m.child, m.canPairXR else { return bad("XR action unavailable on paired card") }
+    guard let listener = m.child, m.showsPairXRShortcut, m.canPairXR else { return bad("XR action unavailable above paired card") }
     m.event("trust seen " + String(repeating: "ab", count: 32))
     m.pairXR()
     guard !m.canEnterPrivateSharing, !m.privateMode, m.child === listener else { return bad("XR interrupted a phone handshake") }
