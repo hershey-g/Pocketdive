@@ -47,6 +47,7 @@ type Event struct {
 	Op   string
 	X, Y float64
 	Text string
+	XR   string `json:"xr,omitempty"`
 }
 type Host struct {
 	token         string
@@ -178,8 +179,65 @@ func main() {
 	srv := http.Server{Handler: &Host{token: id.Token, demo: *demo, secondDisplay: *secondDisplay}, ReadHeaderTimeout: 5 * time.Second, IdleTimeout: 10 * time.Second, MaxHeaderBytes: 8192}
 	check(srv.Serve(ln))
 }
-func (h *Host) wantsDisplayPair(text string) bool {
-	return text == "pair" && runtime.GOOS == "darwin" && (h.demo || h.secondDisplay)
+
+type displayMode int
+
+const (
+	mainDisplay displayMode = iota
+	secondDisplay
+	bothDisplays
+)
+
+type frameRequest struct {
+	mode   displayMode
+	detail bool
+	xr     bool
+}
+
+func (h *Host) allowsSecondDisplay() bool {
+	return runtime.GOOS == "darwin" && (h.demo || h.secondDisplay)
+}
+
+func (h *Host) captureFrame(request frameRequest) ([]byte, int) {
+	allowSecond := h.allowsSecondDisplay()
+	if h.demo {
+		return demoFrame(request, allowSecond)
+	}
+	if !request.xr && !request.detail && (request.mode == mainDisplay || !allowSecond) {
+		return capture(), 1
+	}
+	return capturePrivateFrame(request, allowSecond)
+}
+
+func demoFrame(request frameRequest, allowSecond bool) ([]byte, int) {
+	count := 1
+	if allowSecond {
+		count = 2
+		switch request.mode {
+		case bothDisplays:
+			return fakePair(request.detail), count
+		case secondDisplay:
+			return fakeDisplayPanel(.25, .7, request.detail, true), count
+		}
+	}
+	return fakeDisplay(.5, .5, request.detail), count
+}
+
+func parseFrameRequest(text string, xr bool) frameRequest {
+	switch text {
+	case "second":
+		return frameRequest{mode: secondDisplay, xr: xr}
+	case "pair":
+		return frameRequest{mode: bothDisplays, xr: xr}
+	case "main-detail":
+		return frameRequest{detail: true, xr: xr}
+	case "second-detail":
+		return frameRequest{mode: secondDisplay, detail: true, xr: xr}
+	case "pair-detail":
+		return frameRequest{mode: bothDisplays, detail: true, xr: xr}
+	default:
+		return frameRequest{xr: xr}
+	}
 }
 
 func (h *Host) ServeHTTP(w http.ResponseWriter, r *http.Request) {
@@ -226,8 +284,23 @@ func (h *Host) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		return c.WriteMessage(t, data)
 	}
 	fail := func(s string) { send(websocket.TextMessage, []byte(s)) }
+	sendFrame := func(request frameRequest, data []byte, displayCount int) error {
+		writes.Lock()
+		defer writes.Unlock()
+		c.SetWriteDeadline(time.Now().Add(3 * time.Second))
+		if request.xr {
+			status := []byte("XR1:1")
+			if displayCount == 2 {
+				status = []byte("XR1:2")
+			}
+			if err := c.WriteMessage(websocket.TextMessage, status); err != nil {
+				return err
+			}
+		}
+		return c.WriteMessage(websocket.BinaryMessage, data)
+	}
 	// Keep screen capture off the microphone path.
-	frames := make(chan bool, 1)
+	frames := make(chan frameRequest, 1)
 	done := make(chan struct{})
 	joined := make(chan struct{})
 	defer func() { close(done); c.Close(); <-joined }()
@@ -238,7 +311,7 @@ func (h *Host) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 			select {
 			case <-done:
 				return
-			case pair := <-frames:
+			case request := <-frames:
 				if d := time.Until(next); d > 0 {
 					time.Sleep(d)
 				}
@@ -256,24 +329,14 @@ func (h *Host) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 						return
 					}
 				}
-				var b []byte
-				switch {
-				case h.demo && pair:
-					b = fakePair()
-				case h.demo:
-					b = fake(0.5, 0.5)
-				case pair:
-					b = capturePair()
-				default:
-					b = capture()
-				}
+				b, displayCount := h.captureFrame(request)
 				if len(b) == 0 {
 					emit("error", "screen")
 					fail("Screen unavailable. Check screen recording access and restart the host.")
 					c.Close()
 					return
 				}
-				if send(websocket.BinaryMessage, b) != nil {
+				if sendFrame(request, b, displayCount) != nil {
 					c.Close()
 					return
 				}
@@ -281,6 +344,7 @@ func (h *Host) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		}
 	}()
 	speaking := false
+	xrIdentified := false
 	var meter time.Time
 	for {
 		c.SetReadDeadline(time.Now().Add(8 * time.Second))
@@ -321,8 +385,13 @@ func (h *Host) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		}
 		switch v.Op {
 		case "frame":
+			xr := v.XR == "aura" || v.XR == "android"
+			if xr && !xrIdentified {
+				emit("xr-client", v.XR)
+				xrIdentified = true
+			}
 			select {
-			case frames <- h.wantsDisplayPair(v.Text):
+			case frames <- parseFrameRequest(v.Text, xr):
 			default:
 			}
 		case "mic":
@@ -358,33 +427,50 @@ const (
 )
 
 func fake(x, y float64) []byte {
-	im := image.NewRGBA(image.Rect(0, 0, demoWidth, demoHeight))
-	drawDemoDisplay(im, x, y, false)
+	return fakeDisplay(x, y, false)
+}
+
+func fakeDisplay(x, y float64, detail bool) []byte {
+	return fakeDisplayPanel(x, y, detail, false)
+}
+
+func fakeDisplayPanel(x, y float64, detail, secondary bool) []byte {
+	scale := 1
+	if detail {
+		scale = 2
+	}
+	im := image.NewRGBA(image.Rect(0, 0, demoWidth*scale, demoHeight*scale))
+	drawDemoDisplay(im, x, y, scale, secondary)
 	return encodeDemoJPEG(im)
 }
 
-func fakePair() []byte {
-	im := image.NewRGBA(image.Rect(0, 0, 2*demoWidth+displayGap, demoHeight))
-	right := demoWidth + displayGap
-	drawDemoDisplay(im.SubImage(image.Rect(0, 0, demoWidth, demoHeight)).(*image.RGBA), 0.5, 0.5, false)
-	drawDemoDisplay(im.SubImage(image.Rect(right, 0, right+demoWidth, demoHeight)).(*image.RGBA), 0.25, 0.7, true)
+func fakePair(detail bool) []byte {
+	scale := 1
+	if detail {
+		scale = 2
+	}
+	width, height := demoWidth*scale, demoHeight*scale
+	right := width + displayGap*scale
+	im := image.NewRGBA(image.Rect(0, 0, right+width, height))
+	drawDemoDisplay(im.SubImage(image.Rect(0, 0, width, height)).(*image.RGBA), .5, .5, scale, false)
+	drawDemoDisplay(im.SubImage(image.Rect(right, 0, right+width, height)).(*image.RGBA), .25, .7, scale, true)
 	return encodeDemoJPEG(im)
 }
 
-func drawDemoDisplay(im *image.RGBA, x, y float64, secondary bool) {
-	origin := im.Bounds().Min
-	for j := 0; j < demoHeight; j++ {
-		for i := 0; i < demoWidth; i++ {
-			pixel := color.RGBA{15, uint8(55 + j/4), uint8(80 + i/6), 255}
+func drawDemoDisplay(im *image.RGBA, x, y float64, scale int, secondary bool) {
+	bounds := im.Bounds()
+	for j := 0; j < bounds.Dy(); j++ {
+		for i := 0; i < bounds.Dx(); i++ {
+			pixel := color.RGBA{15, uint8(55 + j/(4*scale)), uint8(80 + i/(6*scale)), 255}
 			if secondary {
-				pixel = color.RGBA{uint8(80 + i/6), uint8(55 + j/4), 15, 255}
+				pixel.R, pixel.B = pixel.B, pixel.R
 			}
-			im.SetRGBA(origin.X+i, origin.Y+j, pixel)
+			im.SetRGBA(bounds.Min.X+i, bounds.Min.Y+j, pixel)
 		}
 	}
-	for j := 0; j < 12; j++ {
-		for i := 0; i < 12; i++ {
-			im.Set(origin.X+int(x*(demoWidth-1))+i, origin.Y+int(y*(demoHeight-1))+j, color.White)
+	for j := 0; j < 12*scale; j++ {
+		for i := 0; i < 12*scale; i++ {
+			im.Set(bounds.Min.X+int(x*float64(bounds.Dx()-1))+i, bounds.Min.Y+int(y*float64(bounds.Dy()-1))+j, color.White)
 		}
 	}
 }

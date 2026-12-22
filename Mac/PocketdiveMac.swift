@@ -467,6 +467,10 @@ func makeCode(_ invitation: String) -> NSImage? {
       if !testMode && !CGPreflightScreenCaptureAccess() {
         notice = "Allow Screen Recording in Settings to share the Mac’s display."
       }
+    case "xr-client":
+      guard running, connected, !browser, !pocket else { return }
+      if value == "aura" { peer = "Pairhop XR · XREAL Aura" }
+      if value == "android" { peer = "Pairhop XR · Android" }
     case "session":
       if value == "-" {
         if pocket { ended = true }
