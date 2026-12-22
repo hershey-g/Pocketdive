@@ -30,7 +30,6 @@ import (
 	"os"
 	"runtime"
 	"strings"
-	"sync"
 	"sync/atomic"
 	"time"
 	"unicode/utf8"
@@ -233,7 +232,7 @@ func (h *Host) allowsSecondDisplay() bool {
 	return runtime.GOOS == "darwin" && (h.demo || h.secondDisplay)
 }
 
-func (h *Host) captureFrame(request frameRequest) ([]byte, int) {
+func (h *Host) captureFrame(request frameRequest, grabPrivate func(frameRequest, bool) ([]byte, int)) ([]byte, int) {
 	allowSecond := h.allowsSecondDisplay()
 	if h.demo {
 		return demoFrame(request, allowSecond)
@@ -241,7 +240,7 @@ func (h *Host) captureFrame(request frameRequest) ([]byte, int) {
 	if !request.xr && !request.detail && (request.mode == mainDisplay || !allowSecond) {
 		return capture(), 1
 	}
-	return capturePrivateFrame(request, allowSecond)
+	return grabPrivate(request, allowSecond)
 }
 
 func demoFrame(request frameRequest, allowSecond bool) ([]byte, int) {
@@ -273,6 +272,22 @@ func parseFrameRequest(text string, xr bool) frameRequest {
 	default:
 		return frameRequest{xr: xr}
 	}
+}
+
+const (
+	frameWriteTimeout = 3 * time.Second
+	frameReadTimeout  = 8 * time.Second
+	detailReadTimeout = 20 * time.Second
+)
+
+func frameWriteBudget(request frameRequest, length int) time.Duration {
+	if !request.detail {
+		return frameWriteTimeout
+	}
+	// Detail JPEGs are capped at 8 MiB. Budget their send at about 5 Mbps
+	// plus the ordinary allowance, with a ceiling inside the read deadline.
+	const bytesPerSecond = 5 * 1024 * 1024 / 8
+	return min(16*time.Second, frameWriteTimeout+time.Duration(length)*time.Second/bytesPerSecond)
 }
 
 func (h *Host) ServeHTTP(w http.ResponseWriter, r *http.Request) {
@@ -311,18 +326,14 @@ func (h *Host) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		defer stopAudio()
 	}
 	c.SetReadLimit(8192)
-	var writes sync.Mutex
-	send := func(t int, data []byte) error {
-		writes.Lock()
-		defer writes.Unlock()
-		c.SetWriteDeadline(time.Now().Add(3 * time.Second))
-		return c.WriteMessage(t, data)
+	// Keep all application writes on the frame goroutine so the reader can
+	// keep handling microphone packets and mute while a JPEG is in flight.
+	writeNotice := func(message string) error {
+		c.SetWriteDeadline(time.Now().Add(frameWriteTimeout))
+		return c.WriteMessage(websocket.TextMessage, []byte(message))
 	}
-	fail := func(s string) { send(websocket.TextMessage, []byte(s)) }
 	sendFrame := func(request frameRequest, data []byte, displayCount int) error {
-		writes.Lock()
-		defer writes.Unlock()
-		c.SetWriteDeadline(time.Now().Add(3 * time.Second))
+		c.SetWriteDeadline(time.Now().Add(frameWriteBudget(request, len(data))))
 		if request.xr {
 			status := []byte("XR1:1")
 			if displayCount == 2 {
@@ -336,6 +347,7 @@ func (h *Host) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	}
 	// Keep screen capture off the microphone path.
 	frames := make(chan frameRequest, 1)
+	notices := make(chan string, 1)
 	done := make(chan struct{})
 	joined := make(chan struct{})
 	defer func() { close(done); c.Close(); <-joined }()
@@ -346,6 +358,11 @@ func (h *Host) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 			select {
 			case <-done:
 				return
+			case notice := <-notices:
+				if writeNotice(notice) != nil {
+					c.Close()
+					return
+				}
 			case request := <-frames:
 				if d := time.Until(next); d > 0 {
 					time.Sleep(d)
@@ -364,10 +381,10 @@ func (h *Host) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 						return
 					}
 				}
-				b, displayCount := h.captureFrame(request)
+				b, displayCount := h.captureFrame(request, capturePrivateFrame)
 				if len(b) == 0 {
 					emit("error", "screen")
-					fail("Screen unavailable. Check screen recording access and restart the host.")
+					_ = writeNotice("Screen unavailable. Check screen recording access and restart the host.")
 					c.Close()
 					return
 				}
@@ -380,9 +397,13 @@ func (h *Host) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	}()
 	speaking := false
 	xrIdentified := false
-	var meter time.Time
+	var meter, detailUntil time.Time
 	for {
-		c.SetReadDeadline(time.Now().Add(8 * time.Second))
+		deadline := time.Now().Add(frameReadTimeout)
+		if detailUntil.After(deadline) {
+			deadline = detailUntil
+		}
+		c.SetReadDeadline(deadline)
 		k, data, e := c.ReadMessage()
 		if e != nil {
 			return
@@ -399,7 +420,10 @@ func (h *Host) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 				speaking = false
 				emit("voice", 0)
 				emit("error", "audio")
-				fail("Audio unavailable. Check your virtual cable.")
+				select {
+				case notices <- "Audio unavailable. Check your virtual cable.":
+				default:
+				}
 			} else if panel && time.Since(meter) > 75*time.Millisecond {
 				meter = time.Now()
 				emit("peak", audioPeak(data))
@@ -425,8 +449,12 @@ func (h *Host) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 				emit("xr-client", v.XR)
 				xrIdentified = true
 			}
+			request := parseFrameRequest(v.Text, xr)
 			select {
-			case frames <- parseFrameRequest(v.Text, xr):
+			case frames <- request:
+				if request.detail {
+					detailUntil = time.Now().Add(detailReadTimeout)
+				}
 			default:
 			}
 		case "mic":
