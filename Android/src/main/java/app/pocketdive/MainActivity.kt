@@ -260,7 +260,7 @@ class MainActivity : ComponentActivity() {
                 })
             }
             gap()
-            addView(label("On Mac, choose Add Pairhop XR on the paired iPhone card if available, or open Settings → Advanced → Use Pairhop XR or the iPhone app. For two displays, enable Share a second display before turning on Sharing. Then choose Pair a device."))
+            addView(label("On Mac, choose Pairhop XR in the Pocketdive menu. On older builds, look under Settings → Advanced. For two displays, enable Share a second display before turning on Sharing. Then choose Pair a device."))
             addView(label("On Windows, use the private R1 QR code from the standalone host."))
             addView(label("If your updated Mac app offers Copy R1 invitation, it copies to the Mac only. Paste here uses this device’s clipboard."))
             addView(label("Keep this reusable code private. Anyone with it can view your screen and send voice.", 15, accent))
