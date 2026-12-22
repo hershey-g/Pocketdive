@@ -132,18 +132,26 @@ class DemoCheck : Instrumentation() {
                 val bitmap = desktop?.let { image.get(it) as? Bitmap }
                 observed = bitmap?.let { "${it.width}x${it.height}" } ?: "no bitmap"
                 val selected = find(root, label)?.isSelected == true
-                selected && bitmap != null && bitmap.width == width && bitmap.height == height
+                val pixel = bitmap?.getPixel(0, 0) ?: 0
+                val secondary = android.graphics.Color.red(pixel) > android.graphics.Color.blue(pixel)
+                selected && bitmap != null && bitmap.width == width && bitmap.height == height &&
+                    secondary == (label == "Second")
             }
         }
         waitForDisplay("Both", 1616)
         waitFor(activity, "Main", true)
         waitForDisplay("Main", 800)
-        waitFor(activity, "Second", true)
-        waitForDisplay("Second", 800)
-        waitFor(activity, "+", true)
+        // Select and zoom before the next frame can arrive. Main must stay fitted.
+        runOnMainSync {
+            val root = activity.window.decorView
+            check(find(root, "Second")?.performClick() == true)
+            check(find(root, "+")?.performClick() == true)
+        }
         waitForDisplay("Second", 1600, 1000)
         waitFor(activity, "Fit", true)
         waitForDisplay("Second", 800)
+        waitFor(activity, "Main", true)
+        waitForDisplay("Main", 800)
         waitFor(activity, "Both", true)
         waitForDisplay("Both", 1616)
     }
