@@ -7,6 +7,7 @@ import android.content.ClipboardManager
 import android.content.pm.PackageManager
 import android.graphics.*
 import android.content.res.ColorStateList
+import android.content.res.Configuration
 import android.graphics.drawable.GradientDrawable
 import android.graphics.drawable.RippleDrawable
 import android.graphics.drawable.StateListDrawable
@@ -33,6 +34,9 @@ class MainActivity : ComponentActivity() {
     private lateinit var talk: Button
     private lateinit var micStatus: TextView
     private lateinit var root: FrameLayout
+    private lateinit var displayConfiguration: Configuration
+    private var redrawLiveViewer: (() -> Unit)? = null
+    private var topResumed = false
     private var pairing = false
     private var preview = false
     private val accent = Color.rgb(105, 231, 200)
@@ -52,6 +56,7 @@ class MainActivity : ComponentActivity() {
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
+        displayConfiguration = Configuration(resources.configuration)
         window.addFlags(WindowManager.LayoutParams.FLAG_SECURE)
         WindowCompat.setDecorFitsSystemWindows(window, false)
         root = FrameLayout(this).apply {
@@ -138,15 +143,20 @@ class MainActivity : ComponentActivity() {
         stopScan()
         page(getString(R.string.app_name)) {
             if (error != null) addView(label(error, 16, Color.rgb(255, 177, 157)))
-            try {
+            val vaultReadable = try {
                 computers = vault.load()
+                true
             } catch (_: Exception) {
-                addView(label("Couldn’t unlock saved computers. Unlock this device and try again."))
-                addView(button("Retry") { home() })
-                return@page
+                computers = emptyList()
+                false
             }
             gap()
-            if (computers.isEmpty()) {
+            if (!vaultReadable) {
+                addView(label("Couldn’t unlock saved computers. Unlock this device and try again."))
+                addView(button("Retry") { home() })
+                gap()
+                addView(button("Reset saved computers") { confirmVaultReset() })
+            } else if (computers.isEmpty()) {
                 addView(label("View your computer", 21, Color.WHITE))
                 addView(label("Connect over trusted Wi-Fi or a private VPN. Viewer controls stay on this device. Your microphone starts muted."))
             } else {
@@ -165,8 +175,10 @@ class MainActivity : ComponentActivity() {
                 }
             }
             gap()
-            addView(button("Pair a computer", true) { pair() })
-            gap()
+            if (vaultReadable) {
+                addView(button("Pair a computer", true) { pair() })
+                gap()
+            }
             addView(button("Try a sample desktop") { sample() })
             gap()
             val links = panel(true)
@@ -183,13 +195,23 @@ class MainActivity : ComponentActivity() {
         }
     }
 
+    private fun confirmVaultReset() {
+        AlertDialog.Builder(this).setTitle("Reset saved computers?")
+            .setMessage("This removes all saved invitations from this device. Pair each computer again to connect.")
+            .setNegativeButton("Cancel", null)
+            .setPositiveButton("Reset") { _, _ ->
+                val error = runCatching { vault.reset() }.exceptionOrNull()
+                home(if (error == null) null else "Couldn’t reset saved computers. Unlock this device and try again.")
+            }.show()
+    }
+
     private fun document(title: String, file: String) {
         val body = assets.open(file).bufferedReader().use { it.readText() }
         AlertDialog.Builder(this).setTitle(title).setMessage(body)
             .setPositiveButton("Close", null).show()
     }
 
-    private fun displayControls(desktop: Desktop, choose: (Boolean) -> Unit): View {
+    private fun displayControls(desktop: Desktop, showBoth: Boolean = true, choose: (Boolean) -> Unit): View {
         lateinit var both: Button
         lateinit var main: Button
         fun select(showBoth: Boolean) {
@@ -197,8 +219,8 @@ class MainActivity : ComponentActivity() {
             main.isSelected = !showBoth
             choose(showBoth)
         }
-        both = button("Both") { select(true) }.apply { isSelected = true }
-        main = button("Main") { select(false) }
+        both = button("Both") { select(true) }.apply { isSelected = showBoth }
+        main = button("Main") { select(false) }.apply { isSelected = !showBoth }
         return panel(true).apply {
             setPadding(dp(10), dp(6), dp(10), dp(6))
             share(both)
@@ -243,7 +265,7 @@ class MainActivity : ComponentActivity() {
         pairing = true
         stopScan()
         page("Pair a computer") {
-            addView(label("On Mac, open Settings → Advanced → Use Pairhop XR or the iPhone app. Enable Sharing and choose Pair a device. On Windows, use the host’s private R1 code."))
+            addView(label("On Mac, open Settings → Advanced → Use Pairhop XR or the iPhone app. For two displays, enable Share a second display before turning on Sharing. Then choose Pair a device. On Windows, use the host’s private R1 code."))
             addView(label("Keep this reusable code private. Anyone with it can view your screen and send voice.", 15, accent))
             if (error != null) addView(label(error, 16, Color.rgb(255, 177, 157)))
             gap()
@@ -296,43 +318,54 @@ class MainActivity : ComponentActivity() {
         val desktop = Desktop(this)
         var showBoth = true
         var requestedBoth = true
-        val progress = label("Connecting to ${peer.name}…").apply { gravity = Gravity.CENTER }
-        val controls = panel(true)
-        talk = button(getString(R.string.unmute), true) {
-            if (microphone != null) mute()
-            else if (checkSelfPermission(RECORD_AUDIO) == PackageManager.PERMISSION_GRANTED) {
-                session?.let { unmute(it) }
-            } else {
-                pending = session
-                audioPermission.launch(RECORD_AUDIO)
-            }
-        }
-        talk.isEnabled = false
-        talk.alpha = 0.45f
-        controls.share(talk)
-        controls.addView(Space(this), dp(10), 1)
-        controls.share(button("Disconnect") { disconnect() })
-        controls.setPadding(dp(10), 0, dp(10), dp(8))
-        micStatus = label("Mic muted", 14).apply {
-            accessibilityLiveRegion = View.ACCESSIBILITY_LIVE_REGION_POLITE
-        }
-        val status = panel(true).apply {
-            setPadding(dp(12), 0, dp(12), 0)
-            share(micStatus)
-            addView(label("Skydive status unavailable", 14).apply { gravity = Gravity.END })
-        }
-        show(panel().apply {
-            addView(label(peer.name, 20, Color.WHITE).apply {
+        var firstFrame = false
+        lateinit var progress: TextView
+        fun render() {
+            progress = label("Connecting to ${peer.name}…").apply {
                 gravity = Gravity.CENTER
-                maxLines = 1
-                ellipsize = android.text.TextUtils.TruncateAt.END
+                visibility = if (firstFrame) View.GONE else View.VISIBLE
+            }
+            val controls = panel(true)
+            talk = button(getString(R.string.unmute), true) {
+                if (microphone != null) mute()
+                else if (checkSelfPermission(RECORD_AUDIO) == PackageManager.PERMISSION_GRANTED) {
+                    session?.let { unmute(it) }
+                } else {
+                    pending = session
+                    audioPermission.launch(RECORD_AUDIO)
+                }
+            }
+            talk.isEnabled = firstFrame
+            talk.alpha = if (firstFrame) 1f else 0.45f
+            controls.share(talk)
+            controls.addView(Space(this), dp(10), 1)
+            controls.share(button("Disconnect") { disconnect() })
+            controls.setPadding(dp(10), 0, dp(10), dp(8))
+            micStatus = label("Mic muted", 14).apply {
+                accessibilityLiveRegion = View.ACCESSIBILITY_LIVE_REGION_POLITE
+            }
+            updateMicStatus()
+            val status = panel(true).apply {
+                setPadding(dp(12), 0, dp(12), 0)
+                share(micStatus)
+                addView(label("Skydive status unavailable", 14).apply { gravity = Gravity.END })
+            }
+            (desktop.parent as? ViewGroup)?.removeView(desktop)
+            show(panel().apply {
+                addView(label(peer.name, 20, Color.WHITE).apply {
+                    gravity = Gravity.CENTER
+                    maxLines = 1
+                    ellipsize = android.text.TextUtils.TruncateAt.END
+                })
+                addView(displayControls(desktop, showBoth) { showBoth = it })
+                addView(progress)
+                addView(desktop, LinearLayout.LayoutParams(-1, 0, 1f))
+                addView(status)
+                addView(controls)
             })
-            addView(displayControls(desktop) { showBoth = it })
-            addView(progress)
-            addView(desktop, LinearLayout.LayoutParams(-1, 0, 1f))
-            addView(status)
-            addView(controls)
-        })
+        }
+        redrawLiveViewer = ::render
+        render()
 
         lateinit var active: Session
         fun requestFrame() {
@@ -357,6 +390,7 @@ class MainActivity : ComponentActivity() {
                     root.removeCallbacks(deadline)
                     root.postDelayed(deadline, 10000)
                     if (requestedBoth == showBoth) {
+                        firstFrame = true
                         progress.visibility = View.GONE
                         talk.isEnabled = true
                         talk.alpha = 1f
@@ -378,7 +412,7 @@ class MainActivity : ComponentActivity() {
 
             override fun onFailure(webSocket: WebSocket, t: Throwable, response: Response?) = update {
                 disconnect(when (response?.code) {
-                    409 -> "Another phone is connected. End that session first."
+                    409 -> "The computer already has a session. End it or wait a moment and retry."
                     401 -> "Invitation rejected. Pair this computer again."
                     else -> "Connection failed. Check sharing and Wi-Fi. Pair again if the address or certificate changed."
                 })
@@ -387,6 +421,7 @@ class MainActivity : ComponentActivity() {
         try {
             active = Session(connect(peer, listener))
             session = active
+            root.keepScreenOn = topResumed
             timeout = deadline
             root.postDelayed(deadline, 10000)
         } catch (_: Exception) {
@@ -417,9 +452,7 @@ class MainActivity : ComponentActivity() {
                 }
             }
             microphone = mic
-            talk.setText(R.string.mute)
-            micStatus.text = "Sending mic audio"
-            micStatus.setTextColor(accent)
+            updateMicStatus()
         } catch (_: Exception) {
             notice("Microphone unavailable. This device must support 24 kHz recording.")
         }
@@ -429,11 +462,14 @@ class MainActivity : ComponentActivity() {
         pending = null
         microphone?.stop()
         microphone = null
-        if (::talk.isInitialized) {
-            talk.setText(R.string.unmute)
-            micStatus.text = "Mic muted"
-            micStatus.setTextColor(muted)
-        }
+        if (::talk.isInitialized) updateMicStatus()
+    }
+
+    private fun updateMicStatus() {
+        val sending = microphone != null
+        talk.setText(if (sending) R.string.mute else R.string.unmute)
+        micStatus.text = if (sending) "Sending mic audio" else "Mic muted"
+        micStatus.setTextColor(if (sending) accent else muted)
     }
 
     private fun disconnect(error: String? = null) {
@@ -442,15 +478,30 @@ class MainActivity : ComponentActivity() {
         timeout = null
         session?.close()
         session = null
+        redrawLiveViewer = null
+        root.keepScreenOn = false
         home(error)
+    }
+
+    override fun onConfigurationChanged(newConfig: Configuration) {
+        super.onConfigurationChanged(newConfig)
+        if (displayConfiguration.densityDpi != newConfig.densityDpi ||
+            displayConfiguration.fontScale != newConfig.fontScale
+        ) {
+            redrawLiveViewer?.invoke()
+        }
+        displayConfiguration.setTo(newConfig)
     }
 
     override fun onTopResumedActivityChanged(isTopResumedActivity: Boolean) {
         super.onTopResumedActivityChanged(isTopResumedActivity)
+        topResumed = isTopResumedActivity
+        root.keepScreenOn = topResumed && session != null
         if (!isTopResumedActivity && microphone != null) mute()
     }
 
     override fun onPause() {
+        root.keepScreenOn = false
         if (microphone != null) mute()
         super.onPause()
     }

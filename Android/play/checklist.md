@@ -1,6 +1,6 @@
 # Google Play handoff
 
-- Production package is `app.pocketdive`, version 0.1, code 1. The signed bundle goes to Internal testing first. The separate direct-install beta uses `app.pocketdive.beta` and its own local vault. Pair again when switching apps.
+- Production package is `app.pocketdive`, version 0.2, code 2. The signed bundle goes to Internal testing first. The separate direct-install beta uses `app.pocketdive.beta` and its own local vault. Pair again when switching apps.
 - Finish organization verification. Confirm the public support email and phone, private Google contact details, website and account declarations. Keep the upload key and any invitations out of the listing.
 - Publish the Android privacy policy from `src/main/assets/privacy.txt` at a public HTTPS URL before completing the privacy form. Provide the matching source ZIP alongside distributed binaries. Confirm the publisher and contact information first.
 - Suggested category is Tools. No ads, purchases, user accounts or trackers. Confirm pricing, countries, audience declarations, content rating, encryption and data safety answers with the owner before publication.

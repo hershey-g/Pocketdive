@@ -4,16 +4,16 @@ Pairhop XR is a private R1 display viewer for Android 10 and newer. On Android X
 
 ## View and talk
 
-- **Both** fits the main and second displays side by side in a single image when the Mac host supports paired capture. A single-display Mac or older host shows just the main display. **Main** focuses on the primary display.
+- **Both** fits the main and second displays side by side in a single image when **Share a second display** is enabled on the Mac. With that setting off, a single-display Mac, or an older host, **Both** shows the main display. **Main** focuses on the primary display.
 - **Fit**, **+**, and **−** work with standard XR selection, a pointer, or keyboard focus. You can also pinch up to 6×, drag to pan, or double-tap to fill or reset on a touchscreen. Single taps on the image and keyboard input never send desktop commands.
-- **Unmute** asks for microphone access. The mint **Sending mic audio** status reports the Android microphone. Check Skydive’s Listening state on the Mac. **Mute** stops forwarding. **Disconnect**, Back or leaving the app ends the session. The app also mutes when it pauses or loses foreground focus.
+- **Unmute** asks for microphone access. The mint **Sending mic audio** status reports the Android microphone. Check Skydive’s Listening state on the Mac. **Mute** stops forwarding. The display stays awake while the live viewer is in the foreground. **Disconnect**, Back or leaving the app ends the session. The app also mutes when it pauses or loses foreground focus.
 
 ## Pair
 
-1. On the Mac, choose **Settings → Advanced → Use Pairhop XR or the iPhone app**, enable Sharing and choose **Pair a device**. The standalone Windows host can show its R1 QR with its private address and the pairing option described in [HANDOFF](../HANDOFF.md).
+1. On the Mac, choose **Settings → Advanced → Use Pairhop XR or the iPhone app**, turn on **Share a second display** if you want to share both screens, then enable Sharing and choose **Pair a device**. The second display setting starts off on each Mac app launch and can only be changed while Sharing is off. When enabled, anyone with a valid private invitation can request both displays. The standalone Windows host can show its R1 QR with its private address and the pairing option described in [HANDOFF](../HANDOFF.md).
 2. Choose **Pair a computer**. On a device with a supported camera, **Scan QR code** reads the private code. On Aura or any device without a usable camera, use **Paste R1 invitation** with the private R1 text in that device’s clipboard. The app reads the clipboard once. Keep the code private and clear any clipboard copies. The browser QR and six-digit flow are separate.
 3. Check the name and IP against your computer and save. Select the saved computer to connect.
-4. Use the menu next to a computer to forget it locally. To revoke a reusable invitation, reset the host credential following the handoff. Pair again after an address or key change.
+4. Use the menu next to a computer to forget it locally. To revoke a reusable invitation, reset the host credential following the handoff. Pair again after an address or key change. If the app can’t read saved computers, first unlock your device and choose **Retry**. If that fails, **Reset saved computers** removes all local invitations after confirmation so you can pair again.
 
 Credentials are encrypted with an Android Keystore AES-GCM key in no-backup storage. The client checks the invitation’s SHA-256 digest of the full TLS leaf before sending the bearer, disables redirects and allows one active connection. The only messages are frame, mic, mute and 24 kHz mono signed little-endian PCM. **Both** requests a single JPEG with `{"op":"frame","text":"pair"}`. **Main** uses the original `{"op":"frame"}` request. There is no return audio. Camera forwarding, browser recovery and separate Skydive stop control require the web path.
 

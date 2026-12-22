@@ -70,6 +70,7 @@ class ProtocolTest {
         val first = Any()
         val pcm = shortArrayOf(0x1234, -2)
         session.frame()
+        session.frame(both = true)
         assertFalse(session.audio(first, pcm, 2))
         session.start(first)
         assertTrue(session.audio(first, pcm, 2))
@@ -80,7 +81,7 @@ class ProtocolTest {
         session.close()
         assertFalse(session.start(Any()))
         assertFalse(session.frame())
-        assertEquals(listOf("""{"op":"frame"}""", """{"op":"mic"}""", "3412feff",
+        assertEquals(listOf("""{"op":"frame"}""", """{"op":"frame","text":"pair"}""", """{"op":"mic"}""", "3412feff",
             """{"op":"mute"}""", """{"op":"mic"}""", """{"op":"mute"}""", "close 1000"), sent)
     }
 
