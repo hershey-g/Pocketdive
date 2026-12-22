@@ -6,11 +6,9 @@ Pairhop XR is a private R1 display viewer for Android 10 and newer. On Android X
 
 - **Both** fits the main and second displays side by side when the Mac has **Share a second display** enabled. Choose **Main** or **Second** for one display. Second is available when the 0.4 Mac host reports a second display. Both and Main are also available on legacy hosts. If a second display cannot be captured, Pairhop XR shows Main until you select Second again.
 - **Cinema** fills the workspace with the selected display. **Glance** shrinks the picture inside the resizeable system window. Pairhop XR remembers the layout and zoom for each saved computer. **Fit** restores the full frame and exits Cinema. Zoom with **+** and **−**, pinch or scroll. Drag to pan. Double-tap to toggle fit and your previous zoom, and swipe sideways while fitted to switch displays. All these actions stay within the viewer.
-- The controls fade after three idle seconds. Click or tap the desktop or select **⋯** to show them. The mic control and **Disconnect** stay available. The millisecond figure is the most recent smoothed frame request/response time, including the host’s capture and JPEG encoding.
-- **Unmute** asks for microphone access. The mint **Sending mic audio** status reports the Android microphone. Check Skydive’s Listening state on the Mac. Pairhop XR sends mic audio and a viewer device label to the host. It does not automatically tell Skydive you are wearing a headset. Say that explicitly if it matters to your request.
+- The controls fade after three idle seconds. Click or tap the desktop or select **Controls** to show them. The mic control and **Disconnect** stay available. The millisecond figure is the most recent smoothed frame request/response time, including the host’s capture and JPEG encoding.
+- **Unmute** asks for microphone access. The mint **Sending mic audio** status reports audio from the XR device’s selected microphone. Check Skydive’s Listening state on the Mac. Pairhop XR sends mic audio and a viewer device label to the host. It does not automatically tell Skydive you are wearing a headset. Say that explicitly if it matters to your request.
 - The viewer tries to reconnect up to three times after a temporary failure while it is in the foreground. It reconnects muted. **Disconnect**, Back or leaving the app ends the session and stops retries. A rejected invitation requires you to pair again. The screen stays awake during foreground viewing.
-
-The first-run tour uses a sample desktop and ends with pairing and a manual microphone check. Use **Replay tour** to run it again, or **Try a sample desktop** for the offline viewer.
 
 ## Pair
 
@@ -52,6 +50,5 @@ On an XR headset, check Home Space launch, resizing, controller or hand selectio
 
 ## Beta and Play
 
-The home screen includes an offline two-display sample and local privacy and license text. The sample uses the same gesture viewer as a live connection and needs no permissions. The debug instrumentation renders the empty list, pairing instructions and sample for the listing before seeding the synthetic invitation. It leaves production screenshot protection enabled.
 
 Build the separate direct-install beta with `gradle assembleBeta` and the Play app bundle with `gradle bundleRelease`. Both outputs require signing outside the checkout. The beta uses `app.pocketdive.beta` and separate storage. No pairing information migrates between the two apps. See [Play checklist](play/checklist.md) and [listing text](play/listing.md).

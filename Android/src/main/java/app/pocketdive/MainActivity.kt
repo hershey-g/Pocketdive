@@ -44,9 +44,6 @@ class MainActivity : ComponentActivity() {
     private var topResumed = false
     private var pairing = false
     private var cameraRequestPending = false
-    private var preview = false
-    private var showingTour = false
-    private var practiceMic = false
     private val preferences by lazy { getSharedPreferences("viewer", MODE_PRIVATE) }
     private enum class Layout { STANDARD, CINEMA, GLANCE }
     private val accent = Color.rgb(105, 231, 200)
@@ -88,28 +85,12 @@ class MainActivity : ComponentActivity() {
         onBackPressedDispatcher.addCallback(this) {
             when {
                 live != null -> disconnect()
-                showingTour -> finishTour(false)
                 scanner != null -> pair()
-                pairing || preview -> home()
+                pairing -> home()
                 else -> finish()
             }
         }
-        if (preferences.getBoolean("tourSeen", false)) home() else startTour()
-    }
-
-    private fun startTour() {
-        showingTour = true
-        show(Tour(this, ::finishTour))
-    }
-
-    private fun finishTour(launchPair: Boolean) {
-        showingTour = false
-        preferences.edit().putBoolean("tourSeen", true).apply()
-        practiceMic = launchPair
-        if (launchPair) {
-            home()
-            if (runCatching { vault.load() }.isSuccess) pair()
-        } else home()
+        home()
     }
 
     private fun dp(n: Int) = (resources.displayMetrics.density * n).toInt()
@@ -172,7 +153,6 @@ class MainActivity : ComponentActivity() {
     private fun home(error: String? = null) {
         pairing = false
         cameraRequestPending = false
-        preview = false
         stopScan()
         page(getString(R.string.app_name)) {
             if (error != null) addView(label(error, 16, Color.rgb(255, 177, 157)))
@@ -212,10 +192,6 @@ class MainActivity : ComponentActivity() {
                 addView(button("Pair a computer", true) { pair() })
                 gap()
             }
-            addView(button("Try a sample desktop") { sample() })
-            gap()
-            addView(button("Replay tour") { startTour() })
-            gap()
             val links = panel(true)
             links.share(button("Privacy") { document("Privacy policy", "privacy.txt") })
             links.addView(Space(context), dp(8), 1)
@@ -237,9 +213,7 @@ class MainActivity : ComponentActivity() {
             .setPositiveButton("Reset") { _, _ ->
                 val error = runCatching {
                     vault.reset()
-                    val editor = preferences.edit()
-                    preferences.all.keys.filter { it != "tourSeen" }.forEach { editor.remove(it) }
-                    editor.apply()
+                    preferences.edit().clear().apply()
                 }.exceptionOrNull()
                 home(if (error == null) null else "Couldn’t reset saved computers. Unlock this device and try again.")
             }.show()
@@ -249,38 +223,6 @@ class MainActivity : ComponentActivity() {
         val body = assets.open(file).bufferedReader().use { it.readText() }
         AlertDialog.Builder(this).setTitle(title).setMessage(body)
             .setPositiveButton("Close", null).show()
-    }
-
-    private fun sample() {
-        preview = true
-        val images = mapOf(Screen.BOTH to sampleDesktop(true), Screen.MAIN to sampleDesktop(false),
-            Screen.SECOND to sampleSecondDesktop())
-        val desktop = Desktop(this).apply { tag = "offline-sample"; show(images.getValue(Screen.BOTH)) }
-        var screen = Screen.BOTH
-        val choices = panel(true)
-        val buttons = Screen.entries.associateWith { option ->
-            button(option.label) {
-                screen = option
-                desktop.reset()
-                desktop.show(images.getValue(screen))
-                for (index in Screen.entries.indices) choices.getChildAt(index).isSelected = Screen.entries[index] == screen
-            }.apply { isSelected = option == screen }
-        }
-        buttons.values.forEach { choices.share(it) }
-        desktop.onSwitchScreen = { step ->
-            buttons.getValue(Screen.entries[(screen.ordinal + step).mod(Screen.entries.size)]).performClick()
-        }
-        show(panel().apply {
-            addView(label("Sample desktop", 20, Color.WHITE).apply { gravity = Gravity.CENTER })
-            addView(choices)
-            addView(desktop, LinearLayout.LayoutParams(-1, 0, 1f))
-            addView(panel(true).apply {
-                share(compactButton("Fit") { desktop.reset() })
-                share(compactButton("−") { desktop.zoomBy(0.8f) }.apply { contentDescription = "Zoom out" })
-                share(compactButton("+") { desktop.zoomBy(1.4f) }.apply { contentDescription = "Zoom in" })
-                share(compactButton("Exit sample") { home() })
-            })
-        })
     }
 
     private fun save(updated: List<Peer>) {
@@ -392,11 +334,29 @@ class MainActivity : ComponentActivity() {
     }
 
     private fun compactButton(value: String, action: () -> Unit) = button(value, action = action).apply {
-        minHeight = dp(44)
+        minHeight = dp(48)
+        minimumHeight = dp(48)
+        maxLines = 1
+        ellipsize = android.text.TextUtils.TruncateAt.END
+        includeFontPadding = false
         minimumWidth = 0
         minWidth = 0
         textSize = 14f
         setPadding(dp(6), 0, dp(6), 0)
+    }
+
+    private fun controlRow(id: String, actions: List<Button>) = panel(true).apply {
+        tag = id
+        actions.forEachIndexed { index, action ->
+            addView(action, LinearLayout.LayoutParams(0, -2, 1f).apply {
+                if (index > 0) marginStart = dp(8)
+            })
+        }
+    }
+
+    private fun controlGroup(title: String, id: String, actions: List<Button>) = panel().apply {
+        addView(label(title, 13).apply { isAccessibilityHeading = true })
+        addView(controlRow(id, actions), -1, -2)
     }
 
     private fun workspaceKey(peer: Peer): String =
@@ -420,7 +380,7 @@ class MainActivity : ComponentActivity() {
         var lastStatusUpdate = 0L
         var toolsVisible = true
         var screenButtons = emptyMap<Screen, Button>()
-        lateinit var tools: LinearLayout
+        lateinit var tools: View
         lateinit var qualityLabel: TextView
         lateinit var toolsButton: Button
         lateinit var cinema: Button
@@ -525,39 +485,66 @@ class MainActivity : ComponentActivity() {
                 maxLines = 1
                 ellipsize = android.text.TextUtils.TruncateAt.END
             }
-            tools = panel().apply {
-                setPadding(dp(8), dp(4), dp(8), dp(6))
-                setBackgroundColor(Color.argb(235, 12, 20, 27))
+            val fit = compactButton("Fit") {
+                if (layout == Layout.CINEMA) {
+                    layout = Layout.STANDARD
+                    desktop.setCinema(false)
+                    scheduleSave()
+                }
+                editSelectedViewport({ desktop.reset() }) { it.fitted().copy(workspaceX = 0f, workspaceY = 0f) }
+            }
+            val zoomOut = compactButton("−") { zoomSelection(0.8f) }.apply {
+                contentDescription = "Zoom out"
+            }
+            val zoomIn = compactButton("+") { zoomSelection(1.4f) }.apply {
+                contentDescription = "Zoom in"
+            }
+            screenButtons = Screen.entries.associateWith { option ->
+                compactButton(option.label) { choose(option) }
+            }
+            cinema = compactButton("Cinema") { applyLayout(Layout.CINEMA) }
+            glance = compactButton("Glance") { applyLayout(Layout.GLANCE) }
+
+            val controlGroups = listOf(
+                controlGroup("Displays", "displays", screenButtons.values.toList()),
+                controlGroup("View", "view-modes", listOf(cinema, glance)),
+                controlGroup("Zoom", "zoom-controls", listOf(zoomOut, fit, zoomIn)),
+            )
+            val wide = resources.configuration.screenWidthDp >= 680 && resources.configuration.fontScale <= 1.3f
+            val content = panel().apply {
+                setPadding(dp(12), dp(8), dp(12), dp(12))
                 addView(panel(true).apply {
-                    share(label(peer.name, 15, Color.WHITE).apply {
+                    share(label(peer.name, 16, Color.WHITE).apply {
                         maxLines = 1
+                        setTypeface(typeface, Typeface.BOLD)
                         ellipsize = android.text.TextUtils.TruncateAt.END
                     })
                     addView(qualityLabel)
                 })
-                addView(panel(true).apply {
-                    screenButtons = Screen.entries.associateWith { option ->
-                        compactButton(option.label) { choose(option) }.also { share(it) }
-                    }
-                })
-                addView(panel(true).apply {
-                    cinema = compactButton("Cinema") { applyLayout(Layout.CINEMA) }.also { share(it) }
-                    glance = compactButton("Glance") { applyLayout(Layout.GLANCE) }.also { share(it) }
-                    share(compactButton("Fit") {
-                        if (layout == Layout.CINEMA) {
-                            layout = Layout.STANDARD
-                            desktop.setCinema(false)
-                            scheduleSave()
+                if (wide) {
+                    addView(panel(true).apply {
+                        controlGroups.forEachIndexed { index, group ->
+                            addView(group, LinearLayout.LayoutParams(0, -2, if (index == 1) 2f else 3f).apply {
+                                if (index > 0) marginStart = dp(16)
+                            })
                         }
-                        editSelectedViewport({ desktop.reset() }) { it.fitted().copy(workspaceX = 0f, workspaceY = 0f) }
                     })
-                    share(compactButton("−") { zoomSelection(0.8f) }.apply {
-                        contentDescription = "Zoom out"
-                    })
-                    share(compactButton("+") { zoomSelection(1.4f) }.apply {
-                        contentDescription = "Zoom in"
-                    })
-                })
+                } else {
+                    controlGroups.forEach { addView(it, -1, -2) }
+                }
+            }
+            val maxToolsHeight = dp((resources.configuration.screenHeightDp - 152).coerceAtLeast(96))
+            tools = object : ScrollView(this) {
+                override fun onMeasure(widthMeasureSpec: Int, heightMeasureSpec: Int) {
+                    val parentLimit = if (MeasureSpec.getMode(heightMeasureSpec) == MeasureSpec.UNSPECIFIED) {
+                        maxToolsHeight
+                    } else MeasureSpec.getSize(heightMeasureSpec)
+                    super.onMeasure(widthMeasureSpec, MeasureSpec.makeMeasureSpec(
+                        minOf(maxToolsHeight, parentLimit), MeasureSpec.AT_MOST))
+                }
+            }.apply {
+                setBackgroundColor(Color.argb(246, 12, 20, 27))
+                addView(content)
             }
             talk = compactButton(getString(R.string.unmute)) {
                 if (microphone != null) mute()
@@ -573,14 +560,14 @@ class MainActivity : ComponentActivity() {
                 maxLines = 1
                 ellipsize = android.text.TextUtils.TruncateAt.END
             }
-            toolsButton = compactButton("⋯") { setTools(!toolsVisible) }
-            val status = panel(true).apply {
-                setPadding(dp(6), dp(2), dp(6), dp(2))
-                setBackgroundColor(Color.argb(228, 12, 20, 27))
-                addView(toolsButton, dp(44), -2)
-                addView(talk)
-                share(micStatus)
-                addView(compactButton("Disconnect") { disconnect() })
+            toolsButton = compactButton("Controls") { setTools(!toolsVisible) }
+            val status = panel().apply {
+                setPadding(dp(12), dp(2), dp(12), dp(10))
+                setBackgroundColor(Color.argb(246, 12, 20, 27))
+                addView(micStatus.apply { setPadding(0, dp(5), 0, dp(6)) }, -1, -2)
+                addView(controlRow("session-actions", listOf(toolsButton, talk, compactButton("Disconnect") {
+                    disconnect()
+                })))
             }
             (desktop.parent as? ViewGroup)?.removeView(desktop)
             show(FrameLayout(this).apply {
@@ -657,13 +644,8 @@ class MainActivity : ComponentActivity() {
                 }
                 val first = !connected
                 connected = true
-                if (first) {
-                    setTools()
-                    if (practiceMic) {
-                        practiceMic = false
-                        notice("To check voice, choose Unmute, confirm Listening in Skydive on your Mac, then choose Mute.")
-                    }
-                } else if (updateStatus || monitorsChanged) syncControls()
+                if (first) setTools()
+                else if (updateStatus || monitorsChanged) syncControls()
             },
             onStatus = { message ->
                 quality = message
