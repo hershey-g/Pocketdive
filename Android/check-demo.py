@@ -11,7 +11,7 @@ adb = ["adb", "-s", serial]
 port = "tcp:49721"
 binary = Path(os.environ["POCKETDIVE_DEMO"]).resolve(strict=True)
 display_pass = "PASS: display JPEGs Both 1616x500, Main 800x500, Both 1616x500"
-smoke_pass = "PASS: sample gestures, vault, JPEG, mic, mute, muted recovery, auto-hide, background"
+smoke_pass = "PASS: live layout, canvas gestures, vault, mic, mute, muted recovery, auto-hide, background"
 pair_pass = "PASS: Scan QR visibility, invalid clipboard, paste confirmation, re-pair"
 
 
@@ -36,7 +36,8 @@ try:
             lines = {line.removeprefix("INSTRUMENTATION_RESULT: stream=")
                      for line in result.stdout.splitlines()}
             if "INSTRUMENTATION_CODE: -1" not in lines:
-                raise SystemExit("Android demo check failed")
+                reason = next((line for line in lines if line.startswith("Failed:") and "R1:" not in line), "")
+                raise SystemExit(f"Android demo check failed. {reason}")
             if display_pass not in lines:
                 raise SystemExit("Android demo did not verify the display mode changes")
             if smoke_pass not in lines:
@@ -54,3 +55,11 @@ finally:
 print(display_pass)
 print(smoke_pass)
 print(pair_pass)
+
+# The instrumentation only saves frames from its verified synthetic session.
+if output := os.environ.get("POCKETDIVE_TEST_SCREENSHOTS"):
+    directory = Path(output)
+    directory.mkdir(parents=True, exist_ok=True)
+    for name in ("home", "pair", "live", "icon", "feature"):
+        png = run("exec-out", "run-as", "app.pocketdive", "cat", f"files/{name}.png", capture_output=True)
+        (directory / f"{name}.png").write_bytes(png.stdout)

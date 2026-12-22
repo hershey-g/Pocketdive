@@ -10,7 +10,7 @@ import android.view.View
 import android.view.ViewGroup
 import java.io.File
 
-// Render only empty onboarding and the offline sample in an isolated test app.
+// Render only empty pairing screens and the synthetic loopback desktop.
 internal class Listing(private val activity: Activity) {
     private fun save(bitmap: Bitmap, name: String) {
         File(activity.filesDir, "$name.png").outputStream().use {
@@ -19,7 +19,7 @@ internal class Listing(private val activity: Activity) {
     }
 
     fun screen(name: String) {
-        check(Vault(activity).load().isEmpty())
+        check(Vault(activity).load().all { it.ip == "127.0.0.1" && it.name == "Re-paired Test Mac" })
         val view = activity.findViewById<android.view.ViewGroup>(android.R.id.content)
         val bitmap = Bitmap.createBitmap(view.width, view.height, Bitmap.Config.ARGB_8888)
         view.draw(Canvas(bitmap))
@@ -27,9 +27,10 @@ internal class Listing(private val activity: Activity) {
     }
 
     fun gestures() {
-        val root = activity.findViewById<ViewGroup>(android.R.id.content)
-        val desktop = root.findViewWithTag<View>("offline-sample")
-        check(desktop is Desktop)
+        val desktop = Desktop(activity).apply {
+            layout(0, 0, 800, 500)
+            show(testDesktop())
+        }
         fun render(): Bitmap {
             val frame = Bitmap.createBitmap(desktop.width, desktop.height, Bitmap.Config.ARGB_8888)
             desktop.draw(Canvas(frame))
@@ -50,7 +51,6 @@ internal class Listing(private val activity: Activity) {
         dispatch(170, MotionEvent.ACTION_UP, x)
         val zoomed = render()
         check(!original.sameAs(zoomed)) { "Double tap did not zoom" }
-        screen("zoom")
         dispatch(600, MotionEvent.ACTION_DOWN, x)
         dispatch(680, MotionEvent.ACTION_MOVE, x + desktop.width * 0.21f)
         dispatch(700, MotionEvent.ACTION_UP, x + desktop.width * 0.21f)
@@ -84,6 +84,17 @@ internal class Listing(private val activity: Activity) {
         }
     }
 
+    private fun testDesktop(): Bitmap =
+        Bitmap.createBitmap(800, 500, Bitmap.Config.ARGB_8888).apply {
+            val canvas = Canvas(this)
+            val paint = Paint(Paint.ANTI_ALIAS_FLAG)
+            canvas.drawColor(Color.rgb(36, 64, 85))
+            paint.color = Color.rgb(93, 216, 180)
+            canvas.drawRoundRect(42f, 72f, 410f, 390f, 20f, 20f, paint)
+            paint.color = Color.rgb(229, 172, 73)
+            canvas.drawCircle(605f, 285f, 113f, paint)
+        }
+
     fun branding() {
         val icon = Bitmap.createBitmap(512, 512, Bitmap.Config.ARGB_8888)
         val mark = requireNotNull(activity.getDrawable(R.drawable.mark))
@@ -103,7 +114,7 @@ internal class Listing(private val activity: Activity) {
         paint.color = Color.rgb(105, 231, 200)
         paint.textSize = 29f
         canvas.drawText("Your desktop, up close.", 79f, 334f, paint)
-        canvas.drawBitmap(sampleDesktop(both = false), null, Rect(464, 100, 944, 400), paint)
+        canvas.drawBitmap(testDesktop(), null, Rect(464, 100, 944, 400), paint)
         save(banner, "feature")
     }
 }
