@@ -12,3 +12,31 @@ internal fun Desktop.Viewport.zoomFromCenter(factor: Float): Desktop.Viewport {
         panX = panX * ratio - workspaceX * (1 - ratio),
         panY = panY * ratio - workspaceY * (1 - ratio))
 }
+
+// The host can still list a second screen after a screenshot of it fails. Keep displaying Main
+// until a deliberate Second selection or a fresh connection instead of alternating requests.
+internal class DisplayAvailability {
+    var count: Int? = null
+        private set
+    private var secondCaptureFailed = false
+
+    val secondUsable get() = count == 2 && !secondCaptureFailed
+
+    fun receive(screen: Screen, count: Int?): Screen {
+        this.count = count
+        if (screen == Screen.SECOND && count != 2) {
+            secondCaptureFailed = true
+            return Screen.MAIN
+        }
+        return screen
+    }
+
+    fun retrySecond() {
+        secondCaptureFailed = false
+    }
+
+    fun reset() {
+        count = null
+        retrySecond()
+    }
+}

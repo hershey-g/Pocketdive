@@ -411,7 +411,7 @@ class MainActivity : ComponentActivity() {
         val savedLayout = preferences.getString("$key.layout", null)
         var screen = Screen.entries.firstOrNull { it.name == savedScreen } ?: Screen.BOTH
         var layout = Layout.entries.firstOrNull { it.name == savedLayout } ?: Layout.STANDARD
-        var monitorCount: Int? = null
+        val availability = DisplayAvailability()
         var presented = screen
         var displayedFrame = false
         var connected = false
@@ -426,7 +426,7 @@ class MainActivity : ComponentActivity() {
         lateinit var cinema: Button
         lateinit var glance: Button
 
-        fun frameScreen() = if (screen == Screen.SECOND && monitorCount != 2) Screen.MAIN else screen
+        fun frameScreen() = if (screen == Screen.SECOND && !availability.secondUsable) Screen.MAIN else screen
         fun viewport(option: Screen): Desktop.Viewport {
             val base = "$key.${option.name}"
             fun number(field: String, default: Float) = preferences.getFloat("$base.$field", default)
@@ -458,7 +458,7 @@ class MainActivity : ComponentActivity() {
         fun syncControls() {
             for ((option, control) in screenButtons) {
                 control.isSelected = option == frameScreen()
-                control.isEnabled = option != Screen.SECOND || monitorCount == 2
+                control.isEnabled = option != Screen.SECOND || availability.count == 2
                 control.alpha = if (control.isEnabled) 1f else 0.42f
             }
             cinema.isSelected = layout == Layout.CINEMA
@@ -490,6 +490,7 @@ class MainActivity : ComponentActivity() {
         }
         fun choose(option: Screen) {
             screen = option
+            if (screen == Screen.SECOND) availability.retrySecond()
             if (screen == Screen.BOTH && layout == Layout.CINEMA) layout = Layout.STANDARD
             desktop.setCinema(layout == Layout.CINEMA)
             scheduleSave()
@@ -543,6 +544,11 @@ class MainActivity : ComponentActivity() {
                     cinema = compactButton("Cinema") { applyLayout(Layout.CINEMA) }.also { share(it) }
                     glance = compactButton("Glance") { applyLayout(Layout.GLANCE) }.also { share(it) }
                     share(compactButton("Fit") {
+                        if (layout == Layout.CINEMA) {
+                            layout = Layout.STANDARD
+                            desktop.setCinema(false)
+                            scheduleSave()
+                        }
                         editSelectedViewport({ desktop.reset() }) { it.fitted().copy(workspaceX = 0f, workspaceY = 0f) }
                     })
                     share(compactButton("−") { zoomSelection(0.8f) }.apply {
@@ -595,7 +601,7 @@ class MainActivity : ComponentActivity() {
             scheduleSave()
         }
         desktop.onSwitchScreen = { step ->
-            val options = if (monitorCount == 2) Screen.entries else listOf(Screen.BOTH, Screen.MAIN)
+            val options = if (availability.secondUsable) Screen.entries else listOf(Screen.BOTH, Screen.MAIN)
             choose(options[(options.indexOf(frameScreen()) + step).mod(options.size)])
         }
         clearViewer = {
@@ -611,7 +617,7 @@ class MainActivity : ComponentActivity() {
             inForeground = { topResumed && lifecycle.currentState.isAtLeast(Lifecycle.State.RESUMED) },
             chooseFrame = { detailAllowed ->
                 val option = frameScreen()
-                val detailed = detailAllowed && monitorCount != null && views.getValue(option).zoom >= 1.3f
+                val detailed = detailAllowed && availability.count != null && views.getValue(option).zoom >= 1.3f
                 FrameRequest(option, detailed)
             },
             onSession = { next ->
@@ -619,14 +625,16 @@ class MainActivity : ComponentActivity() {
                     mute()
                     connected = false
                     latency = null
+                } else {
+                    availability.reset()
                 }
                 session = next
             },
             onFrame = { request, bitmap, count, roundTrip ->
-                val monitorsChanged = monitorCount != count
-                monitorCount = count
+                val monitorsChanged = availability.count != count
+                val actual = availability.receive(request.screen, count)
                 val target = frameScreen()
-                if (request.screen == target) {
+                if (actual == target) {
                     if (!displayedFrame || presented != target) {
                         presented = target
                         desktop.restoreViewport(views.getValue(presented))

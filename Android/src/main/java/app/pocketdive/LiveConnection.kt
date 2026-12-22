@@ -13,6 +13,8 @@ import okio.ByteString
 import java.io.IOException
 import java.net.ProtocolException
 import javax.net.ssl.SSLException
+import javax.net.ssl.SSLHandshakeException
+import javax.net.ssl.SSLPeerUnverifiedException
 
 // One in-flight frame per connection. All connection state is owned by the UI thread.
 internal class LiveConnection(
@@ -31,6 +33,7 @@ internal class LiveConnection(
     private var generation = 0
     private var shownFrame = false
     private var allowDetail = true
+    private var extendedRetryWindow = false
     private var retries = 0
     private var deadline: Runnable? = null
     var reconnecting = false
@@ -41,6 +44,7 @@ internal class LiveConnection(
         val attempt = ++generation
         val listener = object : WebSocketListener() {
             private var metadata: Int? = null
+            private var upgraded = false
             private var request: FrameRequest? = null
             private var sent = 0L
 
@@ -55,11 +59,14 @@ internal class LiveConnection(
                 if (active?.frame(desired) == true) {
                     watchFrame(desired.detail)
                 } else {
-                    handleLoss("Connection lost.")
+                    handleLoss("Connection lost.", desired.detail)
                 }
             }
 
-            override fun onOpen(webSocket: WebSocket, response: Response) = update { sendFrame() }
+            override fun onOpen(webSocket: WebSocket, response: Response) = update {
+                upgraded = true
+                sendFrame()
+            }
 
             override fun onMessage(webSocket: WebSocket, bytes: ByteString) {
                 val received = SystemClock.elapsedRealtime()
@@ -73,6 +80,8 @@ internal class LiveConnection(
                     shownFrame = true
                     reconnecting = false
                     retries = 0
+                    extendedRetryWindow = false
+                    request = null
                     onFrame(completed, bitmap, metadata, received - sent)
                     metadata = null
                     sendFrame()
@@ -89,19 +98,20 @@ internal class LiveConnection(
             }
 
             override fun onClosing(webSocket: WebSocket, code: Int, reason: String) = update {
-                if (code == 1001 || code == 1012 || code == 1013) handleLoss("Connection interrupted.")
+                if (code == 1001 || code == 1012 || code == 1013) handleLoss("Connection interrupted.", request?.detail == true)
                 else end("The computer ended the session.")
             }
 
             override fun onFailure(webSocket: WebSocket, t: Throwable, response: Response?) = update {
                 when {
                     response?.code == 401 || response?.code == 403 -> end("Invitation rejected. Pair this computer again.")
-                    t is SSLException -> end("Secure connection failed. Pair again if the certificate changed.")
+                    permanentTlsFailure(t, upgraded) -> end("Secure connection failed. Pair again if the certificate changed.")
                     response?.code == 409 -> {
                         if (shownFrame) handleLoss("The computer still has an active session.")
                         else end("The computer already has a session. End it or wait a moment and retry.")
                     }
-                    response == null && t is IOException && t !is ProtocolException -> handleLoss("Connection lost.")
+                    response == null && t is IOException && t !is ProtocolException ->
+                        handleLoss("Connection lost.", request?.detail == true)
                     else -> end("Connection failed. Check sharing and your network.")
                 }
             }
@@ -118,13 +128,16 @@ internal class LiveConnection(
     private fun watchFrame(detail: Boolean) {
         deadline?.let { main.removeCallbacks(it) }
         deadline = Runnable {
-            if (detail) allowDetail = false
-            handleLoss("No display received.")
+            handleLoss("No display received.", detail)
         }.also { main.postDelayed(it, if (detail) 23_000L else 10_000L) }
     }
 
-    private fun handleLoss(message: String) {
-        val retryDelay = listOf(1_000L, 2_500L, 5_000L).getOrNull(retries)
+    private fun handleLoss(message: String, interruptedDetail: Boolean = false) {
+        if (interruptedDetail) {
+            allowDetail = false
+            extendedRetryWindow = true
+        }
+        val retryDelay = reconnectDelay(retries, extendedRetryWindow)
         releaseSession()
         if (retryDelay == null || !inForeground()) {
             end("$message Check sharing and your network.")
@@ -169,3 +182,12 @@ internal class LiveConnection(
         return BitmapFactory.decodeByteArray(data, 0, data.size)
     }
 }
+
+internal fun reconnectDelay(attempt: Int, extendedWindow: Boolean): Long? {
+    // A host can hold a lost detail session until its 20-second read deadline.
+    val delays = if (extendedWindow) listOf(1_000L, 5_000L, 16_000L) else listOf(1_000L, 2_500L, 5_000L)
+    return delays.getOrNull(attempt)
+}
+
+internal fun permanentTlsFailure(error: Throwable, upgraded: Boolean): Boolean =
+    error is SSLHandshakeException || error is SSLPeerUnverifiedException || (!upgraded && error is SSLException)
