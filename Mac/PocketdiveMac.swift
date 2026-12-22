@@ -490,7 +490,7 @@ func makeCode(_ invitation: String) -> NSImage? {
           activeSession = ProcessInfo.processInfo.beginActivity(
             options: [.idleSystemSleepDisabled], reason: "Pocketdive phone session")
         }
-        peer = browser || pocket ? "iPhone browser" : "iPhone · " + value
+        peer = browser || pocket ? "iPhone browser" : "Private viewer · " + value
         connected = true
         updateIcon?()
       }
