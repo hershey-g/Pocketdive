@@ -82,6 +82,7 @@ struct Home: View {
         link.micSceneChanged(phase == .active ? .active : phase == .background ? .background : .inactive)
         let plan = MenuPairingLifecycle.plan(scene: scene, pairing: menu?.pairingPhase ?? .idle)
         privacy = plan.coverScreen
+        if phase != .active { clearLensContent() }
         if plan.stopCapture {
           link.stopTouchControl()
           menu?.stopTouchControl()
@@ -108,11 +109,10 @@ struct Home: View {
         if !lens.active { snapshotAt = nil }
       }
       .onChange(of: lens.status) {
-        if lens.status == "Snapshot expired" { snapshotAt = nil }
+        if lens.status != "Sending snapshot" && lens.status != "Snapshot sent" { snapshotAt = nil }
       }
-      .onChange(of: link.display) { clearSnapshot() }
-      .onChange(of: link.displayRequests.targetRevision) {
-        if link.display != .main { clearSnapshot() }
+      .onReceive(NotificationCenter.default.publisher(for: UIApplication.willResignActiveNotification)) { _ in
+        clearLensContent()
       }
       .onChange(of: link.selected) {
         if link.selected == nil { sideways = false }
@@ -163,6 +163,13 @@ struct Home: View {
       }
       .task {
         link.onConnectionLoss = { [weak lens = self.lens] in lens?.stop() }
+        link.onDisplayInvalidated = { [weak lens = self.lens] in
+          if lens?.live == true {
+            lens?.stopLive()
+          } else {
+            lens?.clear()
+          }
+        }
         link.micSceneChanged(phase == .active ? .active : phase == .background ? .background : .inactive)
         refreshTrusted()
         if phase == .active {
@@ -509,10 +516,30 @@ struct Home: View {
       ).frame(maxWidth: .infinity).padding()
     }.padding(.horizontal, 20).padding(.top, 10)
   }
-  private func clearSnapshot() {
-    guard snapshotAt != nil else { return }
+  private func clearLensContent() {
     snapshotAt = nil
-    lens.clear()
+    if lens.live {
+      lens.stopLive()
+    } else {
+      lens.clear()
+    }
+  }
+
+  private func startLive(for key: PrivateFraming.Key) {
+    guard phase == .active, lens.canPresent, let current = link.image else { return }
+    // Wait for the first new frame after the tap. Holding only a weak reference
+    // to the last frame avoids keeping a second full-resolution desktop image.
+    weak var lastFrame = current
+    if lens.startLive({ [weak link = self.link, weak framing = self.framing] in
+      guard UIApplication.shared.applicationState == .active,
+        let link, link.selected?.id == key.peer, link.display == key.display,
+        let current = link.image, current !== lastFrame,
+        let crop = framing?.crop(for: key, frame: current) else { return nil }
+      lastFrame = current
+      return crop
+    }) {
+      snapshotAt = nil
+    }
   }
 
   private func stopLens() {
@@ -595,6 +622,9 @@ struct Home: View {
         }.disabled(link.image == nil || link.touchControl.isGranted).frame(minHeight: 44)
         Menu {
           Button(sideways ? "Upright view" : "Landscape view") { sideways.toggle() }
+          if lens.active {
+            Button("Disconnect glasses") { stopLens() }
+          }
           if !lens.active && !link.speaking && link.image != nil {
             Button("Unmute Bluetooth mic") {
               Task { await link.toggle(bluetoothOnly: true) }
@@ -625,22 +655,34 @@ struct Home: View {
       }
       HStack {
         if lens.active {
-          Button(snapshotAt == nil ? "Show on glasses" : "Refresh snapshot") {
-            guard link.image != nil, let image = framing.crop(for: key), lens.show(image) else { return }
-            snapshotAt = .now
+          if lens.live {
+            Button("Stop live") { lens.stopLive() }
+              .foregroundStyle(.orange)
+            Spacer()
+            if lens.liveFPS > 0 {
+              Text("\(lens.liveFPS, format: .number.precision(.fractionLength(1))) sends/s")
+                .foregroundStyle(.secondary)
+            }
+          } else {
+            Button("Start live") { startLive(for: key) }
+              .disabled(link.image == nil || !lens.canPresent)
+            Spacer()
+            if link.display != .both {
+              Button(snapshotAt == nil ? "Show on glasses" : "Refresh snapshot") {
+                guard phase == .active, UIApplication.shared.applicationState == .active,
+                  lens.canPresent, let frame = link.image, let image = framing.crop(for: key, frame: frame),
+                  lens.show(image) else { return }
+                snapshotAt = .now
+              }
+              .disabled(link.image == nil || !lens.canPresent)
+            }
           }
-          .disabled(link.image == nil || link.display == .both)
-          Spacer()
-          Button("Disconnect glasses") { stopLens() }
         } else {
           Button("Connect glasses") { lens.connect() }
           Spacer()
         }
       }.font(.subheadline.weight(.semibold)).foregroundStyle(ocean).frame(minHeight: 44)
-      if lens.active && link.display == .both {
-        Text("Choose Main or Second to show it on glasses.")
-          .font(.footnote).foregroundStyle(.secondary)
-      } else if let snapshotAt {
+      if let snapshotAt {
         snapshotAge(since: snapshotAt)
       }
       if !lens.status.isEmpty {
@@ -673,15 +715,24 @@ struct Home: View {
 
   var positions: [Key: Position] = [:]
   weak var canvas: DesktopScroll?
-  func crop(for key: Key) -> UIImage? {
-    guard let canvas, canvas.framingKey == key,
-      let source = canvas.picture.image?.cgImage else { return nil }
+  func crop(for key: Key, frame: UIImage) -> UIImage? {
+    guard let canvas, canvas.framingKey == key, canvas.picture.image === frame,
+      let source = frame.cgImage else { return nil }
+    // Update the image geometry before cropping if a new aspect ratio just arrived.
+    canvas.layoutIfNeeded()
     let picture = canvas.picture
     guard let pixels = PrivateCrop.pixels(
       visible: canvas.convert(canvas.bounds, to: picture), imageBounds: picture.bounds,
       imagePixels: CGSize(width: source.width, height: source.height)),
       let crop = source.cropping(to: pixels) else { return nil }
-    return UIImage(cgImage: crop)
+    let size = PrivateCrop.lensSize(for: pixels.size)
+    let format = UIGraphicsImageRendererFormat()
+    format.scale = 1
+    format.opaque = true
+    format.preferredRange = .standard
+    return UIGraphicsImageRenderer(size: size, format: format).image { _ in
+      UIImage(cgImage: crop).draw(in: CGRect(origin: .zero, size: size))
+    }
   }
 }
 

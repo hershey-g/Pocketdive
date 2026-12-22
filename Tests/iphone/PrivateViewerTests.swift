@@ -5,9 +5,11 @@ import Foundation
 @main struct PrivateViewerTests {
   static func main() {
     displayRequests()
+    frameRevisions()
     touchGrant()
     microphonePermission()
     visibleCrop()
+    lensSize()
     print("Private viewer protocol and crop checks passed")
   }
 
@@ -33,13 +35,19 @@ import Foundation
     precondition(requests.notice == "Virtual display unavailable or declined")
     precondition(requests.targetRevision == 1)
     precondition(requests.request(.virtual))
-    let beforeApproval = requests.targetRevision
-    precondition(requests.accept("PH1:virtual:on"))
+    precondition(requests.accept("PH1:second:off"))
     precondition(requests.targetRevision == 2)
-    precondition(!PrivateDisplay.second.acceptsFrame(requestRevision: beforeApproval, currentRevision: requests.targetRevision))
-    precondition(!PrivateDisplay.both.acceptsFrame(requestRevision: beforeApproval, currentRevision: requests.targetRevision))
-    precondition(PrivateDisplay.main.acceptsFrame(requestRevision: beforeApproval, currentRevision: requests.targetRevision))
-    precondition(PrivateDisplay.second.acceptsFrame(requestRevision: 2, currentRevision: requests.targetRevision))
+    precondition(requests.pending == .virtual)
+    precondition(requests.accept("PH1:virtual:on"))
+    precondition(requests.targetRevision == 3)
+    precondition(requests.accept("PH1:second:off"))
+    precondition(requests.targetRevision == 3)
+    precondition(requests.request(.virtual))
+    precondition(requests.accept("PH1:virtual:off")) // Rate-limited repeat.
+    precondition(requests.targetRevision == 4)
+    precondition(requests.pending == nil)
+    precondition(requests.accept("PH1:virtual:off")) // Subsequent revocation.
+    precondition(requests.targetRevision == 5)
     requests = PrivateDisplayRequests()
     precondition(!requests.request(.virtual))
     precondition(PrivateDisplay.both.request == "pair")
@@ -47,6 +55,51 @@ import Foundation
     precondition(PrivateDisplay.second.received(available: 1) == .main)
     precondition(PrivateDisplay.both.received(available: 1) == .main)
     precondition(PrivateDisplay.second.received(available: 2) == .second)
+  }
+
+  private static func frameRevisions() {
+    var gate = PrivateFrameGate()
+    let initialMain = gate.request(for: .main)
+    precondition(gate.accepts(initialMain))
+    precondition(!gate.losesSecond(initialMain))
+
+    gate.invalidate() // Select Second while Main is in flight.
+    let second = gate.request(for: .second)
+    precondition(!gate.accepts(initialMain))
+    precondition(gate.accepts(second))
+    precondition(gate.losesSecond(second))
+
+    gate.invalidate() // Return to Main before the original response comes back.
+    let main = gate.request(for: .main)
+    precondition(!gate.accepts(initialMain))
+    precondition(!gate.accepts(second))
+    precondition(!gate.losesSecond(second))
+
+    var requests = PrivateDisplayRequests()
+    precondition(requests.accept("PH1:ready"))
+    let beforeApproval = requests.targetRevision
+    precondition(requests.accept("PH1:second:on"))
+    precondition(!requests.targetChanged(for: .main, since: beforeApproval))
+    precondition(requests.targetChanged(for: .second, since: beforeApproval))
+    precondition(requests.targetChanged(for: .both, since: beforeApproval))
+    precondition(gate.accepts(main))
+
+    gate.invalidate() // Select Both.
+    let both = gate.request(for: .both)
+    let beforeRevocation = requests.targetRevision
+    precondition(requests.accept("PH1:second:off"))
+    if requests.targetChanged(for: both.display, since: beforeRevocation) {
+      gate.invalidate()
+    }
+    precondition(!gate.accepts(both))
+    precondition(!gate.losesSecond(both))
+    let freshBoth = gate.request(for: .both)
+    precondition(gate.accepts(freshBoth))
+    precondition(gate.losesSecond(freshBoth))
+
+    gate.invalidate() // Connection ends.
+    precondition(!gate.accepts(freshBoth))
+    precondition(gate.accepts(gate.request(for: .main)))
   }
 
   private static func touchGrant() {
@@ -155,5 +208,12 @@ import Foundation
       visible: CGRect(x: 400, y: 0, width: 100, height: 100),
       imageBounds: bounds, imagePixels: pixels) == nil)
     precondition(PrivateCrop.pixels(visible: bounds, imageBounds: .zero, imagePixels: pixels) == nil)
+  }
+
+  private static func lensSize() {
+    precondition(PrivateCrop.lensSize(for: CGSize(width: 1600, height: 800)) == CGSize(width: 600, height: 300))
+    precondition(PrivateCrop.lensSize(for: CGSize(width: 400, height: 1600)) == CGSize(width: 150, height: 600))
+    precondition(PrivateCrop.lensSize(for: CGSize(width: 400, height: 200)) == CGSize(width: 400, height: 200))
+    precondition(PrivateCrop.lensSize(for: CGSize(width: 12_000, height: 1)) == CGSize(width: 600, height: 1))
   }
 }
