@@ -142,7 +142,6 @@ func TestFramePairOptIn(t *testing.T) {
 		t.Fatal(err)
 	}
 	defer conn.Close()
-	conn.SetReadDeadline(time.Now().Add(3 * time.Second))
 
 	pairWidth := 800
 	if runtime.GOOS == "darwin" {
@@ -157,6 +156,7 @@ func TestFramePairOptIn(t *testing.T) {
 		{"", 800},
 		{"PAIR", 800},
 	} {
+		conn.SetReadDeadline(time.Now().Add(3 * time.Second))
 		if err := conn.WriteJSON(Event{Op: "frame", Text: request.text}); err != nil {
 			t.Fatal(err)
 		}
@@ -195,7 +195,6 @@ func TestXRFrameModes(t *testing.T) {
 		t.Fatal(err)
 	}
 	defer conn.Close()
-	conn.SetReadDeadline(time.Now().Add(10 * time.Second))
 
 	mac := runtime.GOOS == "darwin"
 	for _, test := range []struct {
@@ -215,6 +214,7 @@ func TestXRFrameModes(t *testing.T) {
 		{"", "", 800, 500},
 		{"main", "other", 800, 500},
 	} {
+		conn.SetReadDeadline(time.Now().Add(10 * time.Second))
 		if err := conn.WriteJSON(Event{Op: "frame", Text: test.mode, XR: test.xr}); err != nil {
 			t.Fatal(err)
 		}
