@@ -378,7 +378,9 @@ struct Panel: View {
       Text(m.status).foregroundStyle(.secondary)
       Toggle("Sharing", isOn: Binding(get: { m.running }, set: { m.share($0) })).labelsHidden()
     }
-    detail("Pairhop XR can see both Mac displays once paired.")
+    Toggle("Share a second display", isOn: $m.shareSecondDisplay)
+      .disabled(m.running || m.child != nil)
+    detail("Any paired device can view your main display and the first extended display while this is on.")
     if pair, let qr = m.qr {
       code(qr).frame(maxWidth: .infinity)
       detail("Scan in Pairhop XR or the iPhone app. This private invitation is reusable.")
