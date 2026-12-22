@@ -50,9 +50,9 @@ If your iPhone is already paired, choose **Add Pairhop XR** on its card. Otherwi
 
 ### Let Skydive see when Pairhop XR is active
 
-Pocketdive shows an **XREAL glasses** badge on the Mac while an XREAL Aura session is connected. The badge disappears when that session ends. In Skydive settings, add a [custom instruction](https://help.openai.com/en/articles/20001745-using-skydive-on-mac-and-windows) such as the following.
+Pocketdive shows a **Viewing via XREAL glasses** badge on the Mac while an XREAL Aura session is connected. The badge disappears when that session ends. In Skydive settings, add a [custom instruction](https://help.openai.com/en/articles/20001745-using-skydive-on-mac-and-windows) such as the following.
 
-> When you can see my Mac screen, check for the Pocketdive badge that reads “XREAL glasses”. If it’s visible, I’m working through Pairhop XR. Check the current screen again when the task depends on which device I’m using.
+> When you can see my Mac screen, check for the Pocketdive badge that reads “Viewing via XREAL glasses”. If it’s visible, I’m working through Pairhop XR. If you can see the full Mac screen and the badge is gone, switch back to normal Mac mode. Check the current screen again when the task depends on which device I’m using.
 
 Skydive needs screen access to read the badge. If the badge is out of view or screen access is unavailable, the current device may be unknown.
 
