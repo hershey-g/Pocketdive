@@ -97,6 +97,37 @@ func TestSecondDisplaySharingRequiresHostConsent(t *testing.T) {
 	}
 }
 
+func TestLiveFrameCaptureReceivesHostConsent(t *testing.T) {
+	for _, consent := range []bool{false, true} {
+		for _, mode := range []string{"second", "pair", "second-detail", "pair-detail"} {
+			host := Host{secondDisplay: consent}
+			request := parseFrameRequest(mode, true)
+			expected := consent && runtime.GOOS == "darwin"
+			called := false
+			host.captureFrame(request, func(received frameRequest, allowSecond bool) ([]byte, int) {
+				called = true
+				if received != request || allowSecond != expected {
+					t.Errorf("%s with consent=%t: request %v, allowSecond=%t", mode, consent, received, allowSecond)
+				}
+				return nil, 1
+			})
+			if !called {
+				t.Errorf("%s with consent=%t did not reach the live capture path", mode, consent)
+			}
+		}
+	}
+}
+
+func TestDetailFrameWriteBudget(t *testing.T) {
+	small := frameWriteBudget(parseFrameRequest("main-detail", true), 256*1024)
+	large := frameWriteBudget(parseFrameRequest("pair-detail", true), 4*1024*1024)
+	bounded := frameWriteBudget(parseFrameRequest("pair-detail", true), 8*1024*1024)
+	legacy := frameWriteBudget(parseFrameRequest("pair", false), 4*1024*1024)
+	if legacy != 3*time.Second || small <= legacy || large < 8*time.Second || bounded <= large || bounded >= detailReadTimeout {
+		t.Fatalf("unexpected budgets: legacy=%v small=%v large=%v maximum=%v", legacy, small, large, bounded)
+	}
+}
+
 func TestFramePairOptIn(t *testing.T) {
 	token := strings.Repeat("t", 43)
 	server := httptest.NewServer(&Host{demo: true, token: token})
@@ -160,7 +191,7 @@ func TestXRFrameModes(t *testing.T) {
 		t.Fatal(err)
 	}
 	defer conn.Close()
-	conn.SetReadDeadline(time.Now().Add(5 * time.Second))
+	conn.SetReadDeadline(time.Now().Add(10 * time.Second))
 
 	mac := runtime.GOOS == "darwin"
 	for _, test := range []struct {

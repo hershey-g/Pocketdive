@@ -11,10 +11,10 @@ import SwiftUI
     sample.event("ready R1:synthetic-self-test")
     sample.event("session 127.0.0.1")
     sample.event("xr-client aura")
-    guard sample.peer == "Pairhop XR · XREAL Aura" else { return false }
+    guard sample.peer == "Pairhop XR · XREAL Aura · 127.0.0.1" else { return false }
     sample.event("xr-client android")
     sample.event("xr-client unknown")
-    guard sample.peer == "Pairhop XR · Android" else { return false }
+    guard sample.peer == "Pairhop XR · Android · 127.0.0.1" else { return false }
     sample.stop()
     sample.continueWithoutVoice()
     guard sample.viewOnly, !sample.readyForQR, sample.child == nil else { return false }

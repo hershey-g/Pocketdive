@@ -90,6 +90,7 @@ func makeCode(_ invitation: String) -> NSImage? {
   @Published var delay = ""
   @Published var address = privateAddress() ?? "No private network"
   @Published var peer = Host.current().localizedName ?? "This Mac"
+  private var privatePeerAddress: String?
   @Published var notice = ""
   @Published var driver = Inputs.cable != nil
   @Published var login = SMAppService.mainApp.status == .enabled
@@ -302,6 +303,7 @@ func makeCode(_ invitation: String) -> NSImage? {
     delay = ""
     connected = false
     peer = Host.current().localizedName ?? "This Mac"
+    privatePeerAddress = nil
     updateIcon?()
   }
   func stop() {
@@ -468,9 +470,9 @@ func makeCode(_ invitation: String) -> NSImage? {
         notice = "Allow Screen Recording in Settings to share the Mac’s display."
       }
     case "xr-client":
-      guard running, connected, !browser, !pocket else { return }
-      if value == "aura" { peer = "Pairhop XR · XREAL Aura" }
-      if value == "android" { peer = "Pairhop XR · Android" }
+      guard running, connected, !browser, !pocket, let privatePeerAddress else { return }
+      if value == "aura" { peer = "Pairhop XR · XREAL Aura · " + privatePeerAddress }
+      if value == "android" { peer = "Pairhop XR · Android · " + privatePeerAddress }
     case "session":
       if value == "-" {
         if pocket { ended = true }
@@ -494,6 +496,7 @@ func makeCode(_ invitation: String) -> NSImage? {
           activeSession = ProcessInfo.processInfo.beginActivity(
             options: [.idleSystemSleepDisabled], reason: "Pocketdive phone session")
         }
+        privatePeerAddress = browser || pocket ? nil : value
         peer = browser || pocket ? "iPhone browser" : "Private viewer · " + value
         connected = true
         updateIcon?()
