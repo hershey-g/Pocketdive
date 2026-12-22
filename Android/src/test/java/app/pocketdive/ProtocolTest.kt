@@ -39,6 +39,21 @@ class ProtocolTest {
         assertEquals("Office", Peer.parse(requireNotNull(readQr(pixels, stride, size, size))).name)
     }
 
+    @Test fun invertedCameraQrWithUnpaddedLastRow() {
+        val width = 384
+        val height = 296
+        val stride = width * 2 + 32
+        val image = QRCodeWriter().encode(code, BarcodeFormat.QR_CODE, width, height)
+        val lastRow = (height - 1) * stride
+        val pixels = ByteArray(lastRow + (width - 1) * 2 + 1)
+        for (y in 0 until height) for (x in 0 until width) {
+            pixels[y * stride + x * 2] = if (image[x, y]) -1 else 0
+        }
+        assertEquals(code, readQr(pixels, stride, width, height, pixelStride = 2))
+        assertNull(readQr(pixels.copyOf(pixels.size - 1), stride, width, height, pixelStride = 2))
+        assertNull(readQr(pixels, width - 1, width, height))
+    }
+
     @Test fun rejectInvalidCodes() {
         val bad = listOf("https://example.org", code + ":", code.dropLast(1), code + "=",
             code.replace("R1", "R2"), code.replace("darwin", "linux"), code.replace(name, ""),
