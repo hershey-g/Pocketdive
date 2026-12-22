@@ -24,14 +24,15 @@ import androidx.core.view.ViewCompat
 import androidx.core.view.WindowCompat
 import androidx.core.view.WindowInsetsCompat
 import androidx.lifecycle.Lifecycle
-import okhttp3.*
-import okio.ByteString
+import java.security.MessageDigest
 
 class MainActivity : ComponentActivity() {
     private val vault by lazy { Vault(this) }
     private var computers = listOf<Peer>()
     private var scanner: Scanner? = null
     private var session: Session? = null
+    private var live: LiveConnection? = null
+    private var clearViewer: (() -> Unit)? = null
     private var microphone: Microphone? = null
     private var pending: Session? = null
     private lateinit var talk: Button
@@ -43,6 +44,10 @@ class MainActivity : ComponentActivity() {
     private var pairing = false
     private var cameraRequestPending = false
     private var preview = false
+    private var showingTour = false
+    private var practiceMic = false
+    private val preferences by lazy { getSharedPreferences("viewer", MODE_PRIVATE) }
+    private enum class Layout { STANDARD, CINEMA, GLANCE }
     private val accent = Color.rgb(105, 231, 200)
     private val ink = Color.rgb(12, 20, 27)
     private val muted = Color.rgb(179, 197, 206)
@@ -81,13 +86,29 @@ class MainActivity : ComponentActivity() {
         setContentView(root)
         onBackPressedDispatcher.addCallback(this) {
             when {
-                session != null -> disconnect()
+                live != null -> disconnect()
+                showingTour -> finishTour(false)
                 scanner != null -> pair()
                 pairing || preview -> home()
                 else -> finish()
             }
         }
-        home()
+        if (preferences.getBoolean("tourSeen", false)) home() else startTour()
+    }
+
+    private fun startTour() {
+        showingTour = true
+        show(Tour(this, ::finishTour))
+    }
+
+    private fun finishTour(launchPair: Boolean) {
+        showingTour = false
+        preferences.edit().putBoolean("tourSeen", true).apply()
+        practiceMic = launchPair
+        if (launchPair) {
+            home()
+            if (runCatching { vault.load() }.isSuccess) pair()
+        } else home()
     }
 
     private fun dp(n: Int) = (resources.displayMetrics.density * n).toInt()
@@ -192,6 +213,8 @@ class MainActivity : ComponentActivity() {
             }
             addView(button("Try a sample desktop") { sample() })
             gap()
+            addView(button("Replay tour") { startTour() })
+            gap()
             val links = panel(true)
             links.share(button("Privacy") { document("Privacy policy", "privacy.txt") })
             links.addView(Space(context), dp(8), 1)
@@ -222,42 +245,28 @@ class MainActivity : ComponentActivity() {
             .setPositiveButton("Close", null).show()
     }
 
-    private fun displayControls(desktop: Desktop, showBoth: Boolean = true, choose: (Boolean) -> Unit): View {
-        lateinit var both: Button
-        lateinit var main: Button
-        fun select(showBoth: Boolean) {
-            both.isSelected = showBoth
-            main.isSelected = !showBoth
-            choose(showBoth)
-        }
-        both = button("Both") { select(true) }.apply { isSelected = showBoth }
-        main = button("Main") { select(false) }.apply { isSelected = !showBoth }
-        return panel(true).apply {
-            setPadding(dp(10), dp(6), dp(10), dp(6))
-            share(both)
-            addView(Space(context), dp(4), 1)
-            share(main)
-            addView(Space(context), dp(10), 1)
-            addView(button("Fit") { desktop.reset() }, dp(50), -2)
-            addView(Space(context), dp(4), 1)
-            addView(button("−") { desktop.zoomBy(0.8f) }.apply {
-                contentDescription = "Zoom out"
-            }, dp(48), -2)
-            addView(Space(context), dp(4), 1)
-            addView(button("+") { desktop.zoomBy(1.25f) }.apply {
-                contentDescription = "Zoom in"
-            }, dp(48), -2)
-        }
-    }
-
     private fun sample() {
         preview = true
-        val paired = sampleDesktop(true)
-        val primary = sampleDesktop(false)
-        val desktop = Desktop(this).apply { tag = "offline-sample"; show(paired) }
+        val images = mapOf(Screen.BOTH to sampleDesktop(true), Screen.MAIN to sampleDesktop(false),
+            Screen.SECOND to sampleSecondDesktop())
+        val desktop = Desktop(this).apply { tag = "offline-sample"; show(images.getValue(Screen.BOTH)) }
+        var screen = Screen.BOTH
+        val choices = panel(true)
+        val buttons = Screen.entries.associateWith { option ->
+            button(option.label) {
+                screen = option
+                desktop.reset()
+                desktop.show(images.getValue(screen))
+                for (index in Screen.entries.indices) choices.getChildAt(index).isSelected = Screen.entries[index] == screen
+            }.apply { isSelected = option == screen }
+        }
+        buttons.values.forEach { choices.share(it) }
+        desktop.onSwitchScreen = { step ->
+            buttons.getValue(Screen.entries[(screen.ordinal + step).mod(Screen.entries.size)]).performClick()
+        }
         show(panel().apply {
             addView(label("Sample desktop", 20, Color.WHITE).apply { gravity = Gravity.CENTER })
-            addView(displayControls(desktop) { desktop.show(if (it) paired else primary) })
+            addView(choices)
             addView(desktop, LinearLayout.LayoutParams(-1, 0, 1f))
             addView(button("Exit sample", true) { home() })
         })
@@ -361,21 +370,151 @@ class MainActivity : ComponentActivity() {
         scanner = null
     }
 
-    private var timeout: Runnable? = null
+    private fun compactButton(value: String, action: () -> Unit) = button(value, action = action).apply {
+        minHeight = dp(44)
+        minimumWidth = 0
+        minWidth = 0
+        textSize = 14f
+        setPadding(dp(6), 0, dp(6), 0)
+    }
+
+    private fun workspaceKey(peer: Peer): String =
+        android.util.Base64.encodeToString(
+            MessageDigest.getInstance("SHA-256").digest(peer.pin.encodeToByteArray()),
+            android.util.Base64.URL_SAFE or android.util.Base64.NO_WRAP or android.util.Base64.NO_PADDING)
 
     private fun open(peer: Peer) {
         val desktop = Desktop(this)
-        var showBoth = true
-        var requestedBoth = true
-        var firstFrame = false
-        lateinit var progress: TextView
-        fun render() {
-            progress = label("Connecting to ${peer.name}…").apply {
-                gravity = Gravity.CENTER
-                visibility = if (firstFrame) View.GONE else View.VISIBLE
+        val key = workspaceKey(peer)
+        val savedScreen = preferences.getString("$key.screen", null)
+        val savedLayout = preferences.getString("$key.layout", null)
+        var screen = Screen.entries.firstOrNull { it.name == savedScreen } ?: Screen.BOTH
+        var layout = Layout.entries.firstOrNull { it.name == savedLayout } ?: Layout.STANDARD
+        var monitorCount: Int? = null
+        var presented = screen
+        var connected = false
+        var quality = "Connecting…"
+        var latency: Double? = null
+        var toolsVisible = true
+        var screenButtons = emptyMap<Screen, Button>()
+        lateinit var tools: LinearLayout
+        lateinit var qualityLabel: TextView
+        lateinit var toolsButton: Button
+        lateinit var cinema: Button
+        lateinit var glance: Button
+
+        fun frameScreen() = if (screen == Screen.SECOND && monitorCount != 2) Screen.MAIN else screen
+        fun viewport(option: Screen): Desktop.Viewport {
+            val base = "$key.${option.name}"
+            fun number(field: String, default: Float) = preferences.getFloat("$base.$field", default)
+                .takeIf { it.isFinite() } ?: default
+            return Desktop.Viewport(
+                zoom = number("zoom", 1f).coerceIn(1f, 6f), panX = number("x", 0f), panY = number("y", 0f),
+                previousZoom = number("lastZoom", 1f).coerceIn(1f, 6f),
+                previousPanX = number("lastX", 0f), previousPanY = number("lastY", 0f),
+                workspaceX = number("workspaceX", 0f), workspaceY = number("workspaceY", 0f))
+        }
+        val views = Screen.entries.associateWith(::viewport).toMutableMap()
+        fun saveView() {
+            val edit = preferences.edit().putString("$key.screen", screen.name).putString("$key.layout", layout.name)
+            for ((option, view) in views) {
+                val base = "$key.${option.name}"
+                edit.putFloat("$base.zoom", view.zoom).putFloat("$base.x", view.panX).putFloat("$base.y", view.panY)
+                    .putFloat("$base.lastZoom", view.previousZoom).putFloat("$base.lastX", view.previousPanX)
+                    .putFloat("$base.lastY", view.previousPanY)
+                    .putFloat("$base.workspaceX", view.workspaceX).putFloat("$base.workspaceY", view.workspaceY)
             }
-            val controls = panel(true)
-            talk = button(getString(R.string.unmute), true) {
+            edit.apply()
+        }
+        val saveLater = Runnable { saveView() }
+        fun scheduleSave() {
+            root.removeCallbacks(saveLater)
+            root.postDelayed(saveLater, 350)
+        }
+
+        fun syncControls() {
+            for ((option, control) in screenButtons) {
+                control.isSelected = option == frameScreen()
+                control.isEnabled = option != Screen.SECOND || monitorCount == 2
+                control.alpha = if (control.isEnabled) 1f else 0.42f
+            }
+            cinema.isSelected = layout == Layout.CINEMA
+            glance.isSelected = layout == Layout.GLANCE
+            tools.visibility = if (toolsVisible) View.VISIBLE else View.GONE
+            toolsButton.contentDescription = if (toolsVisible) "Hide controls" else "Show controls"
+            qualityLabel.text = quality
+            talk.isEnabled = connected
+            talk.alpha = if (connected) 1f else 0.55f
+            updateMicStatus()
+        }
+        val hideTools = object : Runnable {
+            override fun run() {
+                if (!connected) return
+                if (tools.hasFocus() || (getSystemService(android.view.accessibility.AccessibilityManager::class.java)
+                        ?.isTouchExplorationEnabled == true)) {
+                    root.postDelayed(this, 3_000)
+                    return
+                }
+                toolsVisible = false
+                syncControls()
+            }
+        }
+        fun setTools(visible: Boolean = true) {
+            root.removeCallbacks(hideTools)
+            toolsVisible = visible
+            syncControls()
+            if (visible && connected) root.postDelayed(hideTools, 3_000)
+        }
+        fun choose(option: Screen) {
+            screen = option
+            if (screen == Screen.BOTH && layout == Layout.CINEMA) layout = Layout.STANDARD
+            desktop.setCinema(layout == Layout.CINEMA)
+            scheduleSave()
+            setTools()
+        }
+        fun applyLayout(target: Layout) {
+            layout = if (layout == target) Layout.STANDARD else target
+            if (layout == Layout.CINEMA && screen == Screen.BOTH) screen = Screen.MAIN
+            desktop.setCinema(layout == Layout.CINEMA)
+            desktop.scaleX = if (layout == Layout.GLANCE) 0.62f else 1f
+            desktop.scaleY = desktop.scaleX
+            scheduleSave()
+            setTools()
+        }
+
+        fun render() {
+            qualityLabel = label(quality, 13, Color.WHITE).apply {
+                maxLines = 1
+                ellipsize = android.text.TextUtils.TruncateAt.END
+            }
+            tools = panel().apply {
+                setPadding(dp(8), dp(4), dp(8), dp(6))
+                setBackgroundColor(Color.argb(235, 12, 20, 27))
+                addView(panel(true).apply {
+                    share(label(peer.name, 15, Color.WHITE).apply {
+                        maxLines = 1
+                        ellipsize = android.text.TextUtils.TruncateAt.END
+                    })
+                    addView(qualityLabel)
+                })
+                addView(panel(true).apply {
+                    screenButtons = Screen.entries.associateWith { option ->
+                        compactButton(option.label) { choose(option) }.also { share(it) }
+                    }
+                })
+                addView(panel(true).apply {
+                    cinema = compactButton("Cinema") { applyLayout(Layout.CINEMA) }.also { share(it) }
+                    glance = compactButton("Glance") { applyLayout(Layout.GLANCE) }.also { share(it) }
+                    share(compactButton("Fit") { desktop.reset(); setTools() })
+                    share(compactButton("−") { desktop.zoomBy(0.8f); setTools() }.apply {
+                        contentDescription = "Zoom out"
+                    })
+                    share(compactButton("+") { desktop.zoomBy(1.4f); setTools() }.apply {
+                        contentDescription = "Zoom in"
+                    })
+                })
+            }
+            talk = compactButton(getString(R.string.unmute)) {
                 if (microphone != null) mute()
                 else if (checkSelfPermission(RECORD_AUDIO) == PackageManager.PERMISSION_GRANTED) {
                     session?.let { unmute(it) }
@@ -384,108 +523,107 @@ class MainActivity : ComponentActivity() {
                     audioPermission.launch(RECORD_AUDIO)
                 }
             }
-            talk.isEnabled = firstFrame
-            talk.alpha = if (firstFrame) 1f else 0.45f
-            controls.share(talk)
-            controls.addView(Space(this), dp(10), 1)
-            controls.share(button("Disconnect") { disconnect() })
-            controls.setPadding(dp(10), 0, dp(10), dp(8))
-            micStatus = label("Mic muted", 14).apply {
+            micStatus = label("Mic muted", 12).apply {
                 accessibilityLiveRegion = View.ACCESSIBILITY_LIVE_REGION_POLITE
+                maxLines = 1
+                ellipsize = android.text.TextUtils.TruncateAt.END
             }
-            updateMicStatus()
+            toolsButton = compactButton("⋯") { setTools(!toolsVisible) }
             val status = panel(true).apply {
-                setPadding(dp(12), 0, dp(12), 0)
+                setPadding(dp(6), dp(2), dp(6), dp(2))
+                setBackgroundColor(Color.argb(228, 12, 20, 27))
+                addView(toolsButton, dp(44), -2)
+                addView(talk)
                 share(micStatus)
-                addView(label("Skydive status unavailable", 14).apply { gravity = Gravity.END })
+                addView(compactButton("Disconnect") { disconnect() })
             }
             (desktop.parent as? ViewGroup)?.removeView(desktop)
-            show(panel().apply {
-                addView(label(peer.name, 20, Color.WHITE).apply {
-                    gravity = Gravity.CENTER
-                    maxLines = 1
-                    ellipsize = android.text.TextUtils.TruncateAt.END
-                })
-                addView(displayControls(desktop, showBoth) { showBoth = it })
-                addView(progress)
-                addView(desktop, LinearLayout.LayoutParams(-1, 0, 1f))
-                addView(status)
-                addView(controls)
+            show(FrameLayout(this).apply {
+                addView(desktop, FrameLayout.LayoutParams(-1, -1))
+                addView(tools, FrameLayout.LayoutParams(-1, -2, Gravity.TOP))
+                addView(status, FrameLayout.LayoutParams(-1, -2, Gravity.BOTTOM))
             })
+            syncControls()
+        }
+
+        desktop.setCinema(layout == Layout.CINEMA)
+        desktop.scaleX = if (layout == Layout.GLANCE) 0.62f else 1f
+        desktop.scaleY = desktop.scaleX
+        desktop.restoreViewport(views.getValue(presented))
+        desktop.onRevealControls = { setTools(!toolsVisible) }
+        desktop.onViewportChanged = { view ->
+            views[presented] = view
+            scheduleSave()
+        }
+        desktop.onSwitchScreen = { step ->
+            val options = if (monitorCount == 2) Screen.entries else listOf(Screen.BOTH, Screen.MAIN)
+            choose(options[(options.indexOf(frameScreen()) + step).mod(options.size)])
+        }
+        clearViewer = {
+            root.removeCallbacks(saveLater)
+            root.removeCallbacks(hideTools)
+            saveView()
         }
         redrawLiveViewer = ::render
         render()
 
-        lateinit var active: Session
-        fun requestFrame() {
-            requestedBoth = showBoth
-            active.frame(requestedBoth)
-        }
-        val deadline = Runnable {
-            if (session === active) disconnect("No display received. Check sharing and your network.")
-        }
-        val listener = object : WebSocketListener() {
-            private fun update(block: () -> Unit) {
-                root.post { if (session === active) block() }
-            }
-            override fun onOpen(webSocket: WebSocket, response: Response) = update { requestFrame() }
-            override fun onMessage(webSocket: WebSocket, bytes: ByteString) {
-                val bitmap = decodeFrame(bytes)
-                update {
-                    if (bitmap == null) {
-                        disconnect("Invalid desktop image.")
-                        return@update
-                    }
-                    root.removeCallbacks(deadline)
-                    root.postDelayed(deadline, 10000)
-                    if (requestedBoth == showBoth) {
-                        firstFrame = true
-                        progress.visibility = View.GONE
-                        talk.isEnabled = true
-                        talk.alpha = 1f
-                        desktop.show(bitmap)
-                    }
-                    requestFrame()
-                }
-            }
-
-            override fun onMessage(webSocket: WebSocket, text: String) = update {
-                if (text.startsWith("Audio")) {
+        val connection = LiveConnection(
+            peer = peer,
+            inForeground = { topResumed && lifecycle.currentState.isAtLeast(Lifecycle.State.RESUMED) },
+            chooseFrame = { detailAllowed ->
+                val option = frameScreen()
+                val detailed = detailAllowed && monitorCount != null && views.getValue(option).zoom >= 1.3f
+                FrameRequest(option, detailed)
+            },
+            onSession = { next ->
+                if (next == null) {
                     mute()
-                    notice("Audio unavailable. Check your computer’s virtual microphone.")
-                } else disconnect("Display unavailable. Check screen recording access on the computer.")
-            }
-
-            override fun onClosing(webSocket: WebSocket, code: Int, reason: String) =
-                update { disconnect("The computer ended the session.") }
-
-            override fun onFailure(webSocket: WebSocket, t: Throwable, response: Response?) = update {
-                disconnect(when (response?.code) {
-                    409 -> "The computer already has a session. End it or wait a moment and retry."
-                    401 -> "Invitation rejected. Pair this computer again."
-                    else -> "Connection failed. Check sharing and Wi-Fi. Pair again if the address or certificate changed."
-                })
-            }
-        }
-        try {
-            active = Session(connect(peer, listener))
-            session = active
-            root.keepScreenOn = topResumed
-            timeout = deadline
-            root.postDelayed(deadline, 10000)
-        } catch (_: Exception) {
-            disconnect("Couldn’t start a secure connection.")
-        }
-    }
-
-    private fun decodeFrame(bytes: ByteString): Bitmap? {
-        if (bytes.size !in 1..8_388_608) return null
-        val data = bytes.toByteArray()
-        val bounds = BitmapFactory.Options().apply { inJustDecodeBounds = true }
-        BitmapFactory.decodeByteArray(data, 0, data.size, bounds)
-        if (bounds.outMimeType != "image/jpeg" || bounds.outWidth <= 0 || bounds.outHeight <= 0 ||
-            bounds.outWidth.toLong() * bounds.outHeight > 12_000_000) return null
-        return BitmapFactory.decodeByteArray(data, 0, data.size)
+                    connected = false
+                    latency = null
+                }
+                session = next
+            },
+            onFrame = { request, bitmap, count, roundTrip ->
+                if (monitorCount != count) monitorCount = count
+                val target = frameScreen()
+                if (request.screen == target) {
+                    if (presented != target) {
+                        presented = target
+                        desktop.restoreViewport(views.getValue(presented))
+                    }
+                    desktop.show(bitmap)
+                }
+                val smooth = latency?.let { 0.8 * it + 0.2 * roundTrip } ?: roundTrip.toDouble()
+                latency = smooth
+                val name = when {
+                    smooth < 180 -> "Good"
+                    smooth < 500 -> "Fair"
+                    else -> "Slow"
+                }
+                quality = "$name • ${smooth.toInt()} ms"
+                val first = !connected
+                connected = true
+                if (first) {
+                    setTools()
+                    if (practiceMic) {
+                        practiceMic = false
+                        notice("To check voice, choose Unmute, confirm Listening in Skydive on your Mac, then choose Mute.")
+                    }
+                } else syncControls()
+            },
+            onStatus = { message ->
+                quality = message
+                setTools()
+            },
+            onAudioError = {
+                mute()
+                notice("Audio unavailable. Check your computer’s virtual microphone.")
+            },
+            onEnd = { message -> disconnect(message) }
+        )
+        live = connection
+        root.keepScreenOn = topResumed
+        connection.start()
     }
 
     private fun unmute(target: Session) {
@@ -523,10 +661,11 @@ class MainActivity : ComponentActivity() {
 
     private fun disconnect(error: String? = null) {
         mute()
-        timeout?.let { root.removeCallbacks(it) }
-        timeout = null
-        session?.close()
+        live?.close()
+        live = null
         session = null
+        clearViewer?.invoke()
+        clearViewer = null
         redrawLiveViewer = null
         root.keepScreenOn = false
         home(error)
@@ -545,9 +684,10 @@ class MainActivity : ComponentActivity() {
     override fun onTopResumedActivityChanged(isTopResumedActivity: Boolean) {
         super.onTopResumedActivityChanged(isTopResumedActivity)
         topResumed = isTopResumedActivity
-        root.keepScreenOn = topResumed && session != null
+        root.keepScreenOn = topResumed && live != null
         if (!isTopResumedActivity) {
             if (microphone != null) mute()
+            if (live?.reconnecting == true) disconnect("Connection ended when the app left the foreground.")
             stopScanForFocusLoss()
         }
     }
@@ -564,7 +704,7 @@ class MainActivity : ComponentActivity() {
     }
 
     override fun onStop() {
-        if (session != null) disconnect()
+        if (live != null) disconnect()
         super.onStop()
     }
 }

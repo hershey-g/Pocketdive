@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: GPL-3.0-only
 package app.pocketdive
 
+import android.os.Build
 import okhttp3.*
 import okio.ByteString.Companion.toByteString
 import java.net.Proxy
@@ -28,6 +29,18 @@ internal fun connect(peer: Peer, listener: WebSocketListener): WebSocket {
     return client.newWebSocket(request, listener)
 }
 
+internal enum class Screen(val label: String, val request: String) {
+    BOTH("Both", "pair"), MAIN("Main", "main"), SECOND("Second", "second")
+}
+
+internal data class FrameRequest(val screen: Screen, val detail: Boolean) {
+    fun json(device: String): String {
+        val platform = if (device == "axrpuck") "aura" else "android"
+        val mode = screen.request + if (detail) "-detail" else ""
+        return """{"op":"frame","text":"$mode","xr":"$platform"}"""
+    }
+}
+
 // Serialize mic, PCM and mute so a late read can't leak into a subsequent turn.
 internal class Session(private val socket: WebSocket) {
     private var turn: Any? = null
@@ -36,6 +49,8 @@ internal class Session(private val socket: WebSocket) {
     @Synchronized fun frame(both: Boolean = false) = !closed && socket.send(
         if (both) """{"op":"frame","text":"pair"}""" else """{"op":"frame"}"""
     )
+
+    @Synchronized fun frame(request: FrameRequest) = !closed && socket.send(request.json(Build.DEVICE))
 
     @Synchronized fun start(token: Any): Boolean {
         if (closed || turn != null || !socket.send("""{"op":"mic"}""")) return false
