@@ -413,6 +413,7 @@ class MainActivity : ComponentActivity() {
         var layout = Layout.entries.firstOrNull { it.name == savedLayout } ?: Layout.STANDARD
         var monitorCount: Int? = null
         var presented = screen
+        var displayedFrame = false
         var connected = false
         var quality = "Connecting…"
         var latency: Double? = null
@@ -494,6 +495,20 @@ class MainActivity : ComponentActivity() {
             scheduleSave()
             setTools()
         }
+        // Button presses belong to the selected screen even while the previous JPEG is still visible.
+        fun editSelectedViewport(editCanvas: () -> Unit, editPending: (Desktop.Viewport) -> Desktop.Viewport) {
+            val target = frameScreen()
+            if (displayedFrame && target == presented) {
+                editCanvas()
+            } else {
+                views[target] = editPending(views.getValue(target))
+                scheduleSave()
+            }
+            setTools()
+        }
+        fun zoomSelection(factor: Float) {
+            editSelectedViewport({ desktop.zoomBy(factor) }) { it.zoomFromCenter(factor) }
+        }
         fun applyLayout(target: Layout) {
             layout = if (layout == target) Layout.STANDARD else target
             if (layout == Layout.CINEMA && screen == Screen.BOTH) screen = Screen.MAIN
@@ -527,11 +542,13 @@ class MainActivity : ComponentActivity() {
                 addView(panel(true).apply {
                     cinema = compactButton("Cinema") { applyLayout(Layout.CINEMA) }.also { share(it) }
                     glance = compactButton("Glance") { applyLayout(Layout.GLANCE) }.also { share(it) }
-                    share(compactButton("Fit") { desktop.reset(); setTools() })
-                    share(compactButton("−") { desktop.zoomBy(0.8f); setTools() }.apply {
+                    share(compactButton("Fit") {
+                        editSelectedViewport({ desktop.reset() }) { it.fitted().copy(workspaceX = 0f, workspaceY = 0f) }
+                    })
+                    share(compactButton("−") { zoomSelection(0.8f) }.apply {
                         contentDescription = "Zoom out"
                     })
-                    share(compactButton("+") { desktop.zoomBy(1.4f); setTools() }.apply {
+                    share(compactButton("+") { zoomSelection(1.4f) }.apply {
                         contentDescription = "Zoom in"
                     })
                 })
@@ -610,11 +627,12 @@ class MainActivity : ComponentActivity() {
                 monitorCount = count
                 val target = frameScreen()
                 if (request.screen == target) {
-                    if (presented != target) {
+                    if (!displayedFrame || presented != target) {
                         presented = target
                         desktop.restoreViewport(views.getValue(presented))
                     }
                     desktop.show(bitmap)
+                    displayedFrame = true
                 }
                 val smooth = latency?.let { 0.8 * it + 0.2 * roundTrip } ?: roundTrip.toDouble()
                 latency = smooth
