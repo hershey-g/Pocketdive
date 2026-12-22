@@ -24,7 +24,7 @@ Accessibility is a broad macOS permission. Pairhop uses it for Skydive’s micro
 
 ## Meta glasses
 
-**Connect glasses** opens Meta AI to authorize Pairhop for the glasses. Meta manages that registration under its own terms. Pairhop opts out of Meta Wearables SDK analytics and crash reporting. [Meta Wearables SDK settings](https://github.com/meta/meta-wearables-dat-ios#analytics)
+**Connect glasses** opens Meta AI to authorize Pairhop for the glasses. Meta manages that registration and handles its account and device data under its own privacy policy. Pairhop opts out of Meta Wearables SDK analytics and crash reporting. [Meta Privacy Policy](https://www.meta.com/legal/privacy-policy/) · [Meta Wearables SDK settings](https://github.com/meta/meta-wearables-dat-ios#opting-out-of-data-collection)
 
 The private iPhone viewer receives the Mac screen over a direct connection on the local network or private VPN. When you tap **Show on glasses** or **Refresh snapshot**, Pairhop sends the visible crop of one selected display from the iPhone to the glasses over Bluetooth. Pairhop keeps snapshots in memory and clears them after 15 seconds, on a display change, when the app goes into the background, or when either connection ends.
 
