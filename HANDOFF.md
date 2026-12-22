@@ -65,11 +65,11 @@ Pair the iPhone in Xcode Device Hub. On iOS 27 with Xcode 27, try Pair Nearby De
 
 The iPhone target resolves Meta Wearables DAT 1.2.0 through Swift Package Manager. Use Xcode 27 or later. Install Meta AI on the physical iPhone, pair the glasses there, update the glasses firmware and enable Developer Mode in Meta AI. Use your own Apple signing team and iPhone bundle identifier. The callback scheme defaults to that bundle identifier with a `.wearables` suffix. If you override `META_CALLBACK_SCHEME`, keep it unique to your build.
 
-Developer Mode uses the default `META_APP_ID` of `0` and an unset `CLIENT_TOKEN`. For a Wearables Developer Center release channel, override those values through local Xcode build settings and set the corresponding Apple team in Signing & Capabilities. Keep identifiers and tokens for your Meta project out of Git. The display uses Bluetooth LE and requires the Bluetooth usage description and `bluetooth-central` declaration. Bluetooth Classic accessories and glasses camera over Wi-Fi are outside this integration. The iPhone target links the display and core modules, with DAT analytics and crash reporting opted out. [Meta Display Access sample](https://github.com/meta/meta-wearables-dat-ios/tree/main/samples/DisplayAccess)
+Developer Mode uses the default `META_APP_ID` of `0` and an unset `CLIENT_TOKEN`. For a Wearables Developer Center release channel, override those values through local Xcode build settings and set the corresponding Apple team in Signing & Capabilities. Keep identifiers and tokens for your Meta project out of Git. The display uses Bluetooth LE and requires the Bluetooth usage description and `bluetooth-central` declaration. Bluetooth Classic accessories and glasses camera over Wi-Fi are outside this integration. The iPhone target signs with its own app-specific Keychain group and links the DAT display and core modules. DAT analytics and crash reporting are opted out. [Meta Display Access sample](https://github.com/meta/meta-wearables-dat-ios/tree/main/samples/DisplayAccess)
 
 Start a private viewer session with a synthetic Mac. Tap **Connect** in the glasses controls, grant Bluetooth if prompted, and finish authorization in Meta AI. Back in Pairhop, tap **Connect** again to start Display. Select one monitor and tap **Show on glasses**. Confirm that only the requested snapshot appears and its time advances after another explicit tap. Check that the snapshot clears after 15 seconds, including during a stalled send, and on a monitor change, backgrounding, or disconnect. Verify on the hardware that a previously requested snapshot cannot reappear after leaving the viewer. On models without a lens display, confirm the phone viewer remains available.
 
-A simulator compile verifies the SDK is linked. Meta's Display Access sample provides a simulated lens through MockDeviceKit. Verify authorization, legibility, clearing and timing separately on the physical Display. Keep the prototype in the foreground. The lens path sends individual images over Bluetooth LE.
+A simulator compile verifies the SDK is linked. Run the [simulator lens smoke test](Tests/MetaLensSmoke/README.md) for the MockDeviceKit display lifecycle. Verify authorization, legibility, clearing and timing separately on the physical Display. Keep the prototype in the foreground. The lens path sends individual images over Bluetooth LE.
 
 ### Mac menu QR prototype
 
@@ -161,18 +161,18 @@ Replace the placeholder with a listed private address. Windows voice requires VB
 
 The original devices ran the v0.3 iPhone and Mac apps. A silent authenticated test session triggered Skydive Listening and mute and restored the previous input. On 0.4.2, a physical iPhone browser paired to the Mac, showed its camera on the Mac and delivered a spoken request that Skydive acted on. The first attempt had no observed response. On the successful retry, Skydive requested microphone access about three seconds after the input changed. This timing is an observation from one setup. The Mac helper self-test uses synthetic data. See [browser tests](Web/README.md) and [current limits](ARCHITECTURE.md). Recheck real speech, hardware shortcuts, login launch, permissions, and a fresh driver installation on the target Mac. Do not infer those results from the local build.
 
-### TestFlight (18 Dec)
+### TestFlight
 
-Build 0.4.0 (4) is in TestFlight as **Pocketdive by Hersheyg** (App Store Connect app 6849358408, bundle `com.hersheyg.pocketdive`, team 3L9KVW55SQ, internal group "Hershey"). The project still uses `local.pocketdive.client` for local builds. The release build overrides it on the command line:
+Local builds use `local.pocketdive.client`. For TestFlight, use the Apple Developer team and bundle identifier for your own App Store Connect app. Set `POCKETDIVE_RELEASE_TEAM` and `POCKETDIVE_RELEASE_BUNDLE_ID` in your release environment. Keep signing credentials and provisioning files out of the repository.
 
 ```sh
 xcodebuild -project Pocketdive.xcodeproj -scheme Pocketdive -configuration Release -destination generic/platform=iOS \
-  -archivePath <tmp>/Pocketdive.xcarchive archive DEVELOPMENT_TEAM=3L9KVW55SQ PRODUCT_BUNDLE_IDENTIFIER=com.hersheyg.pocketdive \
-  -allowProvisioningUpdates <App Store Connect API key flags>
-xcodebuild -exportArchive ... # method app-store-connect, destination upload
+  -archivePath "${TMPDIR:-/tmp}/Pocketdive.xcarchive" archive \
+  DEVELOPMENT_TEAM="$POCKETDIVE_RELEASE_TEAM" PRODUCT_BUNDLE_IDENTIFIER="$POCKETDIVE_RELEASE_BUNDLE_ID" \
+  -allowProvisioningUpdates
 ```
 
-Bump `CURRENT_PROJECT_VERSION` (and `CFBundleVersion` in Info.plist) before each upload. The API key is the 1Password document in the Shared vault used by Meetspike's `ios/release-testflight.py`.
+Bump `CURRENT_PROJECT_VERSION` before uploading through Xcode Organizer or your own App Store Connect release workflow. Keep the production bundle identifier stable across updates.
 
 Away from home: pocketdive.ai's TURN enrollment is the site owner's Vercel project, so this Mac is not enrolled. Use Tailscale on both the Mac and the iPhone instead. The helper offers its Tailscale 100.x address as a host candidate, so the phone reaches it through the tunnel on cellular.
 

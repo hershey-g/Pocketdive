@@ -1,6 +1,6 @@
 <plist version="1.0"><dict>
 <key>CFBundleIdentifier</key><string>$(PRODUCT_BUNDLE_IDENTIFIER)</string>
-<key>CFBundleExecutable</key><string>Pocketdive</string>
+<key>CFBundleExecutable</key><string>$(EXECUTABLE_NAME)</string>
 <key>CFBundleDisplayName</key><string>Pairhop</string>
 <key>CFBundleName</key><string>Pocketdive</string>
 <key>CFBundleShortVersionString</key><string>$(MARKETING_VERSION)</string>
@@ -15,7 +15,7 @@
 <key>AppLinkURLScheme</key><string>$(META_CALLBACK_SCHEME)://</string>
 <key>MetaAppID</key><string>$(META_APP_ID)</string>
 <key>ClientToken</key><string>$(CLIENT_TOKEN)</string>
-<key>TeamID</key><string>$(DEVELOPMENT_TEAM)</string>
+<key>TeamID</key><string>$(META_TEAM_ID)</string>
 <key>Analytics</key><dict><key>OptOut</key><true/></dict>
 </dict>
 <key>UIBackgroundModes</key><array>

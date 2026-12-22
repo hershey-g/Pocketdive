@@ -24,6 +24,7 @@
 /* End PBXBuildFile section */
 
 /* Begin PBXFileReference section */
+		E4159AD144AC2BC521160007 /* Pocketdive.entitlements */ = {isa = PBXFileReference; lastKnownFileType = text.plist.entitlements; path = Pocketdive.entitlements; sourceTree = "<group>"; };
 		E4159AD144AC2BC521160006 /* MetaLens.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = MetaLens.swift; sourceTree = "<group>"; };
 		E4159AD144AC2BC521160004 /* MenuTransport.html */ = {isa = PBXFileReference; lastKnownFileType = text.html; path = MenuTransport.html; sourceTree = "<group>"; };
 		E4159AD144AC2BC521160003 /* MenuViewer.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = MenuViewer.swift; sourceTree = "<group>"; };
@@ -68,6 +69,7 @@
 				E4159AD144AC2BC521160001 /* MenuInvite.swift */,
 				E4159AD144AC2BC521160006 /* MetaLens.swift */,
 				90446EA4A802E013A09A30C5 /* Info.plist */,
+				E4159AD144AC2BC521160007 /* Pocketdive.entitlements */,
 				242C86A3E68B40AD92D8E152 /* Web/public/sky.webp */,
 				242C86A3E68B40AD92D8E153 /* LICENSE */,
 				242C86A3E68B40AD92D8E151 /* Assets.xcassets */,
@@ -307,12 +309,14 @@
 				ASSETCATALOG_COMPILER_APPICON_NAME = AppIcon;
 				ASSETCATALOG_COMPILER_GLOBAL_ACCENT_COLOR_NAME = AccentColor;
 				CLANG_ENABLE_OBJC_WEAK = NO;
+				CODE_SIGN_ENTITLEMENTS = Pocketdive.entitlements;
 				CODE_SIGN_STYLE = Automatic;
 				CURRENT_PROJECT_VERSION = 14;
 				GENERATE_INFOPLIST_FILE = NO;
 				INFOPLIST_FILE = Info.plist;
 				IPHONEOS_DEPLOYMENT_TARGET = 18.0;
 				META_APP_ID = 0;
+				META_TEAM_ID = "$(DEVELOPMENT_TEAM)";
 				META_CALLBACK_SCHEME = "$(PRODUCT_BUNDLE_IDENTIFIER).wearables";
 				LD_RUNPATH_SEARCH_PATHS = "$(inherited) @executable_path/Frameworks";
 				MARKETING_VERSION = 0.6.0;
@@ -330,12 +334,14 @@
 				ASSETCATALOG_COMPILER_APPICON_NAME = AppIcon;
 				ASSETCATALOG_COMPILER_GLOBAL_ACCENT_COLOR_NAME = AccentColor;
 				CLANG_ENABLE_OBJC_WEAK = NO;
+				CODE_SIGN_ENTITLEMENTS = Pocketdive.entitlements;
 				CODE_SIGN_STYLE = Automatic;
 				CURRENT_PROJECT_VERSION = 14;
 				GENERATE_INFOPLIST_FILE = NO;
 				INFOPLIST_FILE = Info.plist;
 				IPHONEOS_DEPLOYMENT_TARGET = 18.0;
 				META_APP_ID = 0;
+				META_TEAM_ID = "$(DEVELOPMENT_TEAM)";
 				META_CALLBACK_SCHEME = "$(PRODUCT_BUNDLE_IDENTIFIER).wearables";
 				LD_RUNPATH_SEARCH_PATHS = "$(inherited) @executable_path/Frameworks";
 				MARKETING_VERSION = 0.6.0;

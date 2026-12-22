@@ -9,6 +9,8 @@ on:
     paths:
       - '*.swift'
       - 'Info.plist'
+      - 'Pocketdive.entitlements'
+      - 'Tests/**'
       - 'Assets.xcassets/**'
       - 'Pocketdive.xcodeproj/**'
       - 'Mac/**'
@@ -64,7 +66,7 @@ jobs:
           persist-credentials: false
       - name: Type-check menu app
         run: |
-          plutil -lint Info.plist Mac/Info.plist
+          plutil -lint Info.plist Pocketdive.entitlements Mac/Info.plist
           xcrun swiftc -typecheck -target arm64-apple-macos14 Mac/*.swift
       - name: Test private iPhone viewer
         run: bash scripts/test_private_viewer.sh
