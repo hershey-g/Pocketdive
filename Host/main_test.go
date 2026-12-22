@@ -4,13 +4,15 @@ package main
 
 import (
 	"bytes"
-	"github.com/gorilla/websocket"
 	"image/jpeg"
 	"net/http"
 	"net/http/httptest"
+	"runtime"
 	"strings"
 	"testing"
 	"time"
+
+	"github.com/gorilla/websocket"
 )
 
 func TestSession(t *testing.T) {
@@ -69,6 +71,59 @@ func TestSession(t *testing.T) {
 		t.Fatal("out of bounds accepted")
 	}
 }
+func TestFramePairOptIn(t *testing.T) {
+	token := strings.Repeat("t", 43)
+	server := httptest.NewServer(&Host{demo: true, token: token})
+	defer server.Close()
+	header := http.Header{"Authorization": []string{"Bearer " + token}}
+	conn, _, err := websocket.DefaultDialer.Dial("ws"+server.URL[4:]+"/session", header)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer conn.Close()
+	conn.SetReadDeadline(time.Now().Add(3 * time.Second))
+
+	pairWidth := 800
+	if runtime.GOOS == "darwin" {
+		pairWidth = 1616
+	}
+	for _, request := range []struct {
+		text  string
+		width int
+	}{
+		{"", 800},
+		{"pair", pairWidth},
+		{"", 800},
+		{"PAIR", 800},
+	} {
+		if err := conn.WriteJSON(Event{Op: "frame", Text: request.text}); err != nil {
+			t.Fatal(err)
+		}
+		kind, data, err := conn.ReadMessage()
+		if err != nil {
+			t.Fatal(err)
+		}
+		if kind != websocket.BinaryMessage || len(data) > 8*1024*1024 {
+			t.Fatalf("frame %q returned kind %d, %d bytes", request.text, kind, len(data))
+		}
+		img, err := jpeg.Decode(bytes.NewReader(data))
+		if err != nil {
+			t.Fatal(err)
+		}
+		if bounds := img.Bounds(); bounds.Dx() != request.width || bounds.Dy() != 500 {
+			t.Fatalf("frame %q is %v, want %dx500", request.text, bounds.Size(), request.width)
+		}
+		if request.width == 1616 {
+			leftR, _, leftB, _ := img.At(400, 200).RGBA()
+			rightR, _, rightB, _ := img.At(1216, 200).RGBA()
+			gapR, gapG, gapB, _ := img.At(808, 200).RGBA()
+			if leftB <= leftR || rightR <= rightB || gapR > 4096 || gapG > 4096 || gapB > 4096 {
+				t.Fatal("pair must contain two distinct displays with a dark divider")
+			}
+		}
+	}
+}
+
 func TestValidation(t *testing.T) {
 	for _, v := range []Event{{Op: "unknown"}, {Op: "move", Y: -1}, {Op: "type", Text: strings.Repeat("A", 1025)}, {Op: "type", Text: "a\x00"}} {
 		if valid(v) {
