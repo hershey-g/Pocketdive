@@ -1,0 +1,23 @@
+// SPDX-License-Identifier: GPL-3.0-only
+// Pairhop site at pairhop.app. A separate Worker from "pocketdive" (wrangler.jsonc),
+// so pocketdive.hersheyg.app, its rooms and its secrets are untouched.
+// Deploy: npm run build && npx wrangler deploy -c wrangler.pairhop.jsonc
+// TURN secrets are optional; without them pairing uses direct connections only.
+{
+  "$schema": "node_modules/wrangler/config-schema.json",
+  "name": "pairhop-site",
+  "main": "worker/index.ts",
+  "compatibility_date": "2026-12-16",
+  "account_id": "a1cd4814422f946af90342374d43e808",
+  "routes": [{ "pattern": "pairhop.app", "custom_domain": true }],
+  "assets": {
+    "directory": "./dist",
+    "not_found_handling": "none",
+    "run_worker_first": ["/api/*"],
+  },
+  "durable_objects": {
+    "bindings": [{ "name": "ROOMS", "class_name": "PairRoom" }],
+  },
+  "migrations": [{ "tag": "v1", "new_sqlite_classes": ["PairRoom"] }],
+  "observability": { "enabled": false },
+}
