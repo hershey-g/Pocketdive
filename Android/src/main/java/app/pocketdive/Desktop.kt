@@ -25,9 +25,20 @@ internal class Desktop(context: Context) : View(context) {
     }
 
     fun show(bitmap: Bitmap) {
+        val previous = image
         image = bitmap
+        if (previous == null || previous.width != bitmap.width || previous.height != bitmap.height) reset()
+        else invalidate()
+    }
+
+    fun reset() {
+        zoom = 1f
+        dx = 0f
+        dy = 0f
         invalidate()
     }
+
+    fun zoomBy(factor: Float) = scaleTo(zoom * factor, width / 2f, height / 2f)
 
     private fun scaleTo(target: Float, x: Float, y: Float) {
         val next = target.coerceIn(1f, 6f)

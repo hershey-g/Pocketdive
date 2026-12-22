@@ -6,7 +6,10 @@ import android.app.AlertDialog
 import android.content.ClipboardManager
 import android.content.pm.PackageManager
 import android.graphics.*
+import android.content.res.ColorStateList
 import android.graphics.drawable.GradientDrawable
+import android.graphics.drawable.RippleDrawable
+import android.graphics.drawable.StateListDrawable
 import android.os.Bundle
 import android.view.*
 import android.widget.*
@@ -28,6 +31,7 @@ class MainActivity : ComponentActivity() {
     private var microphone: Microphone? = null
     private var pending: Session? = null
     private lateinit var talk: Button
+    private lateinit var micStatus: TextView
     private lateinit var root: FrameLayout
     private var pairing = false
     private var preview = false
@@ -91,10 +95,21 @@ class MainActivity : ComponentActivity() {
         textSize = 16f
         minHeight = dp(52)
         setTextColor(if (primary) ink else Color.WHITE)
-        background = GradientDrawable().apply {
+        val fill = if (primary) accent else Color.rgb(35, 50, 61)
+        fun shape(color: Int, outline: Int? = null) = GradientDrawable().apply {
             cornerRadius = dp(16).toFloat()
-            setColor(if (primary) accent else Color.rgb(35, 50, 61))
+            setColor(color)
+            if (outline != null) setStroke(dp(2), outline)
         }
+        val states = StateListDrawable().apply {
+            addState(intArrayOf(android.R.attr.state_focused), shape(fill, Color.WHITE))
+            addState(intArrayOf(android.R.attr.state_selected), shape(fill, accent))
+            addState(intArrayOf(android.R.attr.state_hovered), shape(fill, muted))
+            addState(intArrayOf(), shape(fill))
+        }
+        background = RippleDrawable(ColorStateList.valueOf(0x40ffffff), states, null)
+        setPadding(dp(8), 0, dp(8), 0)
+        isFocusable = true
         setOnClickListener { action() }
     }
 
@@ -121,19 +136,19 @@ class MainActivity : ComponentActivity() {
         pairing = false
         preview = false
         stopScan()
-        page("Pocketdive") {
+        page(getString(R.string.app_name)) {
             if (error != null) addView(label(error, 16, Color.rgb(255, 177, 157)))
             try {
                 computers = vault.load()
             } catch (_: Exception) {
-                addView(label("Couldn’t unlock saved computers. Unlock your phone and try again."))
+                addView(label("Couldn’t unlock saved computers. Unlock this device and try again."))
                 addView(button("Retry") { home() })
                 return@page
             }
             gap()
             if (computers.isEmpty()) {
                 addView(label("View your computer", 21, Color.WHITE))
-                addView(label("Connect over trusted Wi-Fi or a private VPN. Touch stays on this phone. Your microphone starts muted."))
+                addView(label("Connect over trusted Wi-Fi or a private VPN. Viewer controls stay on this device. Your microphone starts muted."))
             } else {
                 addView(label("YOUR COMPUTERS", 13, accent))
                 for (peer in computers) {
@@ -141,7 +156,7 @@ class MainActivity : ComponentActivity() {
                     row.share(button(peer.name + "\n" + peer.details()) { open(peer) })
                     row.addView(button("⋮") {
                         AlertDialog.Builder(this@MainActivity).setTitle("Forget ${peer.name}?")
-                            .setMessage("This removes the invitation from this phone only.")
+                            .setMessage("This removes the invitation from this device only.")
                             .setNegativeButton("Cancel", null)
                             .setPositiveButton("Forget") { _, _ -> save(computers - peer) }.show()
                     }.apply { contentDescription = "Forget ${peer.name}" }, dp(50), dp(52))
@@ -174,15 +189,43 @@ class MainActivity : ComponentActivity() {
             .setPositiveButton("Close", null).show()
     }
 
+    private fun displayControls(desktop: Desktop, choose: (Boolean) -> Unit): View {
+        lateinit var both: Button
+        lateinit var main: Button
+        fun select(showBoth: Boolean) {
+            both.isSelected = showBoth
+            main.isSelected = !showBoth
+            choose(showBoth)
+        }
+        both = button("Both") { select(true) }.apply { isSelected = true }
+        main = button("Main") { select(false) }
+        return panel(true).apply {
+            setPadding(dp(10), dp(6), dp(10), dp(6))
+            share(both)
+            addView(Space(context), dp(4), 1)
+            share(main)
+            addView(Space(context), dp(10), 1)
+            addView(button("Fit") { desktop.reset() }, dp(50), -2)
+            addView(Space(context), dp(4), 1)
+            addView(button("−") { desktop.zoomBy(0.8f) }.apply {
+                contentDescription = "Zoom out"
+            }, dp(48), -2)
+            addView(Space(context), dp(4), 1)
+            addView(button("+") { desktop.zoomBy(1.25f) }.apply {
+                contentDescription = "Zoom in"
+            }, dp(48), -2)
+        }
+    }
+
     private fun sample() {
         preview = true
-        val desktop = Desktop(this).apply { tag = "offline-sample"; show(sampleDesktop()) }
+        val paired = sampleDesktop(true)
+        val primary = sampleDesktop(false)
+        val desktop = Desktop(this).apply { tag = "offline-sample"; show(paired) }
         show(panel().apply {
             addView(label("Sample desktop", 20, Color.WHITE).apply { gravity = Gravity.CENTER })
+            addView(displayControls(desktop) { desktop.show(if (it) paired else primary) })
             addView(desktop, LinearLayout.LayoutParams(-1, 0, 1f))
-            addView(label("Pinch to zoom, drag to pan or double-tap to fill.").apply {
-                gravity = Gravity.CENTER
-            })
             addView(button("Exit sample", true) { home() })
         })
     }
@@ -192,7 +235,7 @@ class MainActivity : ComponentActivity() {
             vault.save(updated)
             home()
         } catch (_: Exception) {
-            notice("Couldn’t save changes on this phone.")
+            notice("Couldn’t save changes on this device.")
         }
     }
 
@@ -204,9 +247,12 @@ class MainActivity : ComponentActivity() {
             addView(label("Keep this reusable code private. Anyone with it can view your screen and send voice.", 15, accent))
             if (error != null) addView(label(error, 16, Color.rgb(255, 177, 157)))
             gap()
-            addView(button("Scan QR code", true) { cameraPermission.launch(CAMERA) })
-            gap()
-            addView(button("Paste R1 invitation") {
+            val hasCamera = packageManager.hasSystemFeature(PackageManager.FEATURE_CAMERA)
+            if (hasCamera) {
+                addView(button("Scan QR code", true) { cameraPermission.launch(CAMERA) })
+                gap()
+            }
+            addView(button("Paste R1 invitation", primary = !hasCamera) {
                 val clip = runCatching { getSystemService(ClipboardManager::class.java).primaryClip }.getOrNull()
                 review(clip?.getItemAt(0)?.text?.toString().orEmpty())
             })
@@ -248,6 +294,8 @@ class MainActivity : ComponentActivity() {
 
     private fun open(peer: Peer) {
         val desktop = Desktop(this)
+        var showBoth = true
+        var requestedBoth = true
         val progress = label("Connecting to ${peer.name}…").apply { gravity = Gravity.CENTER }
         val controls = panel(true)
         talk = button(getString(R.string.unmute), true) {
@@ -264,14 +312,33 @@ class MainActivity : ComponentActivity() {
         controls.share(talk)
         controls.addView(Space(this), dp(10), 1)
         controls.share(button("Disconnect") { disconnect() })
-        controls.setPadding(dp(10), dp(8), dp(10), dp(8))
+        controls.setPadding(dp(10), 0, dp(10), dp(8))
+        micStatus = label("Mic muted", 14).apply {
+            accessibilityLiveRegion = View.ACCESSIBILITY_LIVE_REGION_POLITE
+        }
+        val status = panel(true).apply {
+            setPadding(dp(12), 0, dp(12), 0)
+            share(micStatus)
+            addView(label("Skydive status unavailable", 14).apply { gravity = Gravity.END })
+        }
         show(panel().apply {
+            addView(label(peer.name, 20, Color.WHITE).apply {
+                gravity = Gravity.CENTER
+                maxLines = 1
+                ellipsize = android.text.TextUtils.TruncateAt.END
+            })
+            addView(displayControls(desktop) { showBoth = it })
             addView(progress)
             addView(desktop, LinearLayout.LayoutParams(-1, 0, 1f))
+            addView(status)
             addView(controls)
         })
 
         lateinit var active: Session
+        fun requestFrame() {
+            requestedBoth = showBoth
+            active.frame(requestedBoth)
+        }
         val deadline = Runnable {
             if (session === active) disconnect("No display received. Check sharing and your network.")
         }
@@ -279,7 +346,7 @@ class MainActivity : ComponentActivity() {
             private fun update(block: () -> Unit) {
                 root.post { if (session === active) block() }
             }
-            override fun onOpen(webSocket: WebSocket, response: Response) = update { active.frame() }
+            override fun onOpen(webSocket: WebSocket, response: Response) = update { requestFrame() }
             override fun onMessage(webSocket: WebSocket, bytes: ByteString) {
                 val bitmap = decodeFrame(bytes)
                 update {
@@ -289,11 +356,13 @@ class MainActivity : ComponentActivity() {
                     }
                     root.removeCallbacks(deadline)
                     root.postDelayed(deadline, 10000)
-                    progress.visibility = View.GONE
-                    talk.isEnabled = true
-                    talk.alpha = 1f
-                    desktop.show(bitmap)
-                    active.frame()
+                    if (requestedBoth == showBoth) {
+                        progress.visibility = View.GONE
+                        talk.isEnabled = true
+                        talk.alpha = 1f
+                        desktop.show(bitmap)
+                    }
+                    requestFrame()
                 }
             }
 
@@ -349,9 +418,10 @@ class MainActivity : ComponentActivity() {
             }
             microphone = mic
             talk.setText(R.string.mute)
-            talk.backgroundTintList = android.content.res.ColorStateList.valueOf(Color.rgb(255, 158, 143))
+            micStatus.text = "Sending mic audio"
+            micStatus.setTextColor(accent)
         } catch (_: Exception) {
-            notice("Microphone unavailable. This phone must support 24 kHz recording.")
+            notice("Microphone unavailable. This device must support 24 kHz recording.")
         }
     }
 
@@ -361,7 +431,8 @@ class MainActivity : ComponentActivity() {
         microphone = null
         if (::talk.isInitialized) {
             talk.setText(R.string.unmute)
-            talk.backgroundTintList = null
+            micStatus.text = "Mic muted"
+            micStatus.setTextColor(muted)
         }
     }
 
@@ -372,6 +443,11 @@ class MainActivity : ComponentActivity() {
         session?.close()
         session = null
         home(error)
+    }
+
+    override fun onTopResumedActivityChanged(isTopResumedActivity: Boolean) {
+        super.onTopResumedActivityChanged(isTopResumedActivity)
+        if (!isTopResumedActivity && microphone != null) mute()
     }
 
     override fun onPause() {

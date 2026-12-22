@@ -33,7 +33,9 @@ internal class Session(private val socket: WebSocket) {
     private var turn: Any? = null
     private var closed = false
 
-    @Synchronized fun frame() = !closed && socket.send("""{"op":"frame"}""")
+    @Synchronized fun frame(both: Boolean = false) = !closed && socket.send(
+        if (both) """{"op":"frame","text":"pair"}""" else """{"op":"frame"}"""
+    )
 
     @Synchronized fun start(token: Any): Boolean {
         if (closed || turn != null || !socket.send("""{"op":"mic"}""")) return false

@@ -1,18 +1,18 @@
-Pocketdive for Android
+Pairhop XR for Android
 Privacy policy
 
-Pocketdive connects this phone directly to the computer you choose over a private network. No account is needed. The Android app has no advertising, analytics or developer-operated relay.
+Pairhop XR connects this device directly to the computer you choose over a private network. No account is needed. The Android app has no advertising, analytics or developer-operated relay.
 
 Pairing
-The camera reads a QR code only after you choose Scan QR code. Camera images are processed on this phone and discarded. Paste reads the current clipboard item only when you tap it. Clear any copies of your reusable invitation, including clipboard history.
+The camera reads a QR code only after you choose Scan QR code. Camera images are processed on this device and discarded. Paste reads the current clipboard item only when you tap it. Clear any copies of your reusable invitation, including clipboard history.
 
-After you approve a computer, this phone stores its name, address, platform, certificate fingerprint and access credential in encrypted, app-private storage excluded from backup. The app checks the pinned certificate before sending the access credential to that computer. Both devices can see the network address of the other.
+After you approve a computer, this device stores its name, address, platform, certificate fingerprint and access credential in encrypted, app-private storage excluded from backup. The app checks the pinned certificate before sending the access credential to that computer. Both devices can see the network address of the other.
 
 Viewing and voice
-Your computer sends live images of its primary display to this phone. After Unmute, this phone sends microphone audio to your computer over the encrypted connection. Other apps on the computer may record audio or act on speech. Touch gestures stay on the phone. Pocketdive does not save recordings or desktop images. The offline sample uses no network, microphone or camera.
+Your computer sends live images of its main display or a combined image of the main and second displays to this device. After Unmute, this device sends microphone audio to your computer over the encrypted connection. Other apps on the computer may record audio or act on speech. Touch gestures stay on the device. Pairhop XR does not save recordings or desktop images. The offline sample uses no network, microphone or camera.
 
 Controls and retention
-Mute stops sharing voice. Leaving the app ends the connection. Saved computers stay on the phone until you forget them or remove the app. Use the menu next to a computer to forget it. To revoke other copies, stop sharing and reset the credential on the host.
+Mute stops sharing voice. Leaving the app ends the connection. Saved computers stay on the device until you forget them or remove the app. Use the menu next to a computer to forget it. To revoke other copies, stop sharing and reset the credential on the host.
 
 Questions
 Contact Hersheyg LLC at https://hersheyg.com/contact

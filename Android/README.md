@@ -1,16 +1,21 @@
-# Pocketdive for Android
+# Pairhop XR for Android
 
-This is the private R1 viewer for Android 10 and newer. It works with the existing native host protocol. It uses a direct connection to the primary display on TCP 49721. Use trusted Wi-Fi or a private VPN. Never port-forward the host.
+Pairhop XR is a private R1 display viewer for Android 10 and newer. On Android XR it opens in a resizable 2D Home Space window. Resize or move the window with the system controls. On phones and tablets, rotate to landscape for a wider view. Use trusted Wi-Fi or a private VPN to reach the native host directly on TCP 49721. Never port-forward the host.
+
+## View and talk
+
+- **Both** fits the main and second displays side by side in a single image when the Mac host supports paired capture. A single-display Mac or older host shows just the main display. **Main** focuses on the primary display.
+- **Fit**, **+**, and **−** work with standard XR selection, a pointer, or keyboard focus. You can also pinch up to 6×, drag to pan, or double-tap to fill or reset on a touchscreen. Single taps on the image and keyboard input never send desktop commands.
+- **Unmute** asks for microphone access. The mint **Sending mic audio** status reports the Android microphone. Check Skydive’s Listening state on the Mac. **Mute** stops forwarding. **Disconnect**, Back or leaving the app ends the session. The app also mutes when it pauses or loses foreground focus.
 
 ## Pair
 
 1. On the Mac, choose **Settings → Advanced → Use the private iPhone app**, enable Sharing and choose **Pair iPhone app**. Those existing labels also apply to Android. The standalone Windows host can show its R1 QR with its private address and the pairing option described in [HANDOFF](../HANDOFF.md).
-2. Choose **Pair a computer** and scan the private code. Camera access is only used to scan. If you already have the R1 text on the phone, **Paste R1 invitation** reads the clipboard once. Keep the code private and clear any clipboard copies. The browser QR and six-digit flow are separate.
-3. Check the name and IP against your computer and save. Tap the saved computer to connect. Pinch up to 6×, drag locally or double-tap to fill or reset. Rotate to landscape for a wider view. Single taps and keyboard input send no desktop commands.
-4. **Unmute** requests microphone permission. Other apps using the computer's input may hear you. **Mute** stops forwarding. Check the computer's mic indicator separately. **Disconnect**, Back or leaving the app ends the session. A paused app stops sending voice.
-5. Use the menu next to a computer to forget it locally. To revoke a reusable invitation, reset the host credential following the handoff. Pair again after an address or key change.
+2. Choose **Pair a computer**. On a device with a supported camera, **Scan QR code** reads the private code. On Aura or any device without a usable camera, use **Paste R1 invitation** with the private R1 text in that device’s clipboard. The app reads the clipboard once. Keep the code private and clear any clipboard copies. The browser QR and six-digit flow are separate.
+3. Check the name and IP against your computer and save. Select the saved computer to connect.
+4. Use the menu next to a computer to forget it locally. To revoke a reusable invitation, reset the host credential following the handoff. Pair again after an address or key change.
 
-Credentials are encrypted with an Android Keystore AES-GCM key in no-backup storage. The client checks the invitation’s SHA-256 digest of the full TLS leaf before sending the bearer, disables redirects and allows one active connection. The only messages are frame, mic, mute and 24 kHz mono signed little-endian PCM. There is no return audio. Display selection, camera forwarding, browser recovery and separate Skydive stop control require the web path.
+Credentials are encrypted with an Android Keystore AES-GCM key in no-backup storage. The client checks the invitation’s SHA-256 digest of the full TLS leaf before sending the bearer, disables redirects and allows one active connection. The only messages are frame, mic, mute and 24 kHz mono signed little-endian PCM. **Both** requests a single JPEG with `{"op":"frame","text":"pair"}`. **Main** uses the original `{"op":"frame"}` request. There is no return audio. Camera forwarding, browser recovery and separate Skydive stop control require the web path.
 
 ## Build and verify
 
@@ -39,10 +44,10 @@ adb shell pm grant app.pocketdive android.permission.RECORD_AUDIO
 python3 check-demo.py
 ```
 
-On a physical Android device, check real QR focus and rotation, mic permission denial and recovery, pinch and pan, lock and network loss, audio timing, mute and computer input restoration. Confirm real speech and Windows VB-CABLE routing independently. Synthetic frames and simulated audio cannot verify either.
+On an XR headset, check Home Space launch, resizing, controller or hand selection, paste pairing, and the window losing focus during voice. On a physical Android phone, check real QR focus and rotation, mic permission denial and recovery, pinch and pan, lock and network loss, audio timing, mute and computer input restoration. Confirm real speech and Windows VB-CABLE routing independently. Synthetic frames and simulated audio cannot verify either.
 
 ## Beta and Play
 
-The home screen includes an offline sample and local privacy and license text. The sample uses the same gesture viewer as a live connection and needs no permissions. The debug instrumentation renders the empty list, pairing instructions and sample for the listing before seeding the synthetic invitation. It leaves production screenshot protection enabled.
+The home screen includes an offline two-display sample and local privacy and license text. The sample uses the same gesture viewer as a live connection and needs no permissions. The debug instrumentation renders the empty list, pairing instructions and sample for the listing before seeding the synthetic invitation. It leaves production screenshot protection enabled.
 
 Build the separate direct-install beta with `gradle assembleBeta` and the Play app bundle with `gradle bundleRelease`. Both outputs require signing outside the checkout. The beta uses `app.pocketdive.beta` and separate storage. No pairing information migrates between the two apps. See [Play checklist](play/checklist.md) and [listing text](play/listing.md).
