@@ -164,6 +164,7 @@ func (p *pairhopSession) command(text string, now time.Time) {
 	}
 	if text == "release control" {
 		p.releaseControl()
+		p.reply("PH1:control:off")
 		return
 	}
 	if len(fields) == 2 && fields[0] == "request" {
@@ -178,8 +179,8 @@ func (p *pairhopSession) command(text string, now time.Time) {
 			p.reply("PH1:control:on")
 			return
 		}
-		if kind != "control" {
-			p.releaseControl()
+		if kind != "control" && p.releaseControl() {
+			p.reply("PH1:control:off")
 		}
 		p.lastRequest = now
 		p.pending = kind
@@ -199,16 +200,16 @@ func (p *pairhopSession) command(text string, now time.Time) {
 	p.event("ph-pointer", message)
 }
 
-func (p *pairhopSession) releaseControl() {
+func (p *pairhopSession) releaseControl() bool {
 	if !p.control && p.pending != "control" {
-		return
+		return false
 	}
 	if p.pending == "control" {
 		p.pending = ""
 	}
 	p.control = false
 	p.event("ph-release", fmt.Sprintf("%d control", p.id))
-	p.reply("PH1:control:off")
+	return true
 }
 
 // Lines arrive only from the owning Mac app's stdin.

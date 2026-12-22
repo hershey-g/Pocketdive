@@ -134,3 +134,44 @@ func TestPairhopDemoAndWebRTCUseScopedCommands(t *testing.T) {
 		t.Fatal("bad capability advertisement")
 	}
 }
+
+func TestPairhopExplicitReleaseAcknowledgesBothTransports(t *testing.T) {
+	for _, transport := range []struct {
+		name    string
+		private bool
+	}{{"R1", true}, {"WebRTC", false}} {
+		t.Run(transport.name, func(t *testing.T) {
+			var replies, events []string
+			p := newPairhop(transport.private, true, func(s string) { replies = append(replies, s) })
+			p.event = func(event string, _ any) { events = append(events, event) }
+			now := time.Now()
+			p.command("release control", now)
+			if len(replies)+len(events) != 0 {
+				t.Fatal("release acknowledged without an opted-in session")
+			}
+			p.hello()
+			defer p.end()
+			p.command("release control", now)
+			p.command("request control", now)
+			p.command("release control", now)
+			p.decision(p.id, "control", true, 0)
+			p.command("request control", now.Add(time.Second))
+			p.decision(p.id, "control", false, 0)
+			p.command("release control", now.Add(time.Second))
+			p.command("request control", now.Add(2*time.Second))
+			p.decision(p.id, "control", true, 0)
+			p.command("release control", now.Add(2*time.Second))
+			if p.control || p.pending != "" {
+				t.Fatal("release left control active or pending")
+			}
+			wantReplies := []string{
+				"PH1:ready", "PH1:control:off", "PH1:control:off", "PH1:control:off",
+				"PH1:control:off", "PH1:control:on", "PH1:control:off",
+			}
+			wantEvents := []string{"ph-start", "ph-request", "ph-release", "ph-request", "ph-request", "ph-release"}
+			if !slices.Equal(replies, wantReplies) || !slices.Equal(events, wantEvents) {
+				t.Fatalf("replies %q, events %q", replies, events)
+			}
+		})
+	}
+}
