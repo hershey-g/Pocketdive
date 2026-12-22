@@ -8,6 +8,7 @@ import Foundation
     touchGrant()
     microphonePermission()
     visibleCrop()
+    lensSize()
     print("Private viewer protocol and crop checks passed")
   }
 
@@ -33,13 +34,17 @@ import Foundation
     precondition(requests.notice == "Virtual display unavailable or declined")
     precondition(requests.targetRevision == 1)
     precondition(requests.request(.virtual))
-    let beforeApproval = requests.targetRevision
-    precondition(requests.accept("PH1:virtual:on"))
+    precondition(requests.accept("PH1:second:off"))
     precondition(requests.targetRevision == 2)
-    precondition(!PrivateDisplay.second.acceptsFrame(requestRevision: beforeApproval, currentRevision: requests.targetRevision))
-    precondition(!PrivateDisplay.both.acceptsFrame(requestRevision: beforeApproval, currentRevision: requests.targetRevision))
-    precondition(PrivateDisplay.main.acceptsFrame(requestRevision: beforeApproval, currentRevision: requests.targetRevision))
-    precondition(PrivateDisplay.second.acceptsFrame(requestRevision: 2, currentRevision: requests.targetRevision))
+    precondition(requests.pending == .virtual)
+    precondition(requests.accept("PH1:virtual:on"))
+    precondition(requests.targetRevision == 3)
+    precondition(requests.accept("PH1:second:off"))
+    precondition(requests.targetRevision == 3)
+    precondition(requests.accept("PH1:virtual:off"))
+    precondition(requests.targetRevision == 4)
+    precondition(requests.accept("PH1:virtual:off"))
+    precondition(requests.targetRevision == 4)
     requests = PrivateDisplayRequests()
     precondition(!requests.request(.virtual))
     precondition(PrivateDisplay.both.request == "pair")
@@ -155,5 +160,12 @@ import Foundation
       visible: CGRect(x: 400, y: 0, width: 100, height: 100),
       imageBounds: bounds, imagePixels: pixels) == nil)
     precondition(PrivateCrop.pixels(visible: bounds, imageBounds: .zero, imagePixels: pixels) == nil)
+  }
+
+  private static func lensSize() {
+    precondition(PrivateCrop.lensSize(for: CGSize(width: 1600, height: 800)) == CGSize(width: 600, height: 300))
+    precondition(PrivateCrop.lensSize(for: CGSize(width: 400, height: 1600)) == CGSize(width: 150, height: 600))
+    precondition(PrivateCrop.lensSize(for: CGSize(width: 400, height: 200)) == CGSize(width: 400, height: 200))
+    precondition(PrivateCrop.lensSize(for: CGSize(width: 12_000, height: 1)) == CGSize(width: 600, height: 1))
   }
 }

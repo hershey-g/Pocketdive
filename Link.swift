@@ -334,10 +334,6 @@ enum PrivateDisplay: String, Identifiable, CaseIterable {
   var request: String { self == .both ? "pair" : rawValue }
 
   func received(available: Int) -> Self { available == 2 ? self : .main }
-
-  func acceptsFrame(requestRevision: Int, currentRevision: Int) -> Bool {
-    self == .main || requestRevision == currentRevision
-  }
 }
 
 enum TouchControlMode: Equatable {
@@ -408,6 +404,12 @@ struct PrivateTouchGrant {
 }
 
 enum PrivateCrop {
+  static func lensSize(for pixels: CGSize) -> CGSize {
+    let scale = min(1, 600 / max(pixels.width, pixels.height))
+    return CGSize(width: max(1, floor(pixels.width * scale)),
+                  height: max(1, floor(pixels.height * scale)))
+  }
+
   static func pixels(visible: CGRect, imageBounds: CGRect, imagePixels: CGSize) -> CGRect? {
     let rect = visible.intersection(imageBounds)
     guard !rect.isEmpty, imageBounds.width > 0, imageBounds.height > 0,
@@ -434,6 +436,7 @@ struct PrivateDisplayRequests {
   private(set) var pending: Kind?
   private(set) var notice = ""
   private(set) var targetRevision = 0
+  private var approved: Kind?
 
   mutating func request(_ kind: Kind) -> Bool {
     guard ready, pending == nil else { return false }
@@ -453,9 +456,15 @@ struct PrivateDisplayRequests {
       guard message.hasPrefix(prefix) else { continue }
       switch message.dropFirst(prefix.count) {
       case "on":
+        approved = kind
         targetRevision += 1
         notice = kind.name + " approved"
-      case "off": notice = kind.name + " unavailable or declined"
+      case "off":
+        if approved == kind {
+          approved = nil
+          targetRevision += 1
+        }
+        notice = kind.name + " unavailable or declined"
       default: return false
       }
       if pending == kind { pending = nil }
@@ -553,6 +562,8 @@ private final class PrivateAudioTurn: @unchecked Sendable {
   }
   var metaActive = false
   var onConnectionLoss: (() -> Void)?
+  var onDisplayInvalidated: (() -> Void)?
+  private var frameRevision = 0
   private var task: URLSessionWebSocketTask?
   private var session: URLSession?
   private var voice: Voice?
@@ -597,7 +608,7 @@ private final class PrivateAudioTurn: @unchecked Sendable {
     if let selected { preferredDisplays[selected.id] = next }
     display = next
     detailRequested = false
-    image = nil
+    invalidateImage()
   }
   func setDetail(_ detail: Bool) {
     detailRequested = detail
@@ -616,7 +627,7 @@ private final class PrivateAudioTurn: @unchecked Sendable {
     t.resume()
     Task {
       var metadata: Int?
-      var requestRevision = displayRequests.targetRevision
+      var requestRevision = frameRevision
       var requestedDisplay = requestFrame(t)
       do {
         while task === t {
@@ -624,11 +635,9 @@ private final class PrivateAudioTurn: @unchecked Sendable {
           guard task === t else { return }
           switch packet {
           case .data(let data):
-            guard requestedDisplay.acceptsFrame(
-              requestRevision: requestRevision, currentRevision: displayRequests.targetRevision
-            ) else {
+            guard requestRevision == frameRevision else {
               metadata = nil
-              requestRevision = displayRequests.targetRevision
+              requestRevision = frameRevision
               requestedDisplay = requestFrame(t)
               continue
             }
@@ -652,11 +661,16 @@ private final class PrivateAudioTurn: @unchecked Sendable {
             shownFrame = true
             retries = 0
             status = ""
-            requestRevision = displayRequests.targetRevision
+            requestRevision = frameRevision
             requestedDisplay = requestFrame(t)
           case .string(let message):
             switch message {
-            case "XR1:1": metadata = 1
+            case "XR1:1":
+              metadata = 1
+              if requestRevision == frameRevision && display != .main {
+                image = nil
+                onDisplayInvalidated?()
+              }
             case "XR1:2": metadata = 2
             case "PH1:control:on", "PH1:control:off":
               let response = touchGrant.receive(message, ready: displayRequests.ready, visible: image == nil ? nil : display)
@@ -668,9 +682,9 @@ private final class PrivateAudioTurn: @unchecked Sendable {
             default:
               let revision = displayRequests.targetRevision
               if displayRequests.accept(message) {
-                if revision != displayRequests.targetRevision && display != .main {
-                  stopTouchControl()
-                  image = nil
+                if revision != displayRequests.targetRevision {
+                  if display != .main { stopTouchControl() }
+                  invalidateImage()
                 }
                 continue
               }
@@ -713,7 +727,12 @@ private final class PrivateAudioTurn: @unchecked Sendable {
     stopTouchControl()
     display = .main
     detailRequested = false
+    invalidateImage()
+  }
+  private func invalidateImage() {
+    frameRevision += 1
     image = nil
+    onDisplayInvalidated?()
   }
   private static func decodeJPEG(_ data: Data) -> UIImage? {
     guard let source = CGImageSourceCreateWithData(data as CFData, nil),
@@ -798,7 +817,6 @@ private final class PrivateAudioTurn: @unchecked Sendable {
     task = nil
     session?.invalidateAndCancel()
     session = nil
-    image = nil
     displayCount = 1
     displayRequests = PrivateDisplayRequests()
     touchGrant = PrivateTouchGrant()

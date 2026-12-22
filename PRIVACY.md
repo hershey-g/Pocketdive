@@ -26,7 +26,9 @@ Accessibility is a broad macOS permission. Pairhop uses it for Skydive’s micro
 
 **Connect glasses** opens Meta AI to authorize Pairhop for the glasses. Meta manages that registration and handles its account and device data under its own privacy policy. Pairhop opts out of Meta Wearables SDK analytics and crash reporting. [Meta Privacy Policy](https://www.meta.com/legal/privacy-policy/) · [Meta Wearables SDK settings](https://github.com/meta/meta-wearables-dat-ios#opting-out-of-data-collection)
 
-The private iPhone viewer receives the Mac screen over a direct connection on the local network or private VPN. When you tap **Show on glasses** or **Refresh snapshot**, Pairhop sends the visible crop of one selected display from the iPhone to the glasses over Bluetooth. Pairhop keeps snapshots in memory and clears them after 15 seconds, on a display change, when the app goes into the background, or when either connection ends.
+The private iPhone viewer receives the Mac screen over a direct connection on the local network or private VPN. **Start live** sends the visible area of the selected desktop view from the iPhone to the glasses over Bluetooth. The view can include both displays if the Mac shares them. **Stop live** clears the lens. Live view also stops and clears when Pairhop leaves the foreground, the display selection or approval changes, either connection ends, or frames stop arriving. It takes another tap to resume.
+
+**Show on glasses** and **Refresh snapshot** send a single image of the visible area on one display. Pairhop keeps the images in memory. A snapshot clears after 15 seconds, when the display changes, when Pairhop leaves the foreground, or when either connection ends.
 
 **Use Bluetooth mic** and **Unmute Bluetooth mic** send speech through the iPhone to the Mac after iOS confirms a Bluetooth hands-free microphone. The iPhone shows the active input. Pairhop stops sending audio if that route changes and requires another unmute.
 
