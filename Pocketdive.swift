@@ -77,6 +77,8 @@ struct Home: View {
         let plan = MenuPairingLifecycle.plan(scene: scene, pairing: menu?.pairingPhase ?? .idle)
         privacy = plan.coverScreen
         if plan.stopCapture {
+          link.stopTouchControl()
+          menu?.stopTouchControl()
           link.mute()
           menu?.stopTalking()
           menu?.endCamera(notice: nil, tellMac: true)
@@ -105,7 +107,7 @@ struct Home: View {
         }
       ) { pairing }
       .alert(
-        "Pocketdive", isPresented: Binding(get: { !link.alert.isEmpty && !Home.hidesAlerts }, set: { _ in link.alert = "" })
+        "Pairhop", isPresented: Binding(get: { !link.alert.isEmpty && !Home.hidesAlerts }, set: { _ in link.alert = "" })
       ) {
         Button("OK") { link.alert = "" }
       } message: {
@@ -121,7 +123,7 @@ struct Home: View {
         }
       }
       .alert(
-        "Pocketdive", isPresented: Binding(get: { !trustNotice.isEmpty }, set: { _ in trustNotice = "" })
+        "Pairhop", isPresented: Binding(get: { !trustNotice.isEmpty }, set: { _ in trustNotice = "" })
       ) {
         Button("OK") { trustNotice = "" }
       } message: {
@@ -294,7 +296,7 @@ struct Home: View {
         Button("Enter manually") { scan = false }
       } else {
         Text(
-          "Open Pocketdive in your Mac menu bar and scan its QR. For a private Wi-Fi or VPN connection, you can also scan or paste an R1 invitation."
+          "Open Pairhop in your Mac menu bar and scan its QR. For a private Wi-Fi or VPN connection, you can also scan or paste an R1 invitation."
         )
         .foregroundStyle(.secondary)
         if DataScannerViewController.isSupported {
@@ -396,7 +398,7 @@ struct Home: View {
         PocketdiveSky()
         LinearGradient(colors: [ink.opacity(0.55), .clear], startPoint: .leading, endPoint: .trailing)
         VStack(alignment: .leading, spacing: 5) {
-          Text("Pocketdive").font(.system(size: 27, weight: .bold, design: .rounded))
+          Text("Pairhop").font(.system(size: 27, weight: .bold, design: .rounded))
           Text("Skydive in your pocket.").font(.footnote.weight(.medium))
         }.foregroundStyle(.white).padding(18)
       }.aspectRatio(2, contentMode: .fit).clipShape(.rect(cornerRadius: 22))
@@ -474,7 +476,7 @@ struct Home: View {
       ZStack {
         Color.black
         if let frame = link.image {
-          RemoteCanvas(frame: frame).id(p.id)
+          RemoteCanvas(frame: frame, onTouch: link.touchControl.isGranted ? link.sendTouch : nil).id(p.id)
         } else {
           ProgressView().tint(.white)
         }
@@ -487,6 +489,9 @@ struct Home: View {
               .overlay(Circle().stroke(.white.opacity(0.28)))
           }.accessibilityLabel("Close")
           Spacer()
+          if link.touchControlAvailable {
+            TouchControlButton(mode: link.touchControl, toggle: link.toggleTouchControl)
+          }
           Button {
             Task { await link.toggle() }
           } label: {
@@ -506,7 +511,62 @@ struct Home: View {
   }
 }
 
-// The scroll view never posts pointer or keyboard events to the host.
+enum TouchControlMode: Equatable {
+  case viewOnly, requesting, granted
+  var isGranted: Bool { self == .granted }
+  var title: String {
+    switch self {
+    case .viewOnly: return "Control"
+    case .requesting: return "Cancel request"
+    case .granted: return "Stop control"
+    }
+  }
+}
+
+struct TouchControlButton: View {
+  let mode: TouchControlMode
+  let toggle: () -> Void
+  var body: some View {
+    Button(action: toggle) {
+      Label(mode.title, systemImage: mode.isGranted ? "hand.tap.fill" : "hand.tap")
+        .font(.system(size: 14, weight: .semibold)).foregroundStyle(.white)
+        .padding(.horizontal, 12).frame(minHeight: 44)
+        .background(mode.isGranted ? Color.blue : Color(white: 0.14), in: Capsule())
+    }
+    .accessibilityHint(mode == .requesting ? "Approve the request on your Mac" :
+      mode == .viewOnly ? "Request permission on the Mac to click, drag and scroll" : "")
+  }
+}
+
+struct TouchPoint {
+  let x: Int
+  let y: Int
+
+  init?(_ position: CGPoint, within bounds: CGRect) {
+    guard bounds.width > 0, bounds.height > 0, position.x.isFinite, position.y.isFinite,
+      position.x >= bounds.minX, position.x <= bounds.maxX,
+      position.y >= bounds.minY, position.y <= bounds.maxY
+    else { return nil }
+    x = Int(((position.x - bounds.minX) / bounds.width * 10_000).rounded())
+    y = Int(((position.y - bounds.minY) / bounds.height * 10_000).rounded())
+  }
+}
+
+enum TouchAction {
+  case tap(TouchPoint)
+  case drag(TouchPoint, TouchPoint)
+  case scroll(TouchPoint, Int)
+
+  func command(display: Int) -> String {
+    switch self {
+    case .tap(let point): return "tap \(display) \(point.x) \(point.y)"
+    case .drag(let start, let end): return "drag \(display) \(start.x) \(start.y) \(end.x) \(end.y)"
+    case .scroll(let point, let lines): return "scroll \(display) \(point.x) \(point.y) \(lines)"
+    }
+  }
+}
+
+// Local navigation is the default. Touch input requires explicit control in this live session.
 struct RemoteCanvas: UIViewRepresentable {
   let frame: UIImage
   /// Changing this toggles between fit and a closer look, for a zoom button.
@@ -514,15 +574,18 @@ struct RemoteCanvas: UIViewRepresentable {
   /// The selected display. Switching displays returns to the fit view.
   var screen = 0
   var onDetail: ((Bool) -> Void)? = nil
+  var onTouch: ((TouchAction) -> Void)? = nil
   func makeUIView(context: Context) -> DesktopScroll {
     let view = DesktopScroll()
     view.zoomTick = zoomTick
     view.screen = screen
     view.onDetail = onDetail
+    view.setTouchHandler(onTouch)
     return view
   }
   func updateUIView(_ view: DesktopScroll, context: Context) {
     view.onDetail = onDetail
+    view.setTouchHandler(onTouch)
     if view.screen != screen {
       view.screen = screen
       view.refit()
@@ -542,6 +605,11 @@ final class DesktopScroll: UIScrollView, UIScrollViewDelegate {
   var onDetail: ((Bool) -> Void)?
   private var sentDetail: Bool?
   var screen = 0
+  private var touchHandler: ((TouchAction) -> Void)?
+  private lazy var zoomTap = UITapGestureRecognizer(target: self, action: #selector(fitOrFill(_:)))
+  private lazy var controlTap = UITapGestureRecognizer(target: self, action: #selector(remoteTap(_:)))
+  private lazy var controlDrag = UIPanGestureRecognizer(target: self, action: #selector(remoteDrag(_:)))
+  private lazy var controlScroll = UIPanGestureRecognizer(target: self, action: #selector(remoteScroll(_:)))
   override init(frame: CGRect) {
     super.init(frame: frame)
     delegate = self
@@ -553,11 +621,54 @@ final class DesktopScroll: UIScrollView, UIScrollViewDelegate {
     minimumZoomScale = 1
     picture.contentMode = .scaleAspectFit
     addSubview(picture)
-    let tap = UITapGestureRecognizer(target: self, action: #selector(fitOrFill(_:)))
-    tap.numberOfTapsRequired = 2
-    addGestureRecognizer(tap)
+    zoomTap.numberOfTapsRequired = 2
+    controlDrag.maximumNumberOfTouches = 1
+    controlScroll.minimumNumberOfTouches = 2
+    controlScroll.maximumNumberOfTouches = 2
+    addGestureRecognizer(zoomTap)
+    for recognizer in [controlTap, controlDrag, controlScroll] as [UIGestureRecognizer] {
+      recognizer.isEnabled = false
+      addGestureRecognizer(recognizer)
+    }
   }
   required init?(coder: NSCoder) { fatalError() }
+  func setTouchHandler(_ handler: ((TouchAction) -> Void)?) {
+    let changed = (touchHandler != nil) != (handler != nil)
+    touchHandler = handler
+    guard changed else { return }
+    let enabled = handler != nil
+    zoomTap.isEnabled = !enabled
+    panGestureRecognizer.isEnabled = !enabled
+    pinchGestureRecognizer?.isEnabled = !enabled
+    controlTap.isEnabled = enabled
+    controlDrag.isEnabled = enabled
+    controlScroll.isEnabled = enabled
+  }
+
+  @objc private func remoteTap(_ recognizer: UITapGestureRecognizer) {
+    guard recognizer.state == .ended, picture.image != nil,
+      let point = TouchPoint(recognizer.location(in: picture), within: picture.bounds)
+    else { return }
+    touchHandler?(.tap(point))
+  }
+
+  @objc private func remoteDrag(_ recognizer: UIPanGestureRecognizer) {
+    guard recognizer.state == .ended, picture.image != nil else { return }
+    let end = recognizer.location(in: picture)
+    let delta = recognizer.translation(in: picture)
+    guard let a = TouchPoint(CGPoint(x: end.x - delta.x, y: end.y - delta.y), within: picture.bounds),
+      let b = TouchPoint(end, within: picture.bounds) else { return }
+    touchHandler?(.drag(a, b))
+  }
+
+  @objc private func remoteScroll(_ recognizer: UIPanGestureRecognizer) {
+    guard recognizer.state == .ended, picture.image != nil,
+      let point = TouchPoint(recognizer.location(in: picture), within: picture.bounds)
+    else { return }
+    let lines = Int((recognizer.translation(in: self).y / 24).rounded())
+    if lines != 0 { touchHandler?(.scroll(point, min(10, max(-10, lines)))) }
+  }
+
   func display(_ image: UIImage) {
     picture.image = image
     let aspect = image.size.width / image.size.height

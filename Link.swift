@@ -323,6 +323,8 @@ final class Voice {
   @Published var image: UIImage?
   @Published var alert = ""
   @Published var speaking = false
+  @Published private(set) var touchControlAvailable = false
+  @Published private(set) var touchControl = TouchControlMode.viewOnly
   private var task: URLSessionWebSocketTask?
   private var session: URLSession?
   private var voice: Voice?
@@ -380,6 +382,7 @@ final class Voice {
             last = Date()
             send(.frame)
           case .string(let message):
+            if handleTouchStatus(message) { continue }
             if message.hasPrefix("Audio") { mute() }
             if message.hasPrefix("Screen") { close() }
             alert = message
@@ -395,14 +398,48 @@ final class Voice {
       }
     }
   }
-  private enum Request:String {case frame, mic, mute}
-  private func send(_ op: Request) {
+  private enum Request:String {case frame, mic, mute, pairhop}
+  private func send(_ op: Request, text: String? = nil) {
     guard let t = task else { return }
-    let obj = ["op":op.rawValue]
+    var obj: [String: Any] = ["op": op.rawValue]
+    if op == .frame { obj["pairhop"] = 1 }
+    if let text { obj["text"] = text }
     guard let d = try? JSONSerialization.data(withJSONObject: obj) else { return }
     t.send(.string(String(decoding: d, as: UTF8.self))) { _ in }
   }
+  private func handleTouchStatus(_ message: String) -> Bool {
+    switch message {
+    case "PH1:ready":
+      touchControlAvailable = true
+    case "PH1:control:on":
+      if touchControlAvailable && touchControl == .requesting { touchControl = .granted }
+      else if touchControlAvailable && touchControl == .viewOnly { send(.pairhop, text: "release control") }
+    case "PH1:control:off": touchControl = .viewOnly
+    default: return false
+    }
+    return true
+  }
+  func toggleTouchControl() {
+    guard touchControlAvailable, image != nil, task != nil else { return }
+    if touchControl == .viewOnly {
+      touchControl = .requesting
+      send(.pairhop, text: "request control")
+    } else {
+      stopTouchControl()
+    }
+  }
+  func stopTouchControl() {
+    guard touchControl != .viewOnly else { return }
+    touchControl = .viewOnly
+    send(.pairhop, text: "release control")
+  }
+  func sendTouch(_ action: TouchAction) {
+    guard touchControl.isGranted, image != nil, task != nil else { return }
+    send(.pairhop, text: action.command(display: 0))
+  }
   func close() {
+    stopTouchControl()
+    touchControlAvailable = false
     mute()
     timeout?.cancel()
     timeout = nil

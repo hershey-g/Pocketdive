@@ -35,6 +35,8 @@ final class MenuViewer: NSObject, ObservableObject, WKNavigationDelegate {
   @Published private(set) var webView: WKWebView?
   @Published private(set) var capabilities = MenuCapabilities()
   @Published private(set) var display = 0
+  @Published private(set) var touchControlAvailable = false
+  @Published private(set) var touchControl = TouchControlMode.viewOnly
   @Published private(set) var talking = false
   @Published private(set) var talk = TalkState.off {
     didSet {
@@ -717,6 +719,15 @@ final class MenuViewer: NSObject, ObservableObject, WKNavigationDelegate {
       else { return fail(failureText(.unverified)) }
       capabilities = offered
       if display >= offered.count { display = 0 }
+    case ("touch", .approved):
+      switch value {
+      case "ready": touchControlAvailable = true
+      case "on" where touchControl == .requesting: touchControl = .granted
+      case "on" where touchControl == .viewOnly:
+        webView?.evaluateJavaScript("touchMode(false)", completionHandler: nil)
+      case "off": touchControl = .viewOnly
+      default: break
+      }
     case ("muted", .approved):
       if talking { stopTalking(verify: false, notice: nil) }
     case ("level", .approved):
@@ -807,6 +818,8 @@ final class MenuViewer: NSObject, ObservableObject, WKNavigationDelegate {
       menuTrace("stopAttempt leaving=\(leaving)")
     #endif
     // A new connection or a stop cancels any pending Replace: it can no longer be confirmed.
+    stopTouchControl()
+    touchControlAvailable = false
     connectionGeneration += 1
     pendingTrust = nil
     pageLoaded = false
@@ -835,6 +848,30 @@ final class MenuViewer: NSObject, ObservableObject, WKNavigationDelegate {
     }
   }
 
+  // MARK: Touch control
+
+  func toggleTouchControl() {
+    guard active, case .approved = phase, image != nil, touchControlAvailable else { return }
+    if touchControl == .viewOnly {
+      touchControl = .requesting
+      webView?.evaluateJavaScript("touchMode(true)", completionHandler: nil)
+    } else {
+      stopTouchControl()
+    }
+  }
+
+  func stopTouchControl() {
+    guard touchControl != .viewOnly else { return }
+    touchControl = .viewOnly
+    webView?.evaluateJavaScript("touchMode(false)", completionHandler: nil)
+  }
+
+  func sendTouch(_ action: TouchAction) {
+    guard active, case .approved = phase, image != nil, touchControl.isGranted else { return }
+    webView?.callAsyncJavaScript("touchCommand(command)", arguments: ["command": action.command(display: display)],
+      in: nil, in: .page, completionHandler: nil)
+  }
+
   // MARK: Display picker
 
   func setScreenDetail(_ enabled: Bool) {
@@ -845,6 +882,7 @@ final class MenuViewer: NSObject, ObservableObject, WKNavigationDelegate {
 
   func selectDisplay(_ index: Int) {
     guard case .approved = phase, index != display, (0..<capabilities.count).contains(index) else { return }
+    stopTouchControl()
     display = index
     webView?.callAsyncJavaScript(
       "selectDisplay(index)", arguments: ["index": index], in: nil, in: .page, completionHandler: nil)
@@ -858,7 +896,7 @@ final class MenuViewer: NSObject, ObservableObject, WKNavigationDelegate {
     let allowed = await AVAudioApplication.requestRecordPermission()
     guard case .approved = phase, active, !talking, voice == nil, let view = webView else { return }
     guard allowed else {
-      talk = .notice("Allow microphone access for Pocketdive in iPhone Settings.")
+      talk = .notice("Allow microphone access for Pairhop in iPhone Settings.")
       return
     }
     turn = capabilities.meter ? String(UInt32.random(in: 1...UInt32.max)) : ""
@@ -1087,7 +1125,7 @@ struct MenuScreen: View {
     .sheet(item: $sheet) { which in
       NavigationStack {
         ScrollView { which == .help ? AnyView(helpText) : AnyView(voiceText) }
-          .navigationTitle(which == .help ? "Using Pocketdive" : "Set up voice on Mac")
+          .navigationTitle(which == .help ? "Using Pairhop" : "Set up voice on Mac")
           .navigationBarTitleDisplayMode(.inline)
           .toolbar { ToolbarItem(placement: .confirmationAction) { Button("Done") { sheet = nil } } }
       }.presentationDetents([.medium, .large])
@@ -1144,7 +1182,7 @@ struct MenuScreen: View {
     } message: {
       Text(MenuTrust.replaceMessage)
     }
-    .alert("Pocketdive", isPresented: Binding(
+    .alert("Pairhop", isPresented: Binding(
       get: { viewer.trustNotice != nil }, set: { if !$0 { viewer.trustNotice = nil } })
     ) {
       Button("OK") { viewer.trustNotice = nil }
@@ -1162,7 +1200,8 @@ struct MenuScreen: View {
       ZStack(alignment: .bottomTrailing) {
         Color.black
         RemoteCanvas(
-          frame: frame, zoomTick: zoomTick, screen: viewer.display, onDetail: viewer.setScreenDetail)
+          frame: frame, zoomTick: zoomTick, screen: viewer.display, onDetail: viewer.setScreenDetail,
+          onTouch: viewer.touchControl.isGranted ? viewer.sendTouch : nil)
           .accessibilityLabel("Shared Mac screen")
         HStack(spacing: 10) {
           overlayButton("plus.magnifyingglass", "Zoom") { zoomTick += 1 }
@@ -1227,6 +1266,12 @@ struct MenuScreen: View {
           Label("Set up voice on Mac", systemImage: "questionmark.circle")
             .font(.system(size: 15, weight: .medium))
         }
+      }
+      if viewer.touchControlAvailable {
+        if viewer.touchControl == .requesting {
+          Text("Approve control on your Mac").font(.footnote).foregroundStyle(.secondary)
+        }
+        TouchControlButton(mode: viewer.touchControl, toggle: viewer.toggleTouchControl)
       }
       HStack(spacing: 12) {
         micBar
@@ -1310,7 +1355,8 @@ struct MenuScreen: View {
       let h = min(proxy.size.width, proxy.size.height)
       ZStack {
         Color.black
-        RemoteCanvas(frame: frame, screen: viewer.display, onDetail: viewer.setScreenDetail)
+        RemoteCanvas(frame: frame, screen: viewer.display, onDetail: viewer.setScreenDetail,
+          onTouch: viewer.touchControl.isGranted ? viewer.sendTouch : nil)
           .accessibilityLabel("Shared Mac screen")
         VStack(spacing: 10) {
           Spacer()
@@ -1328,6 +1374,9 @@ struct MenuScreen: View {
               .accessibilityLabel("Exit fullscreen")
             if viewer.capabilities.count > 1 { displayPicker }
             Spacer()
+            if viewer.touchControlAvailable {
+              TouchControlButton(mode: viewer.touchControl, toggle: viewer.toggleTouchControl)
+            }
             round(46) {
               Image(systemName: viewer.cameraOn ? "camera.fill" : "camera")
                 .font(.system(size: 18, weight: .semibold))
