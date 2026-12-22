@@ -71,6 +71,20 @@ func TestSession(t *testing.T) {
 		t.Fatal("out of bounds accepted")
 	}
 }
+func TestSecondDisplaySharingRequiresHostConsent(t *testing.T) {
+	host := Host{}
+	if host.wantsDisplayPair("pair") {
+		t.Fatal("a paired device can request the second display without host consent")
+	}
+	host.secondDisplay = true
+	if host.wantsDisplayPair("pair") != (runtime.GOOS == "darwin") {
+		t.Fatal("second display sharing must require consent and a Mac host")
+	}
+	if host.wantsDisplayPair("") {
+		t.Fatal("ordinary frame requests must still show the main display after host consent")
+	}
+}
+
 func TestFramePairOptIn(t *testing.T) {
 	token := strings.Repeat("t", 43)
 	server := httptest.NewServer(&Host{demo: true, token: token})

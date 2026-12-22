@@ -49,9 +49,10 @@ type Event struct {
 	Text string
 }
 type Host struct {
-	token string
-	demo  bool
-	busy  atomic.Bool
+	token         string
+	demo          bool
+	secondDisplay bool
+	busy          atomic.Bool
 }
 
 var panel bool
@@ -105,6 +106,7 @@ func main() {
 	pair := flag.Bool("pair", false, "Show the private pairing QR code")
 	reset := flag.Bool("reset", false, "Replace identity and revoke all phones")
 	demo := flag.Bool("demo", false, "Loopback simulator with synthetic frames and no desktop permissions")
+	secondDisplay := flag.Bool("second-display", false, "Allow any paired device to request the first extended display")
 	flag.BoolVar(&panel, "panel", false, "Private menu bar pipe")
 	webVoice := flag.Bool("web-voice", false, "A single approved browser audio session on loopback")
 	syncVoice := flag.Bool("sync-voice", false, "Confirm Skydive microphone state through the Mac app")
@@ -162,6 +164,9 @@ func main() {
 			check(e)
 			fmt.Print(q.ToSmallString(true))
 			fmt.Println("Private invitation. Anyone with this code can view the display and send voice until reset.")
+			if *secondDisplay && runtime.GOOS == "darwin" {
+				fmt.Println("Second display sharing is on for any paired device.")
+			}
 		}
 		if panel {
 			emit("ready", invite)
@@ -170,9 +175,13 @@ func main() {
 		}
 	}
 	log.Println("Pocketdive on", addr, "· Ctrl+C to stop")
-	srv := http.Server{Handler: &Host{token: id.Token, demo: *demo}, ReadHeaderTimeout: 5 * time.Second, IdleTimeout: 10 * time.Second, MaxHeaderBytes: 8192}
+	srv := http.Server{Handler: &Host{token: id.Token, demo: *demo, secondDisplay: *secondDisplay}, ReadHeaderTimeout: 5 * time.Second, IdleTimeout: 10 * time.Second, MaxHeaderBytes: 8192}
 	check(srv.Serve(ln))
 }
+func (h *Host) wantsDisplayPair(text string) bool {
+	return text == "pair" && runtime.GOOS == "darwin" && (h.demo || h.secondDisplay)
+}
+
 func (h *Host) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	if r.URL.Path != "/session" || r.Header.Get("Origin") != "" || len(h.token) != 43 || subtle.ConstantTimeCompare([]byte(r.Header.Get("Authorization")), []byte("Bearer "+h.token)) != 1 {
 		http.Error(w, "Unauthorized", 401)
@@ -313,7 +322,7 @@ func (h *Host) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		switch v.Op {
 		case "frame":
 			select {
-			case frames <- v.Text == "pair" && runtime.GOOS == "darwin":
+			case frames <- h.wantsDisplayPair(v.Text):
 			default:
 			}
 		case "mic":
