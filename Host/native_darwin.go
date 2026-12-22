@@ -7,6 +7,7 @@ package main
 #cgo LDFLAGS: -framework Foundation -framework ApplicationServices -framework ScreenCaptureKit -framework AudioToolbox -framework CoreAudio -framework ImageIO
 #include <stdlib.h>
 void *grab(int *, unsigned int, int, int);
+void *grabPair(int *);
 int cableAvailableNative(void);
 int audio(void*,int);
 void silence(void);
@@ -29,6 +30,15 @@ func captureDisplay(id uint32, detail bool) []byte {
 func grabDisplay(id uint32, detail C.int) []byte {
 	var n C.int
 	p := C.grab(&n, C.uint(id), detail, maxDisplayJPEG)
+	if p == nil {
+		return nil
+	}
+	defer C.free(p)
+	return C.GoBytes(p, n)
+}
+func capturePair() []byte {
+	var n C.int
+	p := C.grabPair(&n)
 	if p == nil {
 		return nil
 	}

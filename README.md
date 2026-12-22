@@ -46,6 +46,8 @@ The phone never sends clicks or keystrokes. There is no Mac audio return. If a d
 
 **Open at login** starts the Mac menu app when you sign in. In **Advanced**, leave both voice switches on for hands-free setup. **Use iPhone as Mac mic** switches the Mac’s input while you talk and switches it back after mute is confirmed. **Sync Skydive’s mic** starts and stops listening in Skydive when you unmute and mute on your phone.
 
+For Pairhop XR or the private iPhone app, open **Settings → Advanced → Use Pairhop XR or the iPhone app**, turn on **Sharing**, then choose **Pair a device**. To let any paired device request the main display and the first extended display together, turn on **Share a second display** before turning on **Sharing**. The R1 invitation is reusable. Keep it private.
+
 ## Leave home with an active session
 
 Pair before leaving. With Mac 0.5, an approved session has no fixed time limit. Leave the Mac awake, unlocked and physically secure. Keep the same phone tab. If you switch apps, lock your phone or lose service, return to that tab. Pocketdive reconnects automatically and returns to the selected display when available. You can refresh the phone page if your browser allows tab storage. Turn the mic or camera back on when you’re ready.

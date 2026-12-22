@@ -2,9 +2,11 @@
 
 ## Why the original worked best on the same Wi-Fi
 
-The native iPhone app connects to a private IPv4 address from its saved R1 invitation. The Mac menu app starts a Go helper that listens for a pinned TLS WebSocket on TCP 49721. The phone needs a route to that address. Trusted Wi-Fi often provides one. A VPN can also work, while guest Wi-Fi with client isolation can fail.
+Private viewers connect to a private IPv4 address from their saved R1 invitation. The Mac menu app starts a Go helper that listens for a pinned TLS WebSocket on TCP 49721. The viewer needs a route to that address. Trusted Wi-Fi often provides one. A VPN can also work, while guest Wi-Fi with client isolation can fail.
 
 The native endpoint rejects browser origins and requires a bearer header and an app-pinned certificate. Keep it private. Do not port-forward the host.
+
+The main display is shared by default. When the Mac user enables **Share a second display** before starting **Sharing**, any holder of a valid R1 invitation can request a single JPEG with the main display and first extended display side by side. The option starts off when the Mac app launches and applies to new and existing invitations for that sharing session. Viewers that use the original frame request still receive the main display.
 
 ## The default path
 
@@ -47,12 +49,12 @@ The six digits (shown on the Mac and entered on the iPhone, or in the legacy flo
 
 ## What each path supports
 
-| | Menu QR → phone browser | Desktop website → phone browser | Private iPhone app |
+| | Menu QR → phone browser | Desktop website → phone browser | Private R1 viewer |
 | --- | --- | --- | --- |
 | Mac side | Menu app with bundled helper | Desktop Chrome tab, optional local voice connection | Menu app with private sharing |
-| Pairing | Single-use QR and six digits entered on the Mac | Five-minute QR and six digits entered in the desktop browser | Reusable R1 invitation, certificate pin and device Keychain |
+| Pairing | Single-use QR and six digits entered on the Mac | Five-minute QR and six digits entered in the desktop browser | Reusable R1 invitation, certificate pin and secure device storage |
 | Network | WebRTC with STUN and Cloudflare TURN for enrolled Macs | WebRTC with ICE and STUN | Routable private IPv4 |
-| Displays | All active at pairing, one streamed at a time | Multiple display, tab or window tracks, each approved in Chrome | Primary display |
+| Displays | All active at pairing, one streamed at a time | Multiple display, tab or window tracks, each approved in Chrome | Main display by default, main plus first extended display with Mac opt-in |
 | Camera | Floating Mac panel, on demand | Visible Mac video or picture-in-picture | QR scanner only |
 | Microphone | Phone audio directly to the helper | Browser audio track to the local voice bridge or manual output | PCM over pinned WebSocket |
 
