@@ -90,7 +90,7 @@ class DemoCheck : Instrumentation() {
                 listing.branding()
             }
             waitFor(activity, "Pair a computer", true)
-            waitFor(activity, "Scan QR code")
+            waitFor(activity, "Paste R1 invitation")
             runOnMainSync { listing.screen("pair") }
             waitFor(activity, "Cancel", true)
             waitFor(activity, "Try a sample desktop", true)

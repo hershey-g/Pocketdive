@@ -75,7 +75,7 @@ internal class Listing(private val activity: Activity) {
         paint.color = Color.rgb(105, 231, 200)
         paint.textSize = 29f
         canvas.drawText("Your desktop, up close.", 79f, 334f, paint)
-        canvas.drawBitmap(sampleDesktop(), null, Rect(464, 100, 944, 400), paint)
+        canvas.drawBitmap(sampleDesktop(both = false), null, Rect(464, 100, 944, 400), paint)
         save(banner, "feature")
     }
 }
