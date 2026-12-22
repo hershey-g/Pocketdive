@@ -29,10 +29,14 @@ try:
                 input=code)
             result = run("shell", "am", "instrument", "-w",
                          "app.pocketdive.test/app.pocketdive.DemoCheck",
-                         stdout=subprocess.PIPE, timeout=100)
-            print(result.stdout.decode())
-            if b"PASS:" not in result.stdout:
+                         stdout=subprocess.PIPE, text=True, timeout=100)
+            print(result.stdout)
+            lines = result.stdout.splitlines()
+            if "INSTRUMENTATION_CODE: -1" not in lines:
                 raise SystemExit("Android demo check failed")
+            if not any(line.endswith("PASS: display JPEGs Both 1616x500, Main 800x500, Both 1616x500")
+                       for line in lines):
+                raise SystemExit("Android demo did not verify the display mode changes")
         finally:
             host.terminate()
             host.wait()
