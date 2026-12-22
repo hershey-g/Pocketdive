@@ -42,6 +42,10 @@ struct Monitor: View {
 }
 struct Home: View {
   @StateObject var link = Link()
+  @StateObject private var lens = MetaLens()
+  @State private var framing = PrivateFraming()
+  @State private var snapshotAt: Date?
+  @State private var zoomTick = 0
   @State private var menu: MenuViewer?
   @State private var cameraHelp = false
   @State var pair = false
@@ -77,21 +81,37 @@ struct Home: View {
         let plan = MenuPairingLifecycle.plan(scene: scene, pairing: menu?.pairingPhase ?? .idle)
         privacy = plan.coverScreen
         if plan.stopCapture {
+          link.mute()
           link.stopTouchControl()
           menu?.stopTouchControl()
-          link.mute()
           menu?.stopTalking()
           menu?.endCamera(notice: nil, tellMac: true)
         }
         // A pairing waiting for its code stays connected (the viewer holds a background task).
         if plan.holdBackgroundTask { menu?.noteAway() }
-        if plan.closeLink { link.close() }
+        if plan.closeLink {
+          link.close()
+          stopLens()
+        }
         if plan.suspendViewer { menu?.suspend() }
         if phase == .active {
           refreshTrusted()
           restoreMenu()
           menu?.resume()
         }
+      }
+      .onOpenURL { lens.handleURL($0) }
+      .onChange(of: lens.active) {
+        link.mute()
+        link.metaActive = lens.active
+        if !lens.active { snapshotAt = nil }
+      }
+      .onChange(of: lens.status) {
+        if lens.status == "Snapshot expired" { snapshotAt = nil }
+      }
+      .onChange(of: link.display) { clearSnapshot() }
+      .onReceive(NotificationCenter.default.publisher(for: AVAudioSession.routeChangeNotification)) { _ in
+        link.routeChanged()
       }
       .onReceive(NotificationCenter.default.publisher(for: AVAudioSession.interruptionNotification))
     { _ in
@@ -135,6 +155,7 @@ struct Home: View {
         Text("Your iPhone will need a fresh QR and code to pair with it again.")
       }
       .task {
+        link.onConnectionLoss = { [weak lens] in lens?.stop() }
         refreshTrusted()
         if phase == .active {
           restoreMenu()
@@ -235,6 +256,7 @@ struct Home: View {
       connecting = false
       switch result {
       case .found(let invite):
+        stopLens()
         link.close()
         closeMenu()
         pair = false
@@ -269,6 +291,7 @@ struct Home: View {
   }
 
   private func connectMenu(_ invite: MenuInvite) {
+    stopLens()
     link.close()
     closeMenu()
     pair = false
@@ -463,51 +486,171 @@ struct Home: View {
           }
         }.padding(.top, 12)
       }
+      if !link.list.isEmpty || lens.active {
+        HStack {
+          Button(lens.active ? "Disconnect glasses" : "Connect glasses") {
+            if lens.active { stopLens() } else { lens.connect() }
+          }.font(.subheadline.weight(.semibold)).foregroundStyle(ocean).frame(minHeight: 44)
+          if !lens.status.isEmpty {
+            Text(lens.status).font(.footnote).foregroundStyle(.secondary)
+          }
+        }
+      }
       Label("Private network · iPhone app", systemImage: "lock.fill").font(.footnote).foregroundStyle(
         .secondary
       ).frame(maxWidth: .infinity).padding()
     }.padding(.horizontal, 20).padding(.top, 10)
   }
+  private func clearSnapshot() {
+    guard snapshotAt != nil else { return }
+    snapshotAt = nil
+    lens.clear()
+  }
+
+  private func stopLens() {
+    snapshotAt = nil
+    link.metaActive = false
+    lens.stop()
+  }
+
   func session(_ p: Peer) -> some View {
-    GeometryReader { proxy in
-      let vertical = proxy.size.height > proxy.size.width
-      let w = max(proxy.size.width, proxy.size.height)
-      let h = min(proxy.size.width, proxy.size.height)
+    let key = PrivateFraming.Key(peer: p.id, display: link.display)
+    return VStack(spacing: 8) {
+      HStack {
+        Text(p.name).font(.headline).lineLimit(1)
+        Spacer()
+        Button("Disconnect") {
+          stopLens()
+          link.close()
+        }.foregroundStyle(ocean).frame(minHeight: 44)
+      }
+      if link.displayCount == 2 {
+        HStack(spacing: 8) {
+          ForEach(PrivateDisplay.allCases) { display in
+            Button(display.label) {
+              link.selectDisplay(display)
+            }
+            .frame(maxWidth: .infinity, minHeight: 44)
+            .background(link.display == display ? ocean.opacity(0.30) : panel, in: .capsule)
+            .accessibilityAddTraits(link.display == display ? .isSelected : [])
+          }
+        }
+      }
       ZStack {
         Color.black
         if let frame = link.image {
-          RemoteCanvas(frame: frame, onTouch: link.touchControl.isGranted ? link.sendTouch : nil).id(p.id)
+          RemoteCanvas(
+            frame: frame, zoomTick: zoomTick, onDetail: link.setDetail,
+            onTouch: link.touchControl.isGranted ? link.sendTouch : nil,
+            framing: framing, framingKey: key
+          ).id(key)
         } else {
-          ProgressView().tint(.white)
-        }
-        HStack {
-          Button {
-            link.close()
-          } label: {
-            Image(systemName: "xmark").font(.system(size: 18, weight: .semibold))
-              .frame(width: 46, height: 46).background(.black.opacity(0.66), in: Circle())
-              .overlay(Circle().stroke(.white.opacity(0.28)))
-          }.accessibilityLabel("Close")
-          Spacer()
-          if link.touchControlAvailable {
-            TouchControlButton(mode: link.touchControl, toggle: link.toggleTouchControl)
+          VStack(spacing: 8) {
+            ProgressView().tint(.white)
+            Text(link.status.isEmpty ? "Loading display" : link.status)
+              .font(.footnote).foregroundStyle(.secondary)
           }
-          Button {
-            Task { await link.toggle() }
+        }
+      }.clipShape(.rect(cornerRadius: 12))
+      HStack {
+        Button {
+          Task { await link.toggle() }
+        } label: {
+          Label(link.speaking ? "Mute" : lens.active ? "Use Bluetooth mic" : "Unmute",
+                systemImage: link.speaking ? "mic.fill" : "mic.slash.fill")
+            .foregroundStyle(link.speaking ? .mint : .white)
+        }
+        .keyboardShortcut(.space, modifiers: [.control, .option])
+        .disabled(link.image == nil).frame(minHeight: 44)
+        Spacer()
+        Button {
+          zoomTick += 1
+        } label: {
+          Label("Zoom", systemImage: "plus.magnifyingglass")
+        }.disabled(link.image == nil || link.touchControl.isGranted).frame(minHeight: 44)
+        if link.displayRequests.ready || link.touchControlAvailable {
+          Menu {
+            if link.touchControlAvailable {
+              Button(link.touchControl.title) { link.toggleTouchControl() }
+            }
+            ForEach(PrivateDisplayRequests.Kind.allCases, id: \.self) { kind in
+              Button(kind.label) { link.requestDisplay(kind) }
+                .disabled(link.displayRequests.pending != nil || link.touchControl != .viewOnly)
+            }
           } label: {
-            Image(systemName: link.speaking ? "mic.fill" : "mic.slash.fill")
-              .font(.system(size: 22, weight: .semibold))
-              .foregroundStyle(link.speaking ? ink : Color.white)
-              .frame(width: 56, height: 56)
-              .background(link.speaking ? Color.mint : Color.black.opacity(0.72), in: Circle())
-              .overlay(Circle().stroke(link.speaking ? Color.mint : .white.opacity(0.42)))
-          }.accessibilityLabel(link.speaking ? "Mute" : "Unmute")
-            .keyboardShortcut(.space, modifiers: [.control, .option]).disabled(link.image == nil)
-        }.padding(.horizontal, 28).padding(.bottom, 32).frame(
-          maxHeight: .infinity, alignment: .bottom)
-      }.frame(width: w, height: h).rotationEffect(.degrees(vertical ? 90 : 0))
-        .position(x: proxy.size.width / 2, y: proxy.size.height / 2)
-    }.ignoresSafeArea().statusBarHidden().persistentSystemOverlays(.hidden)
+            Label("Viewer options", systemImage: "ellipsis.circle").labelStyle(.iconOnly)
+              .frame(width: 44, height: 44)
+          }
+        }
+      }
+      if link.touchControl != .viewOnly {
+        TouchControlButton(mode: link.touchControl, toggle: link.toggleTouchControl)
+      }
+      if !link.inputRoute.isEmpty {
+        Text("Mic: " + link.inputRoute).font(.footnote).foregroundStyle(.secondary)
+      }
+      if !link.displayRequests.notice.isEmpty {
+        Text(link.displayRequests.notice).font(.footnote).foregroundStyle(.secondary)
+      }
+      HStack {
+        if lens.active {
+          Button(snapshotAt == nil ? "Show on glasses" : "Refresh snapshot") {
+            guard link.image != nil, let image = framing.crop(for: key), lens.show(image) else { return }
+            snapshotAt = .now
+          }
+          .disabled(link.image == nil || link.display == .both)
+          Spacer()
+          Button("Disconnect glasses") { stopLens() }
+        } else {
+          Button("Connect glasses") { lens.connect() }
+          Spacer()
+        }
+      }.font(.subheadline.weight(.semibold)).foregroundStyle(ocean).frame(minHeight: 44)
+      if lens.active && link.display == .both {
+        Text("Choose Main or Second to show it on glasses.")
+          .font(.footnote).foregroundStyle(.secondary)
+      } else if let snapshotAt {
+        TimelineView(.periodic(from: snapshotAt, by: 1)) { context in
+          let age = max(0, Int(context.date.timeIntervalSince(snapshotAt)))
+          Text(age >= 15 ? "Snapshot requested \(age)s ago · Stale" : "Snapshot requested \(age)s ago")
+            .font(.footnote).foregroundStyle(age >= 15 ? .orange : .secondary)
+        }
+      }
+      if !lens.status.isEmpty {
+        Text(lens.status).font(.footnote).foregroundStyle(.secondary)
+      }
+    }
+    .padding(.horizontal, 16).frame(maxWidth: 900).padding(.bottom, 8)
+  }
+}
+
+@MainActor final class PrivateFraming {
+  struct Key: Hashable {
+    let peer: Data
+    let display: PrivateDisplay
+  }
+
+  struct Position {
+    let zoom: CGFloat
+    let center: CGPoint
+  }
+
+  var positions: [Key: Position] = [:]
+  weak var canvas: DesktopScroll?
+  func crop(for key: Key) -> UIImage? {
+    guard let canvas, canvas.framingKey == key,
+      let source = canvas.picture.image?.cgImage else { return nil }
+    let picture = canvas.picture
+    let rect = canvas.convert(canvas.bounds, to: picture).intersection(picture.bounds)
+    guard !rect.isNull, picture.bounds.width > 0, picture.bounds.height > 0 else { return nil }
+    let width = CGFloat(source.width)
+    let height = CGFloat(source.height)
+    let pixels = CGRect(
+      x: rect.minX / picture.bounds.width * width, y: rect.minY / picture.bounds.height * height,
+      width: rect.width / picture.bounds.width * width, height: rect.height / picture.bounds.height * height
+    ).integral
+    guard let crop = source.cropping(to: pixels) else { return nil }
+    return UIImage(cgImage: crop)
   }
 }
 
@@ -575,12 +718,17 @@ struct RemoteCanvas: UIViewRepresentable {
   var screen = 0
   var onDetail: ((Bool) -> Void)? = nil
   var onTouch: ((TouchAction) -> Void)? = nil
+  var framing: PrivateFraming? = nil
+  var framingKey: PrivateFraming.Key? = nil
   func makeUIView(context: Context) -> DesktopScroll {
     let view = DesktopScroll()
     view.zoomTick = zoomTick
     view.screen = screen
     view.onDetail = onDetail
     view.setTouchHandler(onTouch)
+    framing?.canvas = view
+    view.framing = framing
+    view.framingKey = framingKey
     return view
   }
   func updateUIView(_ view: DesktopScroll, context: Context) {
@@ -605,6 +753,9 @@ final class DesktopScroll: UIScrollView, UIScrollViewDelegate {
   var onDetail: ((Bool) -> Void)?
   private var sentDetail: Bool?
   var screen = 0
+  weak var framing: PrivateFraming?
+  var framingKey: PrivateFraming.Key?
+  private var restoringFraming = false
   private var touchHandler: ((TouchAction) -> Void)?
   private lazy var zoomTap = UITapGestureRecognizer(target: self, action: #selector(fitOrFill(_:)))
   private lazy var controlTap = UITapGestureRecognizer(target: self, action: #selector(remoteTap(_:)))
@@ -686,6 +837,8 @@ final class DesktopScroll: UIScrollView, UIScrollViewDelegate {
     guard source.width > 0, source.height > 0, bounds.width > 0, bounds.height > 0,
       viewport != bounds.size
     else { return }
+    let previous = framingKey.flatMap { framing?.positions[$0] }
+    restoringFraming = true
     viewport = bounds.size
     setZoomScale(1, animated: false)
     let ratio = min(bounds.width / source.width, bounds.height / source.height)
@@ -694,13 +847,36 @@ final class DesktopScroll: UIScrollView, UIScrollViewDelegate {
     contentSize = picture.frame.size
     centerImage()
     contentOffset = CGPoint(x: -contentInset.left, y: -contentInset.top)
+    if let previous {
+      setZoomScale(previous.zoom, animated: false)
+      let center = picture.convert(
+        CGPoint(x: previous.center.x * picture.bounds.width, y: previous.center.y * picture.bounds.height),
+        to: self)
+      contentOffset = CGPoint(
+        x: min(max(center.x - bounds.width / 2, -contentInset.left), contentSize.width - bounds.width + contentInset.right),
+        y: min(max(center.y - bounds.height / 2, -contentInset.top), contentSize.height - bounds.height + contentInset.bottom))
+    }
+    restoringFraming = false
     reportDetail()
   }
   func viewForZooming(in scrollView: UIScrollView) -> UIView? { picture }
   func scrollViewDidZoom(_ scrollView: UIScrollView) {
     centerImage()
-    reportDetail()
+    rememberFraming()
+    if !restoringFraming { reportDetail() }
   }
+  func scrollViewDidScroll(_ scrollView: UIScrollView) {
+    rememberFraming()
+  }
+
+  private func rememberFraming() {
+    guard let framingKey, !restoringFraming, picture.bounds.width > 0, picture.bounds.height > 0 else { return }
+    let center = convert(CGPoint(x: bounds.midX, y: bounds.midY), to: picture)
+    framing?.positions[framingKey] = .init(
+      zoom: zoomScale,
+      center: CGPoint(x: center.x / picture.bounds.width, y: center.y / picture.bounds.height))
+  }
+
   private func reportDetail() {
     guard let onDetail, viewport != .zero else { return }
     let pixels = max(picture.frame.width, picture.frame.height) * traitCollection.displayScale

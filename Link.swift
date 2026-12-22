@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: GPL-3.0-only
 import AVFoundation
 import CryptoKit
+import ImageIO
 import LocalAuthentication
 import Network
 import SwiftUI
@@ -257,12 +258,10 @@ final class Pin: NSObject, URLSessionTaskDelegate, @unchecked Sendable {
 final class Voice {
   let engine = AVAudioEngine()
   let limit = DispatchSemaphore(value: 4)
-  func start(_ socket: URLSessionWebSocketTask) throws {
-    try start { data, done in socket.send(.data(data)) { _ in done() } }
-  }
+  private var installedTap = false
   // Delivers 24 kHz mono 16-bit PCM. With `frameBytes` the stream is cut into
   // fixed packets, as the menu helper requires 960-byte (20 ms) frames.
-  func start(frameBytes: Int? = nil, _ sink: @escaping (Data, @escaping () -> Void) -> Void) throws {
+  func start(frameBytes: Int? = nil, preferredInput: AVAudioSessionPortDescription? = nil, _ sink: @escaping (Data, @escaping () -> Void) -> Void) throws {
     let a = AVAudioSession.sharedInstance()
     // The iOS 18 SDK calls the same hands-free microphone option allowBluetooth.
     #if compiler(>=6.2)
@@ -271,6 +270,12 @@ final class Voice {
       try a.setCategory(.record, mode: .default, options: [.allowBluetooth])
     #endif
     try a.setActive(true)
+    if let preferredInput {
+      try a.setPreferredInput(preferredInput)
+      guard a.currentRoute.inputs.first?.uid == preferredInput.uid else {
+        throw CocoaError(.featureUnsupported)
+      }
+    }
     let source = engine.inputNode
     let f = source.outputFormat(forBus: 0)
     guard f.sampleRate > 0, f.channelCount > 0,
@@ -309,27 +314,126 @@ final class Voice {
         sink(frame) { gate.signal() }
       }
     }
+    installedTap = true
     try engine.start()
   }
   func stop() {
     engine.stop()
-    engine.inputNode.removeTap(onBus: 0)
+    if installedTap {
+      engine.inputNode.removeTap(onBus: 0)
+      installedTap = false
+    }
     try? AVAudioSession.sharedInstance().setActive(false, options: .notifyOthersOnDeactivation)
   }
 }
+enum PrivateDisplay: String, Identifiable, CaseIterable {
+  case main, second, both
+
+  var id: Self { self }
+  var label: String { rawValue.capitalized }
+  var request: String { self == .both ? "pair" : rawValue }
+}
+
+struct PrivateDisplayRequests {
+  enum Kind: String, CaseIterable {
+    case second, virtual
+
+    var label: String { self == .second ? "Ask for second display" : "Ask for virtual display" }
+    var name: String { self == .second ? "Second display" : "Virtual display" }
+  }
+
+  private(set) var ready = false
+  private(set) var pending: Kind?
+  private(set) var notice = ""
+
+  mutating func request(_ kind: Kind) -> Bool {
+    guard ready, pending == nil else { return false }
+    pending = kind
+    notice = "Waiting for approval on the Mac"
+    return true
+  }
+
+  mutating func accept(_ message: String) -> Bool {
+    if message == "PH1:ready" {
+      ready = true
+      return true
+    }
+    guard ready else { return false }
+    for kind in Kind.allCases {
+      let prefix = "PH1:" + kind.rawValue + ":"
+      guard message.hasPrefix(prefix) else { continue }
+      switch message.dropFirst(prefix.count) {
+      case "on": notice = kind.name + " approved"
+      case "off": notice = kind.name + " unavailable or declined"
+      default: return false
+      }
+      if pending == kind { pending = nil }
+      return true
+    }
+    return false
+  }
+}
+
+// Serialize audio submission and turn changes. A retiring tap cannot put PCM after mute.
+private final class PrivateAudioTurn: @unchecked Sendable {
+  private let lock = NSLock()
+  private var route: String?
+
+  func begin(route: String) {
+    lock.lock()
+    self.route = route
+    lock.unlock()
+  }
+
+  func submit(_ socket: URLSessionWebSocketTask, _ data: Data, done: @escaping () -> Void) {
+    lock.lock()
+    defer { lock.unlock() }
+    guard let route, AVAudioSession.sharedInstance().currentRoute.inputs.first?.uid == route else {
+      done()
+      return
+    }
+    socket.send(.data(data)) { _ in done() }
+  }
+
+  func stop() {
+    lock.lock()
+    route = nil
+    lock.unlock()
+  }
+}
+
 @MainActor final class Link: ObservableObject {
-  @Published var list: [Peer] = []
-  @Published var selected: Peer?
-  @Published var image: UIImage?
-  @Published var alert = ""
-  @Published var speaking = false
-  @Published private(set) var touchControlAvailable = false
+  @Published private(set) var list: [Peer] = []
+  @Published private(set) var selected: Peer?
+  @Published private(set) var image: UIImage?
+  @Published private(set) var display = PrivateDisplay.main
+  @Published private(set) var displayCount = 1
+  @Published private(set) var status = ""
+  @Published private(set) var speaking = false
+  @Published private(set) var inputRoute = ""
   @Published private(set) var touchControl = TouchControlMode.viewOnly
+  @Published private(set) var displayRequests = PrivateDisplayRequests()
+  @Published var alert = ""
+  var touchControlAvailable: Bool {
+    displayRequests.ready && image != nil && display != .both
+  }
+  var metaActive = false
+  var onConnectionLoss: (() -> Void)?
   private var task: URLSessionWebSocketTask?
   private var session: URLSession?
   private var voice: Voice?
+  private var turn: PrivateAudioTurn?
+  private var inputUID: String?
+  private var micRequest: UUID?
   private var timeout: Task<Void, Never>?
-  private var last = Date()
+  private var retry: Task<Void, Never>?
+  private var retries = 0
+  private var shownFrame = false
+  private var detailRequested = false
+  private var detailAllowed = true
+  private var requestedDetail = false
+  private var preferredDisplays: [Data: PrivateDisplay] = [:]
+
   init() {
     do { list = try Vault.read() } catch { alert = "Unlock the phone to read paired computers." }
   }
@@ -337,6 +441,7 @@ final class Voice {
     do {
       try Vault.save(peers)
       list = peers
+      preferredDisplays = preferredDisplays.filter { id, _ in peers.contains { $0.id == id } }
     } catch { alert = "Could not save to Keychain." }
   }
   func add(_ text: String) {
@@ -349,7 +454,21 @@ final class Voice {
   func connect(_ p: Peer) {
     close()
     selected = p
-    last = Date()
+    status = "Connecting"
+    open(p)
+  }
+  func selectDisplay(_ next: PrivateDisplay) {
+    guard displayCount == 2, display != next else { return }
+    stopTouchControl()
+    if let selected { preferredDisplays[selected.id] = next }
+    display = next
+    detailRequested = false
+    image = nil
+  }
+  func setDetail(_ detail: Bool) {
+    detailRequested = detail
+  }
+  private func open(_ p: Peer) {
     let config = URLSessionConfiguration.ephemeral
     config.timeoutIntervalForRequest = 8
     config.urlCredentialStorage = nil
@@ -358,88 +477,173 @@ final class Voice {
     var req = URLRequest(url: URL(string: "wss://" + p.ip + ":49721/session")!)
     req.setValue("Bearer " + p.secret, forHTTPHeaderField: "Authorization")
     let t = s.webSocketTask(with: req)
+    t.maximumMessageSize = 8 * 1024 * 1024
     task = t
     t.resume()
-    send(.frame)
-    timeout = Task {
-      while task === t {
-        try? await Task.sleep(for: .seconds(1))
-        if task === t && Date().timeIntervalSince(last) > 10 {
-          close()
-          alert = "Connection timed out. Check your network and host."
-        }
-      }
-    }
     Task {
+      var metadata: Int?
+      var requestedDisplay = requestFrame(t)
       do {
         while task === t {
           let packet = try await t.receive()
           guard task === t else { return }
           switch packet {
           case .data(let data):
-            guard let img = UIImage(data: data) else { throw URLError(.cannotDecodeContentData) }
-            image = img
-            last = Date()
-            send(.frame)
+            guard let img = Self.decodeJPEG(data) else {
+              end("Invalid desktop image.")
+              return
+            }
+            let available = metadata ?? 1
+            let oldCount = displayCount
+            displayCount = available
+            let receivedDisplay: PrivateDisplay = available == 2 ? requestedDisplay : .main
+            if available == 1 && display != .main {
+              selectFallbackDisplay()
+            } else if oldCount == 1, available == 2,
+              let remembered = preferredDisplays[p.id], remembered != display
+            {
+              selectDisplay(remembered)
+            }
+            if receivedDisplay == display { image = img }
+            metadata = nil
+            shownFrame = true
+            retries = 0
+            status = ""
+            requestedDisplay = requestFrame(t)
           case .string(let message):
-            if handleTouchStatus(message) { continue }
-            if message.hasPrefix("Audio") { mute() }
-            if message.hasPrefix("Screen") { close() }
-            alert = message
+            switch message {
+            case "XR1:1": metadata = 1
+            case "XR1:2": metadata = 2
+            case "PH1:control:on":
+              if touchControl == .requesting && touchControlAvailable {
+                touchControl = .granted
+              } else if displayRequests.ready {
+                send("pairhop", fields: ["text": "release control"])
+                touchControl = .viewOnly
+              }
+            case "PH1:control:off":
+              if touchControl == .requesting { alert = "Touch control was declined or unavailable." }
+              touchControl = .viewOnly
+            case let reply where displayRequests.accept(reply): break
+            default:
+              if message.hasPrefix("Audio") {
+                mute()
+                alert = message
+              } else if message.hasPrefix("Screen"), requestedDetail {
+                lost("Detail unavailable.")
+                return
+              } else if message.hasPrefix("Screen") {
+                end("Display unavailable. Check screen recording access on the computer.")
+                return
+              }
+            }
           @unknown default: break
           }
         }
       } catch {
-        if task === t {
-          close()
-          alert =
-            "Connection failed. Check that the host is running, reachable and free. Pair again if its address or key changed."
+        guard task === t else { return }
+        let code = (t.response as? HTTPURLResponse)?.statusCode
+        let tlsError = (error as? URLError).map {
+          [.secureConnectionFailed, .serverCertificateHasBadDate, .serverCertificateUntrusted,
+           .serverCertificateHasUnknownRoot, .serverCertificateNotYetValid, .cancelled].contains($0.code)
+        } ?? false
+        if code == 401 || code == 403 {
+          end("Invitation rejected. Pair this computer again.")
+        } else if code == 409 && !shownFrame {
+          end("The computer already has a session. Close it and try again.")
+        } else if tlsError {
+          end("Secure connection failed. Pair again if the computer’s certificate changed.")
+        } else if t.closeCode == .normalClosure || t.closeCode == .policyViolation {
+          end("The computer ended the session.")
+        } else {
+          lost("Connection lost.")
         }
       }
     }
   }
-  private enum Request:String {case frame, mic, mute, pairhop}
-  private func send(_ op: Request, text: String? = nil) {
-    guard let t = task else { return }
-    var obj: [String: Any] = ["op": op.rawValue]
-    if op == .frame { obj["pairhop"] = 1 }
-    if let text { obj["text"] = text }
-    guard let d = try? JSONSerialization.data(withJSONObject: obj) else { return }
-    t.send(.string(String(decoding: d, as: UTF8.self))) { _ in }
+  private func selectFallbackDisplay() {
+    stopTouchControl()
+    display = .main
+    detailRequested = false
+    image = nil
   }
-  private func handleTouchStatus(_ message: String) -> Bool {
-    switch message {
-    case "PH1:ready":
-      touchControlAvailable = true
-    case "PH1:control:on":
-      if touchControlAvailable && touchControl == .requesting { touchControl = .granted }
-      else if touchControlAvailable && touchControl == .viewOnly { send(.pairhop, text: "release control") }
-    case "PH1:control:off": touchControl = .viewOnly
-    default: return false
+  private static func decodeJPEG(_ data: Data) -> UIImage? {
+    guard let source = CGImageSourceCreateWithData(data as CFData, nil),
+      CGImageSourceGetType(source) == "public.jpeg" as CFString,
+      let properties = CGImageSourceCopyPropertiesAtIndex(source, 0, nil) as? [CFString: Any],
+      let w = properties[kCGImagePropertyPixelWidth] as? Int,
+      let h = properties[kCGImagePropertyPixelHeight] as? Int,
+      w > 0, h > 0, w <= 12_000_000 / h
+    else { return nil }
+    return UIImage(data: data)
+  }
+  private func requestFrame(_ socket: URLSessionWebSocketTask) -> PrivateDisplay {
+    let requested = display
+    let detail = detailAllowed && detailRequested
+    requestedDetail = detail
+    send("frame", displayExtension: true, fields: ["text": requested.request + (detail ? "-detail" : ""),
+                           "xr": metaActive ? "meta" : "ios"])
+    timeout?.cancel()
+    timeout = Task {
+      do { try await Task.sleep(for: .seconds(detail ? 23 : 10)) } catch { return }
+      guard task === socket else { return }
+      lost("No display received.")
     }
-    return true
+    return requested
   }
   func toggleTouchControl() {
-    guard touchControlAvailable, image != nil, task != nil else { return }
+    guard touchControlAvailable, displayRequests.pending == nil else { return }
     if touchControl == .viewOnly {
       touchControl = .requesting
-      send(.pairhop, text: "request control")
+      send("pairhop", fields: ["text": "request control"])
     } else {
       stopTouchControl()
     }
   }
+  func sendTouch(_ action: TouchAction) {
+    guard touchControl == .granted, touchControlAvailable else { return }
+    send("pairhop", fields: ["text": action.command(display: display == .main ? 0 : 1)])
+  }
   func stopTouchControl() {
     guard touchControl != .viewOnly else { return }
     touchControl = .viewOnly
-    send(.pairhop, text: "release control")
+    send("pairhop", fields: ["text": "release control"])
   }
-  func sendTouch(_ action: TouchAction) {
-    guard touchControl.isGranted, image != nil, task != nil else { return }
-    send(.pairhop, text: action.command(display: 0))
+  func requestDisplay(_ kind: PrivateDisplayRequests.Kind) {
+    guard task != nil, touchControl == .viewOnly, displayRequests.request(kind) else { return }
+    send("pairhop", fields: ["text": "request " + kind.rawValue])
   }
-  func close() {
+  private func send(_ op: String, displayExtension: Bool = false, fields: [String: String] = [:]) {
+    guard let t = task else { return }
+    var object: [String: Any] = fields
+    object["op"] = op
+    if displayExtension { object["pairhop"] = 1 }
+    guard let data = try? JSONSerialization.data(withJSONObject: object) else { return }
+    t.send(.string(String(decoding: data, as: UTF8.self))) { _ in }
+  }
+  private func lost(_ message: String) {
+    if requestedDetail { detailAllowed = false }
+    releaseSocket()
+    onConnectionLoss?()
+    let delays = detailAllowed ? [1.0, 2.5, 5.0] : [1.0, 5.0, 16.0]
+    guard let selected, retries < delays.count else {
+      end(message + " Check sharing and your network.")
+      return
+    }
+    let delay = delays[retries]
+    retries += 1
+    status = "Reconnecting \(retries)/3"
+    retry = Task {
+      do { try await Task.sleep(for: .seconds(delay)) } catch { return }
+      open(selected)
+    }
+  }
+  private func end(_ message: String) {
+    close()
+    alert = message
+  }
+  private func releaseSocket() {
     stopTouchControl()
-    touchControlAvailable = false
     mute()
     timeout?.cancel()
     timeout = nil
@@ -448,38 +652,89 @@ final class Voice {
     session?.invalidateAndCancel()
     session = nil
     image = nil
+    displayCount = 1
+    displayRequests = PrivateDisplayRequests()
+    selectFallbackDisplay()
+  }
+  func close() {
+    retry?.cancel()
+    retry = nil
+    if selected != nil { onConnectionLoss?() }
+    releaseSocket()
     selected = nil
+    shownFrame = false
+    retries = 0
+    detailAllowed = true
+    requestedDetail = false
+    status = ""
   }
   func toggle() async {
     if speaking {
       mute()
       return
     }
-    guard let t = task else { return }
+    guard let t = task, image != nil, micRequest == nil else { return }
+    let request = UUID()
+    micRequest = request
     let allowed = await AVAudioApplication.requestRecordPermission()
-    guard t === task, !speaking else { return }
+    guard t === task, micRequest == request else { return }
+    micRequest = nil
     guard allowed else {
       alert = "Allow microphone access in iPhone Settings."
       return
     }
+    let audio = AVAudioSession.sharedInstance()
+    let meta = metaActive
     let v = Voice()
+    let turn = PrivateAudioTurn()
     voice = v
-    send(.mic)
+    self.turn = turn
     do {
-      try v.start(t)
+      // Discover HFP inputs only after enabling the record category. Never substitute the iPhone mic.
+      let preferredInput = try meta ? Self.currentBluetoothInput(audio) : nil
+      try v.start(frameBytes: 960, preferredInput: preferredInput) { data, done in
+        turn.submit(t, data, done: done)
+      }
+      guard let input = audio.currentRoute.inputs.first,
+        preferredInput == nil || input.uid == preferredInput?.uid
+      else { throw CocoaError(.featureUnsupported) }
+      inputUID = input.uid
+      inputRoute = input.portName
+      send("mic")
+      turn.begin(route: input.uid)
       speaking = true
     } catch {
       mute()
-      alert = "Microphone unavailable."
+      alert = meta ? "Select your glasses as the Bluetooth microphone before unmuting." : "Microphone unavailable."
     }
   }
-  func mute() {
-    if let v = voice {
-      v.stop()
-      voice = nil
-      send(.mute)
+  private static func currentBluetoothInput(_ audio: AVAudioSession) throws -> AVAudioSessionPortDescription {
+    #if compiler(>=6.2)
+      try audio.setCategory(.record, mode: .default, options: [.allowBluetoothHFP])
+    #else
+      try audio.setCategory(.record, mode: .default, options: [.allowBluetooth])
+    #endif
+    try audio.setActive(true)
+    guard let input = audio.currentRoute.inputs.first, input.portType == .bluetoothHFP else {
+      throw CocoaError(.featureUnsupported)
     }
+    return input
+  }
+  func routeChanged() {
+    guard speaking, AVAudioSession.sharedInstance().currentRoute.inputs.first?.uid != inputUID else { return }
+    mute()
+    alert = "Microphone changed. Unmute to use the current input."
+  }
+  func mute() {
+    micRequest = nil
+    turn?.stop()
+    turn = nil
+    voice?.stop()
+    voice = nil
+    if speaking { send("mute") }
     speaking = false
+    inputUID = nil
+    inputRoute = ""
   }
 }
 struct Scan: UIViewControllerRepresentable {
