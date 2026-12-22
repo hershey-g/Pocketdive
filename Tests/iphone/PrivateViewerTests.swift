@@ -6,6 +6,7 @@ import Foundation
   static func main() {
     displayRequests()
     touchGrant()
+    microphonePermission()
     visibleCrop()
     print("Private viewer protocol and crop checks passed")
   }
@@ -18,16 +19,27 @@ import Foundation
     precondition(requests.request(.second))
     precondition(!requests.request(.virtual))
     precondition(requests.accept("PH1:virtual:off"))
+    precondition(requests.targetRevision == 0)
     precondition(requests.pending == .second)
     precondition(!requests.accept("PH1:second:garbage"))
     precondition(requests.pending == .second)
     precondition(requests.accept("PH1:second:on"))
     precondition(requests.pending == nil)
     precondition(requests.notice == "Second display approved")
+    precondition(requests.targetRevision == 1)
     precondition(requests.request(.virtual))
     precondition(requests.accept("PH1:virtual:off"))
     precondition(requests.pending == nil)
     precondition(requests.notice == "Virtual display unavailable or declined")
+    precondition(requests.targetRevision == 1)
+    precondition(requests.request(.virtual))
+    let beforeApproval = requests.targetRevision
+    precondition(requests.accept("PH1:virtual:on"))
+    precondition(requests.targetRevision == 2)
+    precondition(!PrivateDisplay.second.acceptsFrame(requestRevision: beforeApproval, currentRevision: requests.targetRevision))
+    precondition(!PrivateDisplay.both.acceptsFrame(requestRevision: beforeApproval, currentRevision: requests.targetRevision))
+    precondition(PrivateDisplay.main.acceptsFrame(requestRevision: beforeApproval, currentRevision: requests.targetRevision))
+    precondition(PrivateDisplay.second.acceptsFrame(requestRevision: 2, currentRevision: requests.targetRevision))
     requests = PrivateDisplayRequests()
     precondition(!requests.request(.virtual))
     precondition(PrivateDisplay.both.request == "pair")
@@ -84,6 +96,47 @@ import Foundation
     grant = PrivateTouchGrant()
     precondition(grant.receive("PH1:control:on", ready: true, visible: .main) == .release)
     precondition(grant.index(for: .main) == nil)
+  }
+
+  private static func microphonePermission() {
+    var permission = PrivateMicPermission()
+    precondition(permission.request(bluetoothOnly: true) == nil)
+    permission.move(to: .active)
+    let first = permission.request(bluetoothOnly: true)!
+    precondition(permission.request(bluetoothOnly: false) == nil)
+    permission.move(to: .inactive)
+    precondition(permission.resolve(first, allowed: true) == .granted)
+    precondition(permission.takeApprovedInput() == nil)
+    permission.move(to: .active)
+    precondition(permission.takeApprovedInput() == true)
+    precondition(permission.takeApprovedInput() == nil)
+
+    let denied = permission.request(bluetoothOnly: false)!
+    permission.move(to: .inactive)
+    precondition(permission.resolve(denied, allowed: false) == .denied)
+    permission.move(to: .active)
+    precondition(permission.takeApprovedInput() == nil)
+
+    let abandoned = permission.request(bluetoothOnly: false)!
+    permission.move(to: .inactive)
+    permission.move(to: .background)
+    permission.move(to: .active)
+    let fresh = permission.request(bluetoothOnly: true)!
+    precondition(permission.resolve(abandoned, allowed: true) == .ignored)
+    precondition(permission.takeApprovedInput() == nil)
+    precondition(permission.resolve(fresh, allowed: true) == .granted)
+    precondition(permission.takeApprovedInput() == true)
+
+    let alreadyApproved = permission.request(bluetoothOnly: false)!
+    permission.move(to: .inactive)
+    precondition(permission.resolve(alreadyApproved, allowed: true) == .granted)
+    permission.move(to: .background)
+    permission.move(to: .active)
+    precondition(permission.takeApprovedInput() == nil)
+
+    let canceled = permission.request(bluetoothOnly: false)!
+    permission.cancel()
+    precondition(permission.resolve(canceled, allowed: true) == .ignored)
   }
 
   private static func visibleCrop() {

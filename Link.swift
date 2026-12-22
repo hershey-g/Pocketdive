@@ -334,6 +334,10 @@ enum PrivateDisplay: String, Identifiable, CaseIterable {
   var request: String { self == .both ? "pair" : rawValue }
 
   func received(available: Int) -> Self { available == 2 ? self : .main }
+
+  func acceptsFrame(requestRevision: Int, currentRevision: Int) -> Bool {
+    self == .main || requestRevision == currentRevision
+  }
 }
 
 enum TouchControlMode: Equatable {
@@ -429,6 +433,7 @@ struct PrivateDisplayRequests {
   private(set) var ready = false
   private(set) var pending: Kind?
   private(set) var notice = ""
+  private(set) var targetRevision = 0
 
   mutating func request(_ kind: Kind) -> Bool {
     guard ready, pending == nil else { return false }
@@ -447,7 +452,9 @@ struct PrivateDisplayRequests {
       let prefix = "PH1:" + kind.rawValue + ":"
       guard message.hasPrefix(prefix) else { continue }
       switch message.dropFirst(prefix.count) {
-      case "on": notice = kind.name + " approved"
+      case "on":
+        targetRevision += 1
+        notice = kind.name + " approved"
       case "off": notice = kind.name + " unavailable or declined"
       default: return false
       }
@@ -455,6 +462,48 @@ struct PrivateDisplayRequests {
       return true
     }
     return false
+  }
+}
+
+struct PrivateMicPermission {
+  enum Scene { case inactive, active, background }
+  enum Result { case ignored, denied, granted }
+
+  private var scene = Scene.inactive
+  private var pending: (token: UUID, bluetoothOnly: Bool)?
+  private var granted = false
+
+  mutating func move(to scene: Scene) {
+    self.scene = scene
+    if scene == .background { cancel() }
+  }
+
+  mutating func request(bluetoothOnly: Bool) -> UUID? {
+    guard scene == .active, pending == nil else { return nil }
+    let token = UUID()
+    pending = (token, bluetoothOnly)
+    return token
+  }
+
+  mutating func resolve(_ token: UUID, allowed: Bool) -> Result {
+    guard pending?.token == token else { return .ignored }
+    guard allowed else {
+      cancel()
+      return .denied
+    }
+    granted = true
+    return .granted
+  }
+
+  mutating func takeApprovedInput() -> Bool? {
+    guard scene == .active, granted, let pending else { return nil }
+    cancel()
+    return pending.bluetoothOnly
+  }
+
+  mutating func cancel() {
+    pending = nil
+    granted = false
   }
 }
 
@@ -509,7 +558,7 @@ private final class PrivateAudioTurn: @unchecked Sendable {
   private var voice: Voice?
   private var turn: PrivateAudioTurn?
   private var inputUID: String?
-  private var micRequest: UUID?
+  private var micPermission = PrivateMicPermission()
   private var timeout: Task<Void, Never>?
   private var retry: Task<Void, Never>?
   private var retries = 0
@@ -567,6 +616,7 @@ private final class PrivateAudioTurn: @unchecked Sendable {
     t.resume()
     Task {
       var metadata: Int?
+      var requestRevision = displayRequests.targetRevision
       var requestedDisplay = requestFrame(t)
       do {
         while task === t {
@@ -574,6 +624,14 @@ private final class PrivateAudioTurn: @unchecked Sendable {
           guard task === t else { return }
           switch packet {
           case .data(let data):
+            guard requestedDisplay.acceptsFrame(
+              requestRevision: requestRevision, currentRevision: displayRequests.targetRevision
+            ) else {
+              metadata = nil
+              requestRevision = displayRequests.targetRevision
+              requestedDisplay = requestFrame(t)
+              continue
+            }
             guard let img = Self.decodeJPEG(data) else {
               end("Invalid desktop image.")
               return
@@ -594,6 +652,7 @@ private final class PrivateAudioTurn: @unchecked Sendable {
             shownFrame = true
             retries = 0
             status = ""
+            requestRevision = displayRequests.targetRevision
             requestedDisplay = requestFrame(t)
           case .string(let message):
             switch message {
@@ -606,8 +665,15 @@ private final class PrivateAudioTurn: @unchecked Sendable {
               case .denied: alert = "Touch control was declined or unavailable."
               case .ignored: break
               }
-            case let reply where displayRequests.accept(reply): break
             default:
+              let revision = displayRequests.targetRevision
+              if displayRequests.accept(message) {
+                if revision != displayRequests.targetRevision && display != .main {
+                  stopTouchControl()
+                  image = nil
+                }
+                continue
+              }
               if message.hasPrefix("Audio") {
                 mute()
                 alert = message
@@ -755,18 +821,32 @@ private final class PrivateAudioTurn: @unchecked Sendable {
       mute()
       return
     }
-    guard let t = task, image != nil, micRequest == nil else { return }
-    let request = UUID()
-    micRequest = request
+    guard let t = task, image != nil,
+      let token = micPermission.request(bluetoothOnly: bluetoothOnly || metaActive)
+    else { return }
     let allowed = await AVAudioApplication.requestRecordPermission()
-    guard t === task, micRequest == request else { return }
-    micRequest = nil
-    guard allowed else {
-      alert = "Allow microphone access in iPhone Settings."
-      return
+    guard task === t else { return }
+    switch micPermission.resolve(token, allowed: allowed) {
+    case .ignored: break
+    case .denied: alert = "Allow microphone access in iPhone Settings."
+    case .granted: startApprovedMicrophone()
     }
+  }
+
+  func micSceneChanged(_ scene: PrivateMicPermission.Scene) {
+    micPermission.move(to: scene)
+    if scene == .active {
+      startApprovedMicrophone()
+    } else {
+      stopMicrophone()
+    }
+  }
+
+  private func startApprovedMicrophone() {
+    guard UIApplication.shared.applicationState == .active, let t = task,
+      let requireBluetooth = micPermission.takeApprovedInput()
+    else { return }
     let audio = AVAudioSession.sharedInstance()
-    let requireBluetooth = bluetoothOnly || metaActive
     let v = Voice()
     let turn = PrivateAudioTurn()
     voice = v
@@ -774,7 +854,8 @@ private final class PrivateAudioTurn: @unchecked Sendable {
     do {
       // Discover HFP inputs only after enabling the record category. Never substitute the iPhone mic.
       let preferredInput = try requireBluetooth ? Self.currentBluetoothInput(audio) : nil
-      try v.start(frameBytes: 960, preferredInput: preferredInput) { data, done in
+      // R1 accepts the whole converted buffer, up to 4096 samples (8192 bytes).
+      try v.start(preferredInput: preferredInput) { data, done in
         turn.submit(t, data, done: done)
       }
       guard let input = audio.currentRoute.inputs.first,
@@ -810,7 +891,11 @@ private final class PrivateAudioTurn: @unchecked Sendable {
     alert = "Microphone changed. Unmute to use the current input."
   }
   func mute() {
-    micRequest = nil
+    micPermission.cancel()
+    stopMicrophone()
+  }
+
+  private func stopMicrophone() {
     turn?.stop()
     turn = nil
     voice?.stop()

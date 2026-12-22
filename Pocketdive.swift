@@ -79,10 +79,10 @@ struct Home: View {
         #endif
         let scene: MenuScene = phase == .active ? .active : phase == .background ? .background : .inactive
         menu?.scene = scene
+        link.micSceneChanged(phase == .active ? .active : phase == .background ? .background : .inactive)
         let plan = MenuPairingLifecycle.plan(scene: scene, pairing: menu?.pairingPhase ?? .idle)
         privacy = plan.coverScreen
         if plan.stopCapture {
-          link.mute()
           link.stopTouchControl()
           menu?.stopTouchControl()
           menu?.stopTalking()
@@ -111,6 +111,9 @@ struct Home: View {
         if lens.status == "Snapshot expired" { snapshotAt = nil }
       }
       .onChange(of: link.display) { clearSnapshot() }
+      .onChange(of: link.displayRequests.targetRevision) {
+        if link.display != .main { clearSnapshot() }
+      }
       .onChange(of: link.selected) {
         if link.selected == nil { sideways = false }
       }
@@ -160,6 +163,7 @@ struct Home: View {
       }
       .task {
         link.onConnectionLoss = { [weak lens = self.lens] in lens?.stop() }
+        link.micSceneChanged(phase == .active ? .active : phase == .background ? .background : .inactive)
         refreshTrusted()
         if phase == .active {
           restoreMenu()
