@@ -7,6 +7,9 @@
 	objects = {
 
 /* Begin PBXBuildFile section */
+		E4159AD144AC2BC522160006 /* MetaLens.swift in Sources */ = {isa = PBXBuildFile; fileRef = E4159AD144AC2BC521160006 /* MetaLens.swift */; };
+		E4159AD144AC2BC522160007 /* MWDATCore in Frameworks */ = {isa = PBXBuildFile; productRef = E4159AD144AC2BC523160002 /* MWDATCore */; };
+		E4159AD144AC2BC522160008 /* MWDATDisplay in Frameworks */ = {isa = PBXBuildFile; productRef = E4159AD144AC2BC523160003 /* MWDATDisplay */; };
 		E4159AD144AC2BC522160004 /* MenuTransport.html in Resources */ = {isa = PBXBuildFile; fileRef = E4159AD144AC2BC521160004 /* MenuTransport.html */; };
 		E4159AD144AC2BC522160003 /* MenuViewer.swift in Sources */ = {isa = PBXBuildFile; fileRef = E4159AD144AC2BC521160003 /* MenuViewer.swift */; };
 		E4159AD144AC2BC522160002 /* MenuSignaling.swift in Sources */ = {isa = PBXBuildFile; fileRef = E4159AD144AC2BC521160002 /* MenuSignaling.swift */; };
@@ -21,6 +24,7 @@
 /* End PBXBuildFile section */
 
 /* Begin PBXFileReference section */
+		E4159AD144AC2BC521160006 /* MetaLens.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = MetaLens.swift; sourceTree = "<group>"; };
 		E4159AD144AC2BC521160004 /* MenuTransport.html */ = {isa = PBXFileReference; lastKnownFileType = text.html; path = MenuTransport.html; sourceTree = "<group>"; };
 		E4159AD144AC2BC521160003 /* MenuViewer.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = MenuViewer.swift; sourceTree = "<group>"; };
 		E4159AD144AC2BC521160002 /* MenuSignaling.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = MenuSignaling.swift; sourceTree = "<group>"; };
@@ -42,6 +46,8 @@
 			buildActionMask = 2147483647;
 			files = (
 				9F93105095D102B1211358FE /* Foundation.framework in Frameworks */,
+				E4159AD144AC2BC522160007 /* MWDATCore in Frameworks */,
+				E4159AD144AC2BC522160008 /* MWDATDisplay in Frameworks */,
 			);
 			runOnlyForDeploymentPostprocessing = 0;
 		};
@@ -60,6 +66,7 @@
 				E4159AD144AC2BC521160002 /* MenuSignaling.swift */,
 				E4159AD144AC2BC521160005 /* MenuCamera.swift */,
 				E4159AD144AC2BC521160001 /* MenuInvite.swift */,
+				E4159AD144AC2BC521160006 /* MetaLens.swift */,
 				90446EA4A802E013A09A30C5 /* Info.plist */,
 				242C86A3E68B40AD92D8E152 /* Web/public/sky.webp */,
 				242C86A3E68B40AD92D8E153 /* LICENSE */,
@@ -107,6 +114,10 @@
 			dependencies = (
 			);
 			name = Pocketdive;
+			packageProductDependencies = (
+				E4159AD144AC2BC523160002 /* MWDATCore */,
+				E4159AD144AC2BC523160003 /* MWDATDisplay */,
+			);
 			productName = Pocketdive;
 			productReference = DCDF047F64873A12316DF602 /* Pocketdive.app */;
 			productType = "com.apple.product-type.application";
@@ -130,6 +141,9 @@
 			);
 			mainGroup = 305D5E42B3A20817F940BEC6;
 			minimizedProjectReferenceProxies = 0;
+			packageReferences = (
+				E4159AD144AC2BC523160001 /* XCRemoteSwiftPackageReference "meta-wearables-dat-ios" */,
+			);
 			preferredProjectObjectVersion = 77;
 			productRefGroup = 5A11C5AA7FBC8335E949D92A /* Products */;
 			projectDirPath = "";
@@ -161,6 +175,7 @@
 			files = (
 				CAE9BB6256887CF588BAD3D3 /* Pocketdive.swift in Sources */,
 				5FA2EF8695366855F40CB30A /* Link.swift in Sources */,
+				E4159AD144AC2BC522160006 /* MetaLens.swift in Sources */,
 				E4159AD144AC2BC522160003 /* MenuViewer.swift in Sources */,
 				E4159AD144AC2BC522160002 /* MenuSignaling.swift in Sources */,
 				E4159AD144AC2BC522160005 /* MenuCamera.swift in Sources */,
@@ -297,6 +312,7 @@
 				GENERATE_INFOPLIST_FILE = NO;
 				INFOPLIST_FILE = Info.plist;
 				IPHONEOS_DEPLOYMENT_TARGET = 18.0;
+				META_CALLBACK_SCHEME = "$(PRODUCT_BUNDLE_IDENTIFIER).wearables";
 				LD_RUNPATH_SEARCH_PATHS = "$(inherited) @executable_path/Frameworks";
 				MARKETING_VERSION = 0.6.0;
 				PRODUCT_BUNDLE_IDENTIFIER = local.pocketdive.client;
@@ -318,6 +334,7 @@
 				GENERATE_INFOPLIST_FILE = NO;
 				INFOPLIST_FILE = Info.plist;
 				IPHONEOS_DEPLOYMENT_TARGET = 18.0;
+				META_CALLBACK_SCHEME = "$(PRODUCT_BUNDLE_IDENTIFIER).wearables";
 				LD_RUNPATH_SEARCH_PATHS = "$(inherited) @executable_path/Frameworks";
 				MARKETING_VERSION = 0.6.0;
 				PRODUCT_BUNDLE_IDENTIFIER = local.pocketdive.client;
@@ -349,6 +366,30 @@
 			defaultConfigurationName = Release;
 		};
 /* End XCConfigurationList section */
+
+/* Begin XCRemoteSwiftPackageReference section */
+		E4159AD144AC2BC523160001 /* XCRemoteSwiftPackageReference "meta-wearables-dat-ios" */ = {
+			isa = XCRemoteSwiftPackageReference;
+			repositoryURL = "https://github.com/meta/meta-wearables-dat-ios.git";
+			requirement = {
+				kind = exactVersion;
+				version = 1.2.0;
+			};
+		};
+/* End XCRemoteSwiftPackageReference section */
+
+/* Begin XCSwiftPackageProductDependency section */
+		E4159AD144AC2BC523160002 /* MWDATCore */ = {
+			isa = XCSwiftPackageProductDependency;
+			package = E4159AD144AC2BC523160001 /* XCRemoteSwiftPackageReference "meta-wearables-dat-ios" */;
+			productName = MWDATCore;
+		};
+		E4159AD144AC2BC523160003 /* MWDATDisplay */ = {
+			isa = XCSwiftPackageProductDependency;
+			package = E4159AD144AC2BC523160001 /* XCRemoteSwiftPackageReference "meta-wearables-dat-ios" */;
+			productName = MWDATDisplay;
+		};
+/* End XCSwiftPackageProductDependency section */
 	};
 	rootObject = 24383889B41A2BCE218C596C /* Project object */;
 }
