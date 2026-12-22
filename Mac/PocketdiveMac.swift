@@ -798,18 +798,27 @@ func makeCode(_ invitation: String) -> NSImage? {
     notice =
       "Couldn’t run the host. Stop any Terminal copy of Pocketdive and check Keychain access, then turn sharing on again."
   }
-  static let privateSharingStoppedNotice = "Private sharing stopped unexpectedly. Choose Add Pairhop XR to try again."
+  static let privateSharingStoppedNotice = "Private sharing stopped unexpectedly. Choose Pairhop XR to try again."
 
   var canEnterPrivateSharing: Bool { !connected && (!trustedListening || trustedIdle) }
+  var showsPairXRShortcut: Bool {
+    switch mainScreen {
+    case .setup, .pairedNeedsScreen, .pairedCard, .pairing, .sessionClosed:
+      !remote && !voiceSetup && !installingMic && !pairing && !verifyingPhone && !codeEntry && !submitted
+    case .privateViewer, .live, .verification:
+      false
+    }
+  }
   var canPairXR: Bool {
-    showsPairedCard && !privateMode && canEnterPrivateSharing && !recovering && !browser && !running
-      && !installingMic && !isLockedNow && (child == nil || trustedIdle)
+    showsPairXRShortcut && canEnterPrivateSharing && !recovering && !quitting && !isLockedNow
+      && (child == nil || pocket || trustedIdle)
   }
   func setPrivateQRVisible(_ visible: Bool) {
     showsPrivateQR = visible && running && qr != nil
   }
   func pairXR() {
     guard canPairXR else { return }
+    cancelPermissionWait()
     privateSharing(true)
     notice = ""
   }

@@ -10,7 +10,6 @@ struct Panel: View {
   @ObservedObject var m: Model
   @State private var settings = false
   @State private var advanced = false
-  @State private var privatePairingBlocked = false
   @State private var terms = false
   @State private var accessHelp = false
   @State private var confirmForget = false
@@ -29,7 +28,6 @@ struct Panel: View {
       .fixedSize(horizontal: false, vertical: true).background(ink)
       .onDisappear {
         settings = false; advanced = false; terms = false; accessHelp = false; confirmForget = false
-        privatePairingBlocked = false
       }
       .task {
         while !Task.isCancelled && !m.testMode {
@@ -58,6 +56,22 @@ struct Panel: View {
         } else if settings {
           preferences
         } else {
+          if m.showsPairXRShortcut && !confirmForget {
+            Button { m.pairXR() } label: {
+              HStack {
+                Label("Pairhop XR", systemImage: "vision.pro")
+                Spacer()
+                Image(systemName: "chevron.right").foregroundStyle(.secondary)
+              }
+              .font(.system(size: 14, weight: .semibold))
+              .padding(.horizontal, 12).padding(.vertical, 10)
+              .background(.white.opacity(0.08), in: .rect(cornerRadius: 10))
+              .contentShape(Rectangle())
+            }
+            .buttonStyle(.plain)
+            .disabled(!m.canPairXR)
+            .accessibilityHint("Open sharing for your glasses")
+          }
           switch m.mainScreen {
           case .privateViewer: privateViewer
           case .live: live
@@ -126,7 +140,6 @@ struct Panel: View {
           }.font(.system(size: 13, weight: .medium))
         }.padding(12).background(.white.opacity(0.07), in: .rect(cornerRadius: 12))
       } else {
-        action("Add Pairhop XR", "vision.pro") { m.pairXR() }.disabled(!m.canPairXR)
         Button("Forget this iPhone") { confirmForget = true }
           .buttonStyle(.plain).foregroundStyle(Color.white.opacity(0.72)).font(.system(size: 12))
       }
@@ -369,11 +382,9 @@ struct Panel: View {
       Text("Other ways to connect").font(.headline)
       Button("Pair from a browser on this Mac") { m.openPocketdive() }
       Button("Use Pairhop XR or the iPhone app") {
-        m.privateSharing(true)
-        privatePairingBlocked = !m.privateMode
+        m.pairXR()
         if m.privateMode { settings = false; advanced = false }
-      }
-      if privatePairingBlocked { detail("Your iPhone is reconnecting. Try again in a moment.") }
+      }.disabled(!m.privateMode && !m.canPairXR)
     }
   }
 
