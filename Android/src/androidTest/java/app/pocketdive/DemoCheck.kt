@@ -152,6 +152,13 @@ class DemoCheck : Instrumentation() {
         waitForDisplay("Second", 800)
         waitFor(activity, "Main", true)
         waitForDisplay("Main", 800)
+        waitFor(activity, "Cinema", true)
+        await({ "Cinema was not selected" }) { find(activity.window.decorView, "Cinema")?.isSelected == true }
+        waitFor(activity, "Fit", true)
+        await({ "Fit left Cinema cropped" }) { find(activity.window.decorView, "Cinema")?.isSelected == false }
+        waitFor(activity, "Glance", true)
+        await({ "Glance was not selected" }) { find(activity.window.decorView, "Glance")?.isSelected == true }
+        waitFor(activity, "Glance", true)
         waitFor(activity, "Both", true)
         waitForDisplay("Both", 1616)
     }
@@ -205,6 +212,18 @@ class DemoCheck : Instrumentation() {
             waitFor(activity, "Scan QR code")
             waitFor(activity, "Paste R1 invitation")
             runOnMainSync { listing.screen("pair") }
+            waitFor(activity, "Cancel", true)
+            waitFor(activity, "Replay tour", true)
+            waitFor(activity, "Next", true)
+            waitFor(activity, "Zoom +", true)
+            waitFor(activity, "Fit", true)
+            waitFor(activity, "Next", true)
+            waitFor(activity, "Second", true)
+            await({ "Tour did not switch to Second" }) { find(activity.window.decorView, "Second")?.isSelected == true }
+            waitFor(activity, "Back", true)
+            repeat(4) { waitFor(activity, "Next", true) }
+            waitFor(activity, "Pair a computer", true)
+            waitFor(activity, "Scan QR code")
             waitFor(activity, "Cancel", true)
             waitFor(activity, "Try a sample desktop", true)
             waitFor(activity, "Exit sample")
