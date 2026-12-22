@@ -25,6 +25,7 @@ internal class LiveConnection(
     private val onFrame: (FrameRequest, Bitmap, Int?, Long) -> Unit,
     private val onStatus: (String) -> Unit,
     private val onAudioError: () -> Unit,
+    private val onPairhop: (PairhopEvent) -> Unit,
     private val onEnd: (String) -> Unit
 ) {
     private val main = Handler(Looper.getMainLooper())
@@ -89,7 +90,10 @@ internal class LiveConnection(
             }
 
             override fun onMessage(webSocket: WebSocket, text: String) = update {
+                val pairhopEvent = PairhopEvent.parse(text)
                 when {
+                    pairhopEvent != null -> onPairhop(pairhopEvent)
+                    text.startsWith("PH1:") -> Unit
                     text == "XR1:2" -> metadata = 2
                     text == "XR1:1" -> metadata = 1
                     text.startsWith("Audio") -> onAudioError()

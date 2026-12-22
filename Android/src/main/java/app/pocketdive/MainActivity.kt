@@ -41,6 +41,7 @@ class MainActivity : ComponentActivity() {
     private lateinit var root: FrameLayout
     private lateinit var displayConfiguration: Configuration
     private var redrawLiveViewer: (() -> Unit)? = null
+    private var releaseViewerControl: (() -> Unit)? = null
     private var topResumed = false
     private var pairing = false
     private var cameraRequestPending = false
@@ -375,6 +376,12 @@ class MainActivity : ComponentActivity() {
         var presented = screen
         var displayedFrame = false
         var connected = false
+        var pairhopReady = false
+        var requestedScreen: Screen? = null
+        var controlGranted = false
+        var releasingControl = false
+        var requestingDisplay: String? = null
+        var virtualShared = false
         var quality = "Connecting…"
         var latency: Double? = null
         var lastStatusUpdate = 0L
@@ -386,6 +393,10 @@ class MainActivity : ComponentActivity() {
         lateinit var toolsButton: Button
         lateinit var cinema: Button
         lateinit var glance: Button
+        lateinit var remotelyControl: Button
+        lateinit var secondDisplay: Button
+        lateinit var virtualDisplay: Button
+        lateinit var displayActions: View
 
         fun frameScreen() = if (screen == Screen.SECOND && !availability.secondUsable) Screen.MAIN else screen
         fun viewport(option: Screen): Desktop.Viewport {
@@ -416,6 +427,15 @@ class MainActivity : ComponentActivity() {
             root.postDelayed(saveLater, 350)
         }
 
+        fun canPointAt(target: Screen) = topResumed && lifecycle.currentState.isAtLeast(Lifecycle.State.RESUMED) &&
+            connected && pairhopReady && target != Screen.BOTH && displayedFrame &&
+            target == screen && target == presented && target == frameScreen()
+
+        val forwardPointer: (DesktopPointer) -> Unit = { gesture ->
+            val target = requestedScreen
+            if (controlGranted && target != null && canPointAt(target)) session?.pointer(target, gesture)
+        }
+
         fun syncControls() {
             for ((option, control) in screenButtons) {
                 control.isSelected = option == frameScreen()
@@ -427,6 +447,25 @@ class MainActivity : ComponentActivity() {
             tools.visibility = if (toolsVisible) View.VISIBLE else View.GONE
             toolsButton.contentDescription = if (toolsVisible) "Hide controls" else "Show controls"
             qualityLabel.text = quality
+            val nextSender = if (controlGranted && requestedScreen?.let(::canPointAt) == true) forwardPointer else null
+            desktop.onPointer = nextSender
+            remotelyControl.text = when {
+                controlGranted -> "Stop control"
+                requestedScreen != null -> "Cancel request"
+                else -> "Control"
+            }
+            remotelyControl.isSelected = controlGranted
+            remotelyControl.isEnabled = connected && !releasingControl
+            remotelyControl.contentDescription = when {
+                controlGranted -> "Stop controlling the Mac"
+                requestedScreen != null -> "Cancel Mac control request"
+                else -> "Request Mac control"
+            }
+            displayActions.visibility = if (pairhopReady) View.VISIBLE else View.GONE
+            secondDisplay.isEnabled = connected && requestingDisplay == null && availability.count != 2
+            virtualDisplay.isEnabled = connected && requestingDisplay == null && !virtualShared && availability.count != 2
+            secondDisplay.text = if (requestingDisplay == "second") "Requested…" else "Share second"
+            virtualDisplay.text = if (requestingDisplay == "virtual") "Requested…" else "Add virtual"
             talk.isEnabled = connected
             talk.alpha = if (connected) 1f else 0.55f
             updateMicStatus()
@@ -452,7 +491,27 @@ class MainActivity : ComponentActivity() {
             syncControls()
             refreshToolsTimeout()
         }
+        fun releaseControl(notifyHost: Boolean = true) {
+            val needsRelease = requestedScreen != null || controlGranted
+            requestedScreen = null
+            controlGranted = false
+            desktop.onPointer = null
+            if (needsRelease && notifyHost) releasingControl = session?.pairhop("release control") == true
+            if (!notifyHost) releasingControl = false
+            syncControls()
+        }
+
+        fun requestDisplay(kind: String) {
+            if (!topResumed || !connected || !pairhopReady || requestingDisplay != null || availability.count == 2) return
+            if (session?.pairhop("request $kind") == true) {
+                requestingDisplay = kind
+                notice("Approve the display request on your Mac.")
+                setTools()
+            }
+        }
+
         fun choose(option: Screen) {
+            if (option != screen) releaseControl()
             screen = option
             if (screen == Screen.SECOND) availability.retrySecond()
             if (screen == Screen.BOTH && layout == Layout.CINEMA) layout = Layout.STANDARD
@@ -514,6 +573,9 @@ class MainActivity : ComponentActivity() {
                 controlGroup("View", "view-modes", listOf(cinema, glance)),
                 controlGroup("Zoom", "zoom-controls", listOf(zoomOut, fit, zoomIn)),
             )
+            secondDisplay = compactButton("Share second") { requestDisplay("second") }
+            virtualDisplay = compactButton("Add virtual") { requestDisplay("virtual") }
+            displayActions = controlGroup("More displays", "display-requests", listOf(secondDisplay, virtualDisplay))
             val wide = displayConfiguration.screenWidthDp >= 680 && displayConfiguration.fontScale <= 1.3f
             val content = panel().apply {
                 setPadding(dp(12), dp(8), dp(12), dp(12))
@@ -536,6 +598,7 @@ class MainActivity : ComponentActivity() {
                 } else {
                     controlGroups.forEach { addView(it, -1, -2) }
                 }
+                addView(displayActions, -1, -2)
             }
             val maxToolsHeight = dp((displayConfiguration.screenHeightDp - 152).coerceAtLeast(96))
             touchingTools = false
@@ -580,10 +643,29 @@ class MainActivity : ComponentActivity() {
                 ellipsize = android.text.TextUtils.TruncateAt.END
             }
             toolsButton = compactButton("Controls") { setTools(!toolsVisible) }
+            remotelyControl = compactButton("Control") {
+                val target = screen
+                when {
+                    controlGranted || requestedScreen != null -> releaseControl()
+                    !pairhopReady -> notice("Update Pocketdive on your Mac to use remote control.")
+                    target == Screen.BOTH -> {
+                        setTools()
+                        notice("Select Main or Second before requesting control.")
+                    }
+                    canPointAt(target) && session?.pairhop("request control") == true -> {
+                        requestedScreen = target
+                        notice("Approve the control request on your Mac.")
+                        syncControls()
+                    }
+                }
+            }
             val status = panel().apply {
                 setPadding(dp(12), dp(2), dp(12), dp(10))
                 setBackgroundColor(Color.argb(246, 12, 20, 27))
-                addView(micStatus.apply { setPadding(0, dp(5), 0, dp(6)) }, -1, -2)
+                addView(panel(true).apply {
+                    share(micStatus.apply { setPadding(0, dp(5), 0, dp(6)) })
+                    addView(remotelyControl)
+                }, -1, -2)
                 addView(controlRow("session-actions", listOf(toolsButton, talk, compactButton("Disconnect") {
                     disconnect()
                 })))
@@ -615,7 +697,11 @@ class MainActivity : ComponentActivity() {
             root.removeCallbacks(hideTools)
             saveView()
         }
-        redrawLiveViewer = ::render
+        redrawLiveViewer = {
+            releaseControl()
+            render()
+        }
+        releaseViewerControl = { releaseControl() }
         render()
 
         val connection = LiveConnection(
@@ -630,6 +716,11 @@ class MainActivity : ComponentActivity() {
                 if (next == null) {
                     mute()
                     connected = false
+                    pairhopReady = false
+                    displayedFrame = false
+                    requestingDisplay = null
+                    virtualShared = false
+                    releaseControl(notifyHost = false)
                     latency = null
                 } else {
                     availability.reset()
@@ -640,6 +731,7 @@ class MainActivity : ComponentActivity() {
                 val monitorsChanged = availability.count != count
                 val actual = availability.receive(request.screen, count)
                 val target = frameScreen()
+                if (requestedScreen != null && requestedScreen != target) releaseControl()
                 if (actual == target) {
                     if (!displayedFrame || presented != target) {
                         presented = target
@@ -669,6 +761,36 @@ class MainActivity : ComponentActivity() {
             onStatus = { message ->
                 quality = message
                 setTools()
+            },
+            onPairhop = { event ->
+                when (event) {
+                    PairhopEvent.READY -> pairhopReady = true
+                    PairhopEvent.CONTROL_ON -> {
+                        val target = requestedScreen
+                        if (target != null && !releasingControl && canPointAt(target)) {
+                            controlGranted = true
+                        } else if (!releasingControl) {
+                            releasingControl = session?.pairhop("release control") == true
+                        }
+                    }
+                    PairhopEvent.CONTROL_OFF -> releaseControl(notifyHost = false)
+                    PairhopEvent.SECOND_ON, PairhopEvent.SECOND_OFF -> {
+                        if (requestingDisplay == "second") {
+                            requestingDisplay = null
+                            notice(if (event == PairhopEvent.SECOND_ON) "Second display shared. Choose Second or Both."
+                                else "The second display wasn’t shared. Check your Mac.")
+                        }
+                    }
+                    PairhopEvent.VIRTUAL_ON, PairhopEvent.VIRTUAL_OFF -> {
+                        virtualShared = event == PairhopEvent.VIRTUAL_ON
+                        if (requestingDisplay == "virtual") {
+                            requestingDisplay = null
+                            notice(if (virtualShared) "Virtual display shared. Choose Second or Both."
+                                else "The virtual display wasn’t shared. Check your Mac.")
+                        }
+                    }
+                }
+                syncControls()
             },
             onAudioError = {
                 mute()
@@ -722,6 +844,7 @@ class MainActivity : ComponentActivity() {
         clearViewer?.invoke()
         clearViewer = null
         redrawLiveViewer = null
+        releaseViewerControl = null
         root.keepScreenOn = false
         home(error)
     }
@@ -741,6 +864,7 @@ class MainActivity : ComponentActivity() {
         topResumed = isTopResumedActivity
         root.keepScreenOn = topResumed && live != null
         if (!isTopResumedActivity) {
+            releaseViewerControl?.invoke()
             if (microphone != null) mute()
             if (live?.reconnecting == true) disconnect("Connection ended when the app left the foreground.")
             stopScanForFocusLoss()
@@ -753,6 +877,7 @@ class MainActivity : ComponentActivity() {
 
     override fun onPause() {
         root.keepScreenOn = false
+        releaseViewerControl?.invoke()
         if (microphone != null) mute()
         stopScanForFocusLoss()
         super.onPause()

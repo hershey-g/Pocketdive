@@ -9,7 +9,14 @@ import kotlin.math.max
 import kotlin.math.min
 import kotlin.math.pow
 
-// No session reference. All navigation affects this canvas or its local controls.
+internal data class PointerPoint(val x: Float, val y: Float)
+internal sealed interface DesktopPointer {
+    data class Click(val point: PointerPoint) : DesktopPointer
+    data class Drag(val from: PointerPoint, val to: PointerPoint) : DesktopPointer
+    data class Scroll(val point: PointerPoint, val horizontal: Float, val vertical: Float) : DesktopPointer
+}
+
+// The canvas emits completed gestures. Session authorization is handled by the viewer.
 internal class Desktop(context: Context) : View(context) {
     data class Viewport(
         val zoom: Float = 1f,
@@ -36,6 +43,24 @@ internal class Desktop(context: Context) : View(context) {
     var onSwitchScreen: ((direction: Int) -> Unit)? = null
     var onViewportChanged: ((Viewport) -> Unit)? = null
 
+    var onPointer: ((DesktopPointer) -> Unit)? = null
+        set(next) {
+            if (field === next) return
+            field = next
+            remoteDown = null
+            movingWorkspace = false
+            swipeAllowed = false
+            contentDescription = if (next == null) navigationHint else
+                "Remote control active. Tap to click, drag to move, or scroll."
+        }
+
+    private data class RemoteDown(val x: Float, val y: Float, val bounds: RectF, val point: PointerPoint)
+    private var remoteDown: RemoteDown? = null
+    private var remoteDragged = false
+    private var remoteSequence = false
+    private val navigationHint = "Desktop. Tap to show controls. Scroll or pinch to zoom. " +
+        "Double tap to fit or restore zoom. Swipe sideways to switch screens when fitted."
+
     var viewport = Viewport()
         private set
     private var image: Bitmap? = null
@@ -54,8 +79,7 @@ internal class Desktop(context: Context) : View(context) {
         setBackgroundColor(Color.BLACK)
         isClickable = true
         isFocusable = true
-        contentDescription = "Desktop. Tap to show controls. Scroll or pinch to zoom. " +
-            "Double tap to fit or restore zoom. Swipe sideways to switch screens when fitted."
+        contentDescription = navigationHint
     }
 
     private fun baseScale(frame: Bitmap): Float {
@@ -171,7 +195,51 @@ internal class Desktop(context: Context) : View(context) {
         return true
     }
 
+    private fun remoteTouch(event: MotionEvent): Boolean {
+        val sender = onPointer
+        when (event.actionMasked) {
+            MotionEvent.ACTION_DOWN -> {
+                remoteSequence = true
+                remoteDragged = false
+                remoteDown = if (sender != null && event.buttonState and MotionEvent.BUTTON_SECONDARY == 0 &&
+                    frameRect(destination)) {
+                    pointerPoint(destination.left, destination.top, destination.width(), destination.height(),
+                        event.x, event.y)?.let { RemoteDown(event.x, event.y, RectF(destination), it) }
+                } else null
+                parent?.requestDisallowInterceptTouchEvent(true)
+            }
+            MotionEvent.ACTION_POINTER_DOWN -> remoteDown = null
+            MotionEvent.ACTION_MOVE -> {
+                val down = remoteDown
+                if (down != null && (abs(event.x - down.x) > slop || abs(event.y - down.y) > slop)) {
+                    remoteDragged = true
+                }
+            }
+            MotionEvent.ACTION_UP, MotionEvent.ACTION_CANCEL -> {
+                val down = remoteDown
+                remoteDown = null
+                remoteSequence = false
+                parent?.requestDisallowInterceptTouchEvent(false)
+                if (event.actionMasked == MotionEvent.ACTION_UP && sender != null && down != null &&
+                    frameRect(destination) && destination == down.bounds) {
+                    val end = pointerPoint(destination.left, destination.top, destination.width(), destination.height(),
+                        event.x, event.y)
+                    if (end != null) {
+                        val dragged = remoteDragged || abs(event.x - down.x) > slop || abs(event.y - down.y) > slop
+                        if (!dragged) sender(DesktopPointer.Click(end))
+                        else if (end != down.point) sender(DesktopPointer.Drag(down.point, end))
+                    }
+                }
+            }
+        }
+        return true
+    }
+
     override fun onTouchEvent(event: MotionEvent): Boolean {
+        if (onPointer != null || remoteSequence && event.actionMasked != MotionEvent.ACTION_DOWN) {
+            return remoteTouch(event)
+        }
+        remoteSequence = false
         val action = event.actionMasked
         if (action == MotionEvent.ACTION_DOWN) {
             downX = event.x
@@ -210,6 +278,15 @@ internal class Desktop(context: Context) : View(context) {
     override fun onGenericMotionEvent(event: MotionEvent): Boolean {
         if (event.actionMasked == MotionEvent.ACTION_SCROLL) {
             val scroll = event.getAxisValue(MotionEvent.AXIS_VSCROLL)
+            val sender = onPointer
+            if (sender != null) {
+                val horizontal = event.getAxisValue(MotionEvent.AXIS_HSCROLL)
+                if ((scroll != 0f || horizontal != 0f) && frameRect(destination)) {
+                    pointerPoint(destination.left, destination.top, destination.width(), destination.height(),
+                        event.x, event.y)?.let { sender(DesktopPointer.Scroll(it, horizontal, scroll)) }
+                }
+                return true
+            }
             if (scroll != 0f) {
                 scaleTo(viewport.zoom * 1.18f.pow(scroll), event.x, event.y)
                 return true
@@ -218,15 +295,28 @@ internal class Desktop(context: Context) : View(context) {
         return super.onGenericMotionEvent(event)
     }
 
-    override fun onDraw(canvas: Canvas) {
-        val frame = image ?: return
+    private fun frameRect(rect: RectF): Boolean {
+        val frame = image ?: return false
+        if (width <= 0 || height <= 0) return false
         val state = clamp(viewport)
         val scale = baseScale(frame) * state.zoom
         val x = frame.width * scale / 2
         val y = frame.height * scale / 2
         val cx = width * (.5f + state.panX + state.workspaceX)
         val cy = height * (.5f + state.panY + state.workspaceY)
-        destination.set(cx - x, cy - y, cx + x, cy + y)
-        canvas.drawBitmap(frame, null, destination, paint)
+        rect.set(cx - x, cy - y, cx + x, cy + y)
+        return true
     }
+
+    override fun onDraw(canvas: Canvas) {
+        val frame = image ?: return
+        if (frameRect(destination)) canvas.drawBitmap(frame, null, destination, paint)
+    }
+}
+
+internal fun pointerPoint(left: Float, top: Float, width: Float, height: Float, x: Float, y: Float): PointerPoint? {
+    if (width <= 0 || height <= 0) return null
+    val u = (x - left) / width
+    val v = (y - top) / height
+    return if (u >= 0f && u < 1f && v >= 0f && v < 1f) PointerPoint(u, v) else null
 }
