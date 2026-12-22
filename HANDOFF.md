@@ -63,7 +63,7 @@ Pair the iPhone in Xcode Device Hub. On iOS 27 with Xcode 27, try Pair Nearby De
 
 ### Meta Ray-Ban Display developer setup
 
-The iPhone target resolves Meta Wearables DAT 1.2.0 through Swift Package Manager. Use Xcode 26.4 or later. Install Meta AI on the physical iPhone, pair the glasses there, update the glasses firmware and enable Developer Mode in Meta AI. Use your own Apple signing team and iPhone bundle identifier. The callback scheme defaults to that bundle identifier with a `.wearables` suffix. If you override `META_CALLBACK_SCHEME`, keep it unique to your build.
+The iPhone target resolves Meta Wearables DAT 1.2.0 through Swift Package Manager. Use Xcode 27 or later. Install Meta AI on the physical iPhone, pair the glasses there, update the glasses firmware and enable Developer Mode in Meta AI. Use your own Apple signing team and iPhone bundle identifier. The callback scheme defaults to that bundle identifier with a `.wearables` suffix. If you override `META_CALLBACK_SCHEME`, keep it unique to your build.
 
 Developer Mode uses the default `META_APP_ID` of `0` and an unset `CLIENT_TOKEN`. For a Wearables Developer Center release channel, override those values through local Xcode build settings and set the corresponding Apple team in Signing & Capabilities. Keep identifiers and tokens for your Meta project out of Git. The display uses Bluetooth LE and requires the Bluetooth usage description and `bluetooth-central` declaration. Bluetooth Classic accessories and glasses camera over Wi-Fi are outside this integration. The iPhone target links the display and core modules, with DAT analytics and crash reporting opted out. [Meta Display Access sample](https://github.com/meta/meta-wearables-dat-ios/tree/main/samples/DisplayAccess)
 

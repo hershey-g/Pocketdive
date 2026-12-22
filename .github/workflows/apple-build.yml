@@ -56,7 +56,7 @@ jobs:
           python3 scripts/source.py --output "$RUNNER_TEMP/Pocketdive-source.zip"
 
   compile:
-    runs-on: macos-15
+    runs-on: xcode-27
     timeout-minutes: 12
     steps:
       - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
@@ -66,6 +66,8 @@ jobs:
         run: |
           plutil -lint Info.plist Mac/Info.plist
           xcrun swiftc -typecheck -target arm64-apple-macos14 Mac/*.swift
+      - name: Test private iPhone viewer
+        run: bash scripts/test_private_viewer.sh
       - name: Compile iPhone app without signing
         run: |
           xcodebuild -quiet -project Pocketdive.xcodeproj -scheme Pocketdive -configuration Debug \

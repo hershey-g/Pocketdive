@@ -3,7 +3,7 @@
 <key>CFBundleExecutable</key><string>Pocketdive</string>
 <key>CFBundleDisplayName</key><string>Pairhop</string>
 <key>CFBundleName</key><string>Pocketdive</string>
-<key>CFBundleShortVersionString</key><string>0.4.0</string>
+<key>CFBundleShortVersionString</key><string>$(MARKETING_VERSION)</string>
 <key>UISupportedInterfaceOrientations</key><array><string>UIInterfaceOrientationPortrait</string></array>
 <key>CFBundleURLTypes</key>
 <array><dict>
@@ -22,7 +22,7 @@
 <string>bluetooth-central</string>
 </array>
 <key>NSBluetoothAlwaysUsageDescription</key><string>Connect to your Meta glasses when you choose Connect.</string>
-<key>CFBundleVersion</key><string>12</string>
+<key>CFBundleVersion</key><string>$(CURRENT_PROJECT_VERSION)</string>
 <key>PocketdiveSite</key><string>https://pocketdive.hersheyg.app</string>
 <key>CFBundlePackageType</key><string>APPL</string>
 <key>NSCameraUsageDescription</key><string>Scan your computer’s pairing code, or share what you point at with Skydive on your Mac when you tap Camera.</string>
