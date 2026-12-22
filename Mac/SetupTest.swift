@@ -2085,15 +2085,35 @@ private func b64(_ text: String) -> String { Data(text.utf8).base64EncodedString
     else { return bad("return to the paired card without a stale private network error") }
 
     m.pairXR()
+    let layout = NSHostingController(rootView: Panel(m: m))
+    func measuredPanel(height: CGFloat) -> CGSize {
+      pump(0.03)
+      return layout.sizeThatFits(in: CGSize(width: 358, height: height))
+    }
+    let inactive = measuredPanel(height: m.menuHeight)
+    guard MenuMark.image().size == MenuMark.image(status: "display").size
+    else { return bad("sharing badge moves the menu anchor") }
     m.shareSecondDisplay = true
     m.share(true)
     guard let helper = m.child, log.args.last?.contains("-second-display") == true else { return bad("XR host missing display consent") }
     let invitation = "R1:synthetic-self-test"
     guard m.take("ready " + invitation, from: helper), m.running, m.showsPrivateQR
     else { return bad("private host opens the QR automatically") }
-    let layout = NSHostingController(rootView: Panel(m: m))
-    let size = layout.sizeThatFits(in: CGSize(width: 358, height: m.menuHeight))
-    guard size.width == 358, size.height > 360, size.height <= m.menuHeight else { return bad("XR pairing menu fits") }
+    let available = m.menuHeight
+    let size = measuredPanel(height: inactive.height)
+    guard size.width == 358, size.height > inactive.height, size.height <= available
+    else { return bad("sharing panel grows from its previous height to fit the QR") }
+
+    m.menuHeight = 320
+    guard measuredPanel(height: available) == CGSize(width: 358, height: 320), m.showsPrivateQR
+    else { return bad("short display uses a capped scrolling QR panel") }
+
+    m.menuHeight = available
+    m.setPrivateQRVisible(false)
+    let hidden = measuredPanel(height: size.height)
+    guard hidden.width == size.width, hidden.height < size.height else { return bad("sharing panel shrinks after Done") }
+    m.setPrivateQRVisible(true)
+    guard measuredPanel(height: hidden.height) == size else { return bad("sharing panel grows again for Pair a device") }
 
     m.copyPrivateInvitation(to: board, expiresAfter: .milliseconds(10))
     guard board.string(forType: .string) == invitation, m.privateInvitationCopied,

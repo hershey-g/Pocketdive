@@ -1739,10 +1739,8 @@ func makeCode(_ invitation: String) -> NSImage? {
   var item: NSStatusItem!
   /// The menu, popped out while a phone pairs. See popoverDidClose.
   private(set) var pairWindow: NSWindow?
-  private weak var menuWindow: NSWindow?
   private var menuAnchor = CGRect.zero
   private var menuArea = CGRect.zero
-  private var fitting = false
   private var modeTimer: Timer?
   private let glassesStatus = GlassesStatus()
   func applicationDidFinishLaunching(_ n: Notification) {
@@ -1810,7 +1808,15 @@ func makeCode(_ invitation: String) -> NSImage? {
     model.showSetup = { [weak self] in self?.showMenu() }
     pop.behavior = .transient
     pop.animates = false
-    pop.contentViewController = NSHostingController(rootView: Panel(m: model))
+    let host = NSHostingController(rootView: Panel(m: model) { [weak self] size in
+      // Apply the SwiftUI size after the current layout pass.
+      DispatchQueue.main.async {
+        guard let pop = self?.pop, pop.isShown, size.width > 0, size.height > 0, pop.contentSize != size else { return }
+        pop.contentSize = size
+      }
+    })
+    host.sizingOptions = []
+    pop.contentViewController = host
     let center = NSWorkspace.shared.notificationCenter
     center.addObserver(self, selector: #selector(willSleep), name: NSWorkspace.willSleepNotification, object: nil)
     center.addObserver(
@@ -1847,11 +1853,6 @@ func makeCode(_ invitation: String) -> NSImage? {
     }
   }
   func popoverDidClose(_ notification: Notification) {
-    if let window = menuWindow {
-      NotificationCenter.default.removeObserver(self, name: NSWindow.didResizeNotification, object: window)
-      NotificationCenter.default.removeObserver(self, name: NSWindow.didMoveNotification, object: window)
-    }
-    menuWindow = nil
     if model.shouldPopOut && !model.testMode {
       model.trace("popover closed, popping out")
       popOut()
@@ -1876,9 +1877,8 @@ func makeCode(_ invitation: String) -> NSImage? {
     window.collectionBehavior = [.canJoinAllSpaces, .fullScreenAuxiliary]
     window.delegate = self
     if !menuAnchor.isEmpty {
-      let size = window.frame.size
-      let x = min(max(menuAnchor.midX - size.width / 2, menuArea.minX + 8), menuArea.maxX - size.width - 8)
-      window.setFrameTopLeftPoint(NSPoint(x: x, y: menuArea.maxY - 8))
+      let frame = MenuPlacement.frame(size: window.frame.size, anchor: menuAnchor, visible: menuArea, margin: 8)
+      window.setFrameTopLeftPoint(NSPoint(x: frame.minX, y: menuArea.maxY - 8))
     } else {
       window.center()
     }
@@ -1905,21 +1905,8 @@ func makeCode(_ invitation: String) -> NSImage? {
   func popoverDidShow(_ notification: Notification) {
     model.trace("popover shown")
     guard let window = pop.contentViewController?.view.window else { return }
-    menuWindow = window
-    // Keep this transient menu under its button and above the floating
-    // Skydive launcher. Its transparent window margins do not affect layout.
+    // NSPopover positions its own window as contentSize changes.
     window.level = NSWindow.Level(rawValue: NSWindow.Level.popUpMenu.rawValue + 4)
-    for event in [NSWindow.didResizeNotification, NSWindow.didMoveNotification] {
-      NotificationCenter.default.addObserver(self, selector: #selector(fitMenu), name: event, object: window)
-    }
-    fitMenu()
-  }
-  @objc private func fitMenu() {
-    guard !fitting, let window = menuWindow, !menuArea.isEmpty else { return }
-    fitting = true
-    defer { fitting = false }
-    let target = MenuPlacement.frame(size: window.frame.size, anchor: menuAnchor, visible: menuArea)
-    if window.frame != target { window.setFrame(target, display: true) }
   }
   /// Lock, sleep, fast user switching: stop everything, including the trusted listener.
   @objc func willSleep() { stopEverything("sleep") }
@@ -1932,6 +1919,9 @@ func makeCode(_ invitation: String) -> NSImage? {
     pairWindow?.close()
   }
   @objc func screensChanged() {
+    if pop.isShown, let button = item.button, let window = button.window, let screen = window.screen ?? NSScreen.main {
+      updateMenuBounds(button, in: window, on: screen)
+    }
     model.displaysChanged()
     glassesStatus.update(mode: model.glassesMode)
   }
@@ -1975,12 +1965,19 @@ func makeCode(_ invitation: String) -> NSImage? {
       return
     }
     guard let b = item.button, let window = b.window, let screen = window.screen ?? NSScreen.main else { return }
-    menuAnchor = window.convertToScreen(b.convert(b.bounds, to: nil))
-    menuArea = screen.visibleFrame
-    model.menuHeight = min(650, max(120, menuArea.height - 60))
+    updateMenuBounds(b, in: window, on: screen)
     model.opened()
+    if let host = pop.contentViewController as? NSHostingController<Panel> {
+      pop.contentSize = host.sizeThatFits(in: CGSize(width: 358, height: model.menuHeight))
+    }
     pop.show(relativeTo: b.bounds, of: b, preferredEdge: .minY)
     pop.contentViewController?.view.window?.makeKey()
+  }
+  private func updateMenuBounds(_ button: NSStatusBarButton, in window: NSWindow, on screen: NSScreen) {
+    menuAnchor = window.convertToScreen(button.convert(button.bounds, to: nil))
+    menuArea = screen.visibleFrame
+    let height = min(650, max(120, menuArea.height - 60))
+    if model.menuHeight != height { model.menuHeight = height }
   }
   func applicationShouldHandleReopen(_ s: NSApplication, hasVisibleWindows flag: Bool) -> Bool {
     showMenu()

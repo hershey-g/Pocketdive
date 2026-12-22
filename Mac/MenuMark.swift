@@ -6,8 +6,15 @@ import AppKit
 @MainActor enum MenuMark {
   static func image(status: String? = nil) -> NSImage {
     let badge = status.flatMap { NSImage(systemSymbolName: $0, accessibilityDescription: nil) }
-    let size = NSSize(width: badge == nil ? 19 : 36, height: 18)
+    // Keep the status item anchor in place when the sharing badge appears.
+    let size = NSSize(width: 36, height: 18)
     let image = NSImage(size: size, flipped: true) { _ in
+      NSGraphicsContext.saveGraphicsState()
+      let center = NSAffineTransform()
+      if badge == nil {
+        center.translateX(by: (size.width - 19) / 2, yBy: 0)
+        center.concat()
+      }
       NSColor.black.set()
       let canopy = NSBezierPath()
       canopy.move(to: .init(x: 0.5, y: 9.5))
@@ -39,6 +46,7 @@ import AppKit
       lines.stroke()
       NSBezierPath(roundedRect: NSRect(x: 7.5, y: 12.5, width: 4, height: 5.5),
                    xRadius: 1, yRadius: 1).fill()
+      NSGraphicsContext.restoreGraphicsState()
       badge?.draw(in: .init(x: 21, y: 1.5, width: 15, height: 15), from: .zero,
                   operation: .sourceOver, fraction: 1, respectFlipped: true, hints: nil)
       return true

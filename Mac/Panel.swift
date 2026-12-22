@@ -8,6 +8,7 @@ private let sky = Bundle.main.url(forResource: "sky", withExtension: "webp").fla
 
 struct Panel: View {
   @ObservedObject var m: Model
+  private let onSizeChange: ((CGSize) -> Void)?
   @State private var settings = false
   @State private var advanced = false
   @State private var privatePairingBlocked = false
@@ -16,8 +17,9 @@ struct Panel: View {
   @State private var confirmForget = false
   @FocusState private var codeFocused: Bool
 
-  init(m: Model, confirmingForget: Bool = false) {
+  init(m: Model, confirmingForget: Bool = false, onSizeChange: ((CGSize) -> Void)? = nil) {
     _m = ObservedObject(wrappedValue: m)
+    self.onSizeChange = onSizeChange
     _confirmForget = State(initialValue: confirmingForget)
   }
 
@@ -27,6 +29,7 @@ struct Panel: View {
       ScrollView { menu }.frame(height: m.menuHeight)
     }.frame(width: 358).frame(maxHeight: m.menuHeight)
       .fixedSize(horizontal: false, vertical: true).background(ink)
+      .onGeometryChange(for: CGSize.self) { $0.size } action: { onSizeChange?($0) }
       .onDisappear {
         settings = false; advanced = false; terms = false; accessHelp = false; confirmForget = false
         privatePairingBlocked = false
