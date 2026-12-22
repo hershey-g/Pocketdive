@@ -98,7 +98,7 @@ Private R1 viewers use a direct route to one private IPv4 address on TCP 49721. 
 
 The R1 QR or text invitation contains a **reusable bearer credential** and certificate pin. Never send one in chat or commit it. The host uses the OS credential store. The iPhone uses its device-only Keychain. Forgetting a host removes only the viewer’s local copy. To revoke all invitations, stop sharing, then run the standalone helper locally with `-ip YOUR_PRIVATE_IP -reset -pair` after confirming the reset with the owner. Keep its output private, stop it with Control-C, restart menu sharing and re-pair. One authenticated session is allowed at a time.
 
-The native iPhone app is view-only for touch input. The Mac menu and standalone hosts drop legacy pointer and keyboard requests. Skydive can act on spoken instructions. Other apps using the default microphone can receive the forwarded audio. There is no return audio. This prototype has not had an independent security audit.
+The native iPhone and XR apps start in view-only mode. Only the Mac menu can authorize pointer actions for the current connection. The Mac menu and standalone hosts drop legacy pointer and keyboard requests. Skydive can act on spoken instructions. Other apps using the default microphone can receive the forwarded audio. There is no return audio. This prototype has not had an independent security audit.
 
 ## 6. Change the code
 
