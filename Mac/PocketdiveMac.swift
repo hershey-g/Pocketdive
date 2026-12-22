@@ -157,6 +157,11 @@ func makeCode(_ invitation: String) -> NSImage? {
   @Published var address = privateAddress() ?? "No private network"
   @Published var peer = Host.current().localizedName ?? "This Mac"
   private var privatePeerAddress: String?
+  private var privateXrClient: String?
+  var auraActive: Bool {
+    running && connected && !browser && !pocket && !trustedListening
+      && privatePeerAddress != nil && privateXrClient == "aura"
+  }
   @Published var notice = ""
   @Published var driver = Inputs.cable != nil
   @Published var login = SMAppService.mainApp.status == .enabled
@@ -998,6 +1003,7 @@ func makeCode(_ invitation: String) -> NSImage? {
     connected = false
     peer = Host.current().localizedName ?? "This Mac"
     privatePeerAddress = nil
+    privateXrClient = nil
     updateIcon?()
   }
   func copyLink() {
@@ -1314,8 +1320,15 @@ func makeCode(_ invitation: String) -> NSImage? {
       handleTrust(value)
     case "xr-client":
       guard running, connected, !browser, !pocket, !trustedListening, let privatePeerAddress else { return }
-      if value == "aura" { peer = "Pairhop XR · XREAL Aura · " + privatePeerAddress }
-      if value == "android" { peer = "Pairhop XR · Android · " + privatePeerAddress }
+      let device: String
+      switch value {
+      case "aura": device = "XREAL Aura"
+      case "android": device = "Android"
+      default: return
+      }
+      privateXrClient = value
+      peer = "Pairhop XR · " + device + " · " + privatePeerAddress
+      updateIcon?()
     case "session":
       if value == "-" {
         if trustedListening {
@@ -1353,6 +1366,7 @@ func makeCode(_ invitation: String) -> NSImage? {
           activeSession = ProcessInfo.processInfo.beginActivity(
             options: [.idleSystemSleepDisabled], reason: "Pocketdive phone session")
         }
+        privateXrClient = nil
         privatePeerAddress = browser || pocket ? nil : value
         peer = browser || pocket ? "iPhone browser" : "Private viewer · " + value
         connected = true
@@ -1541,6 +1555,7 @@ func makeCode(_ invitation: String) -> NSImage? {
   private var menuArea = CGRect.zero
   private var fitting = false
   private var modeTimer: Timer?
+  private let auraStatus = AuraStatus()
   func applicationDidFinishLaunching(_ n: Notification) {
     model.testMode = CommandLine.arguments.contains("--self-test")
     if model.testMode {
@@ -1727,7 +1742,10 @@ func makeCode(_ invitation: String) -> NSImage? {
     pop.performClose(nil)
     pairWindow?.close()
   }
-  @objc func screensChanged() { model.displaysChanged() }
+  @objc func screensChanged() {
+    model.displaysChanged()
+    auraStatus.update(visible: model.auraActive)
+  }
   @objc func recheckMode() { model.recheckTrustedMode() }
   /// A phone joined and the six digits are due: bring the app forward and make
   /// the menu or the pop-out key, so typing lands in the field.
@@ -1756,6 +1774,7 @@ func makeCode(_ invitation: String) -> NSImage? {
     let badge = model.voice ? "mic.fill" : model.connected ? "iphone.gen3" : model.running ? "display" : nil
     item.button?.image = MenuMark.image(status: badge)
     item.button?.toolTip = "Pocketdive · " + model.status
+    auraStatus.update(visible: model.auraActive)
   }
   @objc func toggle() {
     if pairWindow != nil {
