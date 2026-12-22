@@ -1193,16 +1193,25 @@ struct MenuScreen: View {
 
   // MARK: Upright, like the web app
 
+  private func canvas(_ frame: UIImage, zoom: Int = 0) -> some View {
+    let touch: ((TouchAction) -> Void)?
+    if viewer.touchControl.isGranted {
+      touch = { action in viewer.sendTouch(action) }
+    } else {
+      touch = nil
+    }
+    return RemoteCanvas(frame: frame, zoomTick: zoom, screen: viewer.display,
+      onDetail: viewer.setScreenDetail, onTouch: touch)
+      .accessibilityLabel("Shared Mac screen")
+  }
+
   private func upright(_ frame: UIImage) -> some View {
     VStack(spacing: 0) {
       topBar
       if viewer.capabilities.count > 1 { tabs }
       ZStack(alignment: .bottomTrailing) {
         Color.black
-        RemoteCanvas(
-          frame: frame, zoomTick: zoomTick, screen: viewer.display, onDetail: viewer.setScreenDetail,
-          onTouch: viewer.touchControl.isGranted ? viewer.sendTouch : nil)
-          .accessibilityLabel("Shared Mac screen")
+        canvas(frame, zoom: zoomTick)
         HStack(spacing: 10) {
           overlayButton("plus.magnifyingglass", "Zoom") { zoomTick += 1 }
           overlayButton("arrow.up.left.and.arrow.down.right", "Fullscreen") { fullscreen = true }
@@ -1355,9 +1364,7 @@ struct MenuScreen: View {
       let h = min(proxy.size.width, proxy.size.height)
       ZStack {
         Color.black
-        RemoteCanvas(frame: frame, screen: viewer.display, onDetail: viewer.setScreenDetail,
-          onTouch: viewer.touchControl.isGranted ? viewer.sendTouch : nil)
-          .accessibilityLabel("Shared Mac screen")
+        canvas(frame)
         VStack(spacing: 10) {
           Spacer()
           if let text = statusText {
