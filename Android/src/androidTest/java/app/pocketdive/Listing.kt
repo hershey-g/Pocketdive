@@ -70,7 +70,7 @@ internal class Listing(private val activity: Activity) {
         paint.typeface = Typeface.DEFAULT_BOLD
         paint.color = Color.WHITE
         paint.textSize = 64f
-        canvas.drawText("Pocketdive", 76f, 274f, paint)
+        canvas.drawText("Pairhop XR", 76f, 274f, paint)
         paint.typeface = Typeface.DEFAULT
         paint.color = Color.rgb(105, 231, 200)
         paint.textSize = 29f

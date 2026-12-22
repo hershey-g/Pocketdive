@@ -124,20 +124,26 @@ class DemoCheck : Instrumentation() {
     private fun checkDisplays(activity: Activity) {
         // Inspect the displayed bitmap in the debug viewer without exposing it in the app API.
         val image = Desktop::class.java.getDeclaredField("image").apply { isAccessible = true }
-        fun waitForDisplay(label: String, width: Int) {
+        fun waitForDisplay(label: String, width: Int, height: Int = 500) {
             var observed = "no bitmap"
-            await({ "Expected $label selected with ${width}x500. Last frame: $observed" }) {
+            await({ "Expected $label selected with ${width}x$height. Last frame: $observed" }) {
                 val root = activity.window.decorView
                 val desktop = find(root) { it as? Desktop }
                 val bitmap = desktop?.let { image.get(it) as? Bitmap }
                 observed = bitmap?.let { "${it.width}x${it.height}" } ?: "no bitmap"
                 val selected = find(root, label)?.isSelected == true
-                selected && bitmap != null && bitmap.width == width && bitmap.height == 500
+                selected && bitmap != null && bitmap.width == width && bitmap.height == height
             }
         }
         waitForDisplay("Both", 1616)
         waitFor(activity, "Main", true)
         waitForDisplay("Main", 800)
+        waitFor(activity, "Second", true)
+        waitForDisplay("Second", 800)
+        waitFor(activity, "+", true)
+        waitForDisplay("Second", 1600, 1000)
+        waitFor(activity, "Fit", true)
+        waitForDisplay("Second", 800)
         waitFor(activity, "Both", true)
         waitForDisplay("Both", 1616)
     }
@@ -155,6 +161,11 @@ class DemoCheck : Instrumentation() {
             val activity = startActivitySync(Intent(targetContext, MainActivity::class.java)
                 .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK))
             val listing = Listing(activity)
+            await({ "No tour or pairing screen" }) {
+                val root = activity.window.decorView
+                find(root, "Skip")?.let { if (it.isShown) it.performClick() }
+                find(root, "Pair a computer")?.isShown == true
+            }
             waitFor(activity, "Pair a computer")
             runOnMainSync {
                 listing.screen("home")
