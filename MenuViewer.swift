@@ -1410,6 +1410,10 @@ struct MenuScreen: View {
       step("4", "Fullscreen for reading.", "The expand button turns the screen sideways to fill your phone. Tap the shrink button to come back.")
       Text("Keep your Mac awake and unlocked. If you switch apps or lose service, come back here to reconnect. " + MenuTrust.helpEndNote(canReconnect: viewer.canReconnect))
         .font(.footnote).foregroundStyle(.secondary)
+      Divider()
+      Text("Pairhop by Hershey G").font(.footnote.weight(.semibold))
+      Text("Pairhop lets you see your Mac’s screens, show your phone camera and talk to Skydive from your phone. Skydive is a product of OpenAI. Pairhop is an independent project and is not affiliated with or endorsed by OpenAI.")
+        .font(.footnote).foregroundStyle(.secondary)
     }.padding(20).frame(maxWidth: .infinity, alignment: .leading)
   }
 

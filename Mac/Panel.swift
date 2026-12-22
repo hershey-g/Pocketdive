@@ -335,6 +335,9 @@ struct Panel: View {
         Image(systemName: "chevron.right")
       }.font(.system(size: 13, weight: .medium)).contentShape(Rectangle())
     }.buttonStyle(.plain)
+    Divider()
+    Text("Pairhop by Hershey G").font(.system(size: 13, weight: .semibold))
+    detail("Pairhop lets you see your Mac’s screens, show your phone camera and talk to Skydive from your phone. Skydive is a product of OpenAI. Pairhop is an independent project and is not affiliated with or endorsed by OpenAI.")
   }
 
   private func permission(_ title: String, _ symbol: String, _ granted: Bool,

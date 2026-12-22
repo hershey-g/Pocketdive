@@ -62,6 +62,7 @@ export function Brand() {
         <rect x="19" y="33" width="10" height="14" rx="3" fill="currentColor" />
       </svg>
       Pairhop
+      <span className="by">by Hershey G</span>
     </div>
   )
 }
@@ -513,6 +514,12 @@ export default function App() {
               </div>
             )}
           </section>
+          <footer className="credit">
+            <p>
+              Pairhop by Hershey G lets you see your Mac’s screens, show your phone camera and talk to Skydive from your phone. A fork of Pocketdive by Samraaj Bath, GPL-3.0-only.
+            </p>
+            <p>Skydive is a product of OpenAI. Pairhop is an independent project and is not affiliated with or endorsed by OpenAI.</p>
+          </footer>
         </main>
       )}
       {panel && <Sheet panel={panel} show={show} close={() => show(undefined)} />}
