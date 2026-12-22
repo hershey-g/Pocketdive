@@ -58,6 +58,22 @@ struct Panel: View {
         } else if settings {
           preferences
         } else {
+          if m.showsPairXRShortcut && !confirmForget {
+            Button(action: openPairXR) {
+              HStack {
+                Label("Pairhop XR", systemImage: "vision.pro")
+                Spacer()
+                Image(systemName: "chevron.right").foregroundStyle(.secondary)
+              }
+              .font(.system(size: 14, weight: .semibold))
+              .padding(.horizontal, 12).padding(.vertical, 10)
+              .background(.white.opacity(0.08), in: .rect(cornerRadius: 10))
+              .contentShape(Rectangle())
+            }
+            .buttonStyle(.plain)
+            .accessibilityHint("Open sharing for your glasses")
+            if privatePairingBlocked { detail(pairXRBlockedMessage) }
+          }
           switch m.mainScreen {
           case .privateViewer: privateViewer
           case .live: live
@@ -126,7 +142,6 @@ struct Panel: View {
           }.font(.system(size: 13, weight: .medium))
         }.padding(12).background(.white.opacity(0.07), in: .rect(cornerRadius: 12))
       } else {
-        action("Add Pairhop XR", "vision.pro") { m.pairXR() }.disabled(!m.canPairXR)
         Button("Forget this iPhone") { confirmForget = true }
           .buttonStyle(.plain).foregroundStyle(Color.white.opacity(0.72)).font(.system(size: 12))
       }
@@ -294,7 +309,7 @@ struct Panel: View {
   private var meter: some View {
     HStack {
       Image(systemName: m.voice ? "mic.fill" : "mic.slash").foregroundStyle(m.voice ? blue : Color.gray)
-      Text(m.voice ? "Phone mic live" : "Phone mic off")
+      Text(m.microphoneStatusLabel)
       Spacer()
       HStack(spacing: 3) {
         ForEach(0..<18) { i in
@@ -351,14 +366,14 @@ struct Panel: View {
 
   @ViewBuilder private var advancedSettings: some View {
     heading("Advanced", "slider.horizontal.3")
-    setting("Use iPhone as Mac mic",
-      "Unmute to switch your Mac’s input to your phone. Mute to switch it back.", $m.automatic)
+    setting("Use connected device as Mac mic",
+      "Unmute on your phone or glasses to use its mic on your Mac. Mute to switch back.", $m.automatic)
       .disabled(m.voice)
     setting("Sync Skydive’s mic",
-      "Unmute on your phone to start listening in Skydive. Mute to stop.", $m.autoListen)
+      "Unmute on your phone or glasses to start listening in Skydive. Mute to stop.", $m.autoListen)
       .disabled(m.voice || (m.pocket && m.connected))
     if m.pocket && m.connected { detail("Change Skydive sync after this session.") }
-    else if m.voice { detail("Mute your phone before changing voice settings.") }
+    else if m.voice { detail("Mute your device before changing voice settings.") }
     Divider()
     HStack {
       Button("Open Skydive  ⌃Space") { m.shortcut(false) }
@@ -368,13 +383,26 @@ struct Panel: View {
       Divider()
       Text("Other ways to connect").font(.headline)
       Button("Pair from a browser on this Mac") { m.openPocketdive() }
-      Button("Use Pairhop XR or the iPhone app") {
-        m.privateSharing(true)
-        privatePairingBlocked = !m.privateMode
-        if m.privateMode { settings = false; advanced = false }
+      if !m.poppedOut {
+        Button("Use Pairhop XR or the iPhone app", action: openPairXR)
+        if privatePairingBlocked { detail(pairXRBlockedMessage) }
       }
-      if privatePairingBlocked { detail("Your iPhone is reconnecting. Try again in a moment.") }
     }
+  }
+
+  private func openPairXR() {
+    m.pairXR()
+    privatePairingBlocked = !m.privateMode
+    if m.privateMode {
+      settings = false
+      advanced = false
+    }
+  }
+  private var pairXRBlockedMessage: String {
+    if m.trustedListening && !m.trustedIdle {
+      return "Your iPhone is reconnecting. Try again in a moment."
+    }
+    return "Pairhop XR is unavailable right now. Try again in a moment."
   }
 
   @ViewBuilder private var privateViewer: some View {

@@ -61,7 +61,7 @@ private func isClosed(_ pipe: Pipe) -> Bool {
 @MainActor extension Model {
   // Exercise the QR gate without asking macOS for a permission or making a room.
   func testSetup() -> Bool {
-    guard testMode, child == nil, testStopListening(), testRemotePair(), testTrust(), testTrustLifecycle(), testFollowups(), testPairCode(), testRemoteCode(), testPairedCard(), testPairedXR(), testQAFixes() else { return false }
+    guard testMode, child == nil, testStopListening(), testRemotePair(), testTrust(), testTrustLifecycle(), testFollowups(), testPairCode(), testRemoteCode(), testPairedCard(), testMainMenuXR(), testPairedXR(), testQAFixes() else { return false }
     let sample = Model(defaults: testDefaults())
     sample.testMode = true
     sample.continueWithoutVoice()
@@ -1921,6 +1921,69 @@ private func b64(_ text: String) -> String { Data(text.utf8).base64EncodedString
 }
 
 @MainActor extension Model {
+  private func testMainMenuXR() -> Bool {
+    func bad(_ label: String) -> Bool { print("FAIL main menu XR: " + label); return false }
+    let (m, store, log) = followupHarness(stored: nil)
+    defer { m.stop() }
+
+    m.popoverOpen = true
+    guard m.mainScreen == .setup, m.showsPairXRShortcut, m.canPairXR, renderPanel(m, name: "xr-home-setup")
+    else { return bad("XR shortcut on unpaired setup") }
+    m.screenLocked = true
+    m.pairXR()
+    guard !m.canPairXR, !m.privateMode, log.args.isEmpty else { return bad("locked Mac enters XR") }
+    m.screenLocked = false
+    m.installingMic = true
+    m.pairXR()
+    guard !m.canPairXR, !m.privateMode, log.args.isEmpty else { return bad("XR interrupts microphone setup") }
+    m.installingMic = false
+
+    m.pairXR()
+    guard m.mainScreen == .privateViewer, !m.running, !m.shareSecondDisplay, log.args.isEmpty
+    else { return bad("setup shortcut starts sharing without consent") }
+    m.privateSharing(false)
+    guard m.mainScreen == .pairing, let pairingHelper = m.child, log.args.count == 1, m.canPairXR
+    else { return bad("back resumes unpaired iPhone pairing") }
+    m.event("pocket " + pocketdiveSite.absoluteString + "/#pocket=" + String(repeating: "A", count: 43))
+    guard m.qr != nil, m.showsPairXRShortcut, renderPanel(m, name: "xr-home-pairing")
+    else { return bad("pairing menu layout with a QR") }
+
+    m.poppedOut = true
+    m.pairXR()
+    guard !m.showsPairXRShortcut, !m.canPairXR, !m.privateMode, m.child === pairingHelper
+    else { return bad("floating iPhone pairing window can open private sharing") }
+    m.poppedOut = false
+    m.pairXR()
+    guard m.mainScreen == .privateViewer, m.child == nil, !m.running, !m.shareSecondDisplay, log.args.count == 1,
+          isClosed(log.pipes[0]), store.value == nil else { return bad("idle pairing switches without sharing or setting trust") }
+    m.privateSharing(false)
+    guard m.mainScreen == .pairing, let nextHelper = m.child, nextHelper !== pairingHelper, log.args.count == 2
+    else { return bad("back creates a fresh pairing") }
+
+    m.event("pairing 1")
+    m.pairXR()
+    guard !m.showsPairXRShortcut, !m.canPairXR, !m.privateMode, m.child === nextHelper, log.args.count == 2
+    else { return bad("XR interrupts a phone joining") }
+    m.event("verify entry")
+    m.pairXR()
+    guard !m.showsPairXRShortcut, !m.canPairXR, !m.privateMode, m.child === nextHelper, m.codeEntry
+    else { return bad("XR interrupts verification") }
+    m.event("session pocket")
+    m.pairXR()
+    guard !m.showsPairXRShortcut, !m.canPairXR, !m.privateMode, m.child === nextHelper, m.connected
+    else { return bad("XR interrupts a live iPhone") }
+    m.endSession()
+    guard m.mainScreen == .sessionClosed, m.showsPairXRShortcut, m.canPairXR
+    else { return bad("XR shortcut missing after an iPhone session ends") }
+    m.pairXR()
+    m.dismissed()
+    guard !m.privateMode, m.child == nil, !m.running
+    else { return bad("dismissing unused XR blocks the next pairing") }
+    m.opened()
+    guard m.mainScreen == .pairing else { return bad("opening after dismissing XR does not resume pairing") }
+    return true
+  }
+
   private func testPairedXR() -> Bool {
     func bad(_ label: String) -> Bool { print("FAIL paired XR: " + label); return false }
     let (m, store, log) = followupHarness()
@@ -1928,7 +1991,7 @@ private func b64(_ text: String) -> String { Data(text.utf8).base64EncodedString
     defer { m.stop(); board.releaseGlobally() }
 
     m.opened()
-    guard let listener = m.child, m.canPairXR else { return bad("XR action unavailable on paired card") }
+    guard let listener = m.child, m.showsPairXRShortcut, m.canPairXR else { return bad("XR action unavailable above paired card") }
     m.event("trust seen " + String(repeating: "ab", count: 32))
     m.pairXR()
     guard !m.canEnterPrivateSharing, !m.privateMode, m.child === listener else { return bad("XR interrupted a phone handshake") }
@@ -1937,7 +2000,8 @@ private func b64(_ text: String) -> String { Data(text.utf8).base64EncodedString
     m.event("session trusted")
     m.event("xr-client aura")
     m.pairXR()
-    guard m.connected, !m.privateMode, !m.auraActive else { return bad("trusted iPhone must not activate Aura or be interrupted") }
+    guard m.connected, !m.privateMode, !m.auraActive, m.microphoneStatusLabel == "iPhone mic off"
+    else { return bad("trusted iPhone session or microphone label") }
     m.endSession()
 
     m.pairXR()
@@ -1998,7 +2062,8 @@ private func b64(_ text: String) -> String { Data(text.utf8).base64EncodedString
     m.event("xr-client aura")
     guard !m.auraActive else { return bad("Aura metadata before a live session") }
     m.event("session 127.0.0.1")
-    guard !m.auraActive else { return bad("unidentified private viewer activates Aura") }
+    guard !m.auraActive, m.microphoneStatusLabel == "Device mic off"
+    else { return bad("unidentified private viewer microphone label") }
     guard !m.take("xr-client aura", from: helper), !m.auraActive else { return bad("stale helper activates Aura") }
     var badgeUpdates: [Bool] = []
     m.updateIcon = { [weak m] in
@@ -2007,10 +2072,15 @@ private func b64(_ text: String) -> String { Data(text.utf8).base64EncodedString
     defer { m.updateIcon = nil }
     m.event("xr-client aura")
     guard m.auraActive, m.peer == "Pairhop XR · XREAL Aura · 127.0.0.1" else { return bad("Aura session and peer label") }
-    guard badgeUpdates.last == true else { return bad("Aura connect does not show the badge") }
+    guard badgeUpdates.last == true, m.microphoneStatusLabel == "XR mic off"
+    else { return bad("Aura badge or muted microphone label") }
+    m.event("voice 1")
+    guard m.microphoneStatusLabel == "XR mic live" else { return bad("Aura live microphone label") }
+    m.event("voice 0")
     badgeUpdates.removeAll()
     m.event("xr-client android")
-    guard badgeUpdates.last == false else { return bad("Android viewer does not clear the badge") }
+    guard badgeUpdates.last == false, m.microphoneStatusLabel == "Device mic off"
+    else { return bad("Android viewer badge or microphone label") }
     m.event("xr-client unknown")
     guard !m.auraActive, m.peer == "Pairhop XR · Android · 127.0.0.1" else { return bad("Android session and peer label") }
     m.event("xr-client aura")
@@ -2047,6 +2117,21 @@ private func b64(_ text: String) -> String { Data(text.utf8).base64EncodedString
     m.opened()
     guard m.mainScreen == .pairedCard, m.listenerReady, m.pairedNotice == Model.privateSharingStoppedNotice,
           store.value == followupOld else { return bad("private host failure preserves trust and explains the stop") }
+    m.screenOK = false
+    guard m.mainScreen == .pairedNeedsScreen, m.showsPairXRShortcut, m.canPairXR
+    else { return bad("XR shortcut missing when a paired Mac needs screen permission") }
+    m.screenOK = true
+    m.beginVoiceSetup()
+    guard m.voiceSetup, !m.showsPairXRShortcut, m.canPairXR
+    else { return bad("Advanced XR entry unavailable during paired voice setup") }
+    m.pairXR()
+    guard m.privateMode, !m.voiceSetup, !m.running else { return bad("Advanced XR entry interrupts setup incorrectly") }
+    m.privateSharing(false)
+    store.failDelete = true
+    m.forgetTrustedIPhone()
+    m.pairXR()
+    guard m.privateMode, m.notice == forgetFailedNotice
+    else { return bad("XR entry clears the failed iPhone removal notice") }
     return true
   }
 

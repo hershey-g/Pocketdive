@@ -298,6 +298,10 @@ func makeCode(_ invitation: String) -> NSImage? {
     if pocket { return .pairing }
     return .setup
   }
+  var microphoneStatusLabel: String {
+    let device = mainScreen == .privateViewer ? (auraActive ? "XR" : "Device") : "iPhone"
+    return "\(device) mic \(voice ? "live" : "off")"
+  }
   static let pairedHeading = "Paired iPhone"
   static let pairedReadyLine = "Ready. Tap Start session on your iPhone."
   static let pairedStartingLine = "Getting ready…"
@@ -494,7 +498,7 @@ func makeCode(_ invitation: String) -> NSImage? {
     phoneDigits = ""
     voiceSetup = false
     showsPrivateQR = false
-    if privateMode && paired && child == nil {
+    if privateMode && child == nil {
       privateSharing(false)
       return
     }
@@ -798,20 +802,27 @@ func makeCode(_ invitation: String) -> NSImage? {
     notice =
       "Couldn’t run the host. Stop any Terminal copy of Pocketdive and check Keychain access, then turn sharing on again."
   }
-  static let privateSharingStoppedNotice = "Private sharing stopped unexpectedly. Choose Add Pairhop XR to try again."
+  static let privateSharingStoppedNotice = "Private sharing stopped unexpectedly. Choose Pairhop XR to try again."
 
   var canEnterPrivateSharing: Bool { !connected && (!trustedListening || trustedIdle) }
+  private var canOfferPairXR: Bool {
+    !privateMode && !running && !browser && !connected && !remote && !poppedOut
+      && !installingMic && !pairing && !verifyingPhone && !codeEntry && !submitted
+  }
+  var showsPairXRShortcut: Bool { canOfferPairXR && !voiceSetup }
   var canPairXR: Bool {
-    showsPairedCard && !privateMode && canEnterPrivateSharing && !recovering && !browser && !running
-      && !installingMic && !isLockedNow && (child == nil || trustedIdle)
+    canOfferPairXR && canEnterPrivateSharing && !recovering && !quitting && !isLockedNow
+      && (child == nil || pocket || trustedIdle)
   }
   func setPrivateQRVisible(_ visible: Bool) {
     showsPrivateQR = visible && running && qr != nil
   }
   func pairXR() {
     guard canPairXR else { return }
+    cancelPermissionWait()
     privateSharing(true)
-    notice = ""
+    voiceSetup = false
+    notice = forgetPending ? forgetFailedNotice : ""
   }
   func privateSharing(_ active: Bool) {
     guard !connected, !active || canEnterPrivateSharing else { return }
@@ -930,7 +941,7 @@ func makeCode(_ invitation: String) -> NSImage? {
     cancelRelease()
     stopRequest = nil
     if automatic {
-      if !mic.activate() { notice = "Couldn’t switch to the phone microphone. Check voice setup and try again." }
+      if !mic.activate() { notice = "Couldn’t switch to the device microphone. Check voice setup and try again." }
     } else if mic.holdsCable() {
       // Phone voice is live but the Mac input is the phone cable and "use the phone" is off:
       // the Mac mic comes back only once Skydive is confirmed not listening, as after End.
