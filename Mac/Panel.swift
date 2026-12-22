@@ -47,7 +47,7 @@ struct Panel: View {
         if let sky { Image(nsImage: sky).resizable().scaledToFill() }
         LinearGradient(colors: [ink.opacity(0.54), .clear], startPoint: .leading, endPoint: .trailing)
         VStack(alignment: .leading, spacing: 4) {
-          Text("Pocketdive").font(.system(size: 25, weight: .bold, design: .rounded))
+          Text("Pairhop").font(.system(size: 25, weight: .bold, design: .rounded))
           Text("Skydive in your pocket.").font(.callout.weight(.medium))
         }.padding(19)
       }.frame(width: 358, height: 150).clipped()
@@ -90,6 +90,22 @@ struct Panel: View {
           case .setup: setup
           }
         }
+        if let consent = m.pairhopConsent {
+          Divider()
+          VStack(alignment: .leading, spacing: 8) {
+            heading(consent.title, "lock.shield")
+            detail(consent.detail)
+            HStack(spacing: 14) {
+              Button("Deny") { m.decidePairhop(false) }
+              Button("Allow") { m.decidePairhop(true) }
+            }
+          }
+        }
+        if m.pairhopControlActive {
+          Divider()
+          Label("Remote pointer active", systemImage: "cursorarrow").foregroundStyle(.orange)
+          action("Stop remote control", "stop.circle") { m.revokePairhopControl() }
+        }
         if let recovery = m.micRecoveryNotice {
           detail(recovery)
           if !m.voice {
@@ -112,7 +128,7 @@ struct Panel: View {
             Label(settings ? "Back" : "Settings", systemImage: settings ? "chevron.left" : "gearshape")
           }.buttonStyle(.plain).foregroundStyle(blue).disabled(m.installingMic)
           Spacer()
-          Button("Quit Pocketdive") { NSApp.terminate(nil) }.buttonStyle(.plain).foregroundStyle(.secondary)
+          Button("Quit Pairhop") { NSApp.terminate(nil) }.buttonStyle(.plain).foregroundStyle(.secondary)
         }
       }.padding(19)
     }.frame(width: 358).background(ink).foregroundStyle(.white).preferredColorScheme(.dark)
@@ -180,12 +196,12 @@ struct Panel: View {
       microphoneConsent
     } else if !m.accessOK && m.autoListen {
       heading("Talk to Skydive", "waveform")
-      detail("Accessibility lets Pocketdive control Skydive’s mic. It grants broad access to your Mac.")
+      detail("Accessibility lets Pairhop control Skydive’s mic. It grants broad access to your Mac.")
       action("Allow Accessibility", "accessibility") { m.permissions(true, fromSetup: true) }
       Button(accessHelp ? "Hide help" : "Already allowed?") { accessHelp.toggle() }
         .buttonStyle(.plain).foregroundStyle(blue)
       if accessHelp {
-        detail("In Accessibility, remove Pocketdive with −. Then drag this copy in from the card next to Settings and turn it on.")
+        detail("In Accessibility, remove Pairhop with −. Then drag this copy in from the card next to Settings and turn it on.")
         Button("Show this copy in Finder") {
           NSWorkspace.shared.activateFileViewerSelecting([Bundle.main.bundleURL])
         }
@@ -204,7 +220,7 @@ struct Panel: View {
   @ViewBuilder private var microphoneConsent: some View {
     heading("Use your iPhone mic", "mic")
     if let text = MicrophoneSetup.license, MicrophoneSetup.validBundle {
-      detail("Pocketdive downloads BlackHole 2ch from Existential Audio. Setup needs admin approval and a Mac restart.")
+      detail("Pairhop downloads BlackHole 2ch from Existential Audio. Setup needs admin approval and a Mac restart.")
       Button { terms.toggle() } label: {
         Label(terms ? "Hide license" : "View license", systemImage: terms ? "chevron.up" : "chevron.down")
           .font(.system(size: 13, weight: .medium))
@@ -218,7 +234,7 @@ struct Panel: View {
       if m.installFailed { detail("Couldn’t install the microphone. Try again or continue without voice.") }
       action("Agree & Install", "mic") { m.installDriver() }
     } else {
-      detail("The microphone component couldn’t be verified. Get a fresh copy of Pocketdive.")
+      detail("The microphone component couldn’t be verified. Get a fresh copy of Pairhop.")
     }
   }
 
@@ -329,7 +345,7 @@ struct Panel: View {
 
   @ViewBuilder private var preferences: some View {
     heading("Settings", "gearshape")
-    setting("Open at login", "Start Pocketdive when you sign in to this Mac.",
+    setting("Open at login", "Start Pairhop when you sign in to this Mac.",
       Binding(get: { m.login }, set: { m.setLogin($0) }))
     if m.paired && !m.remote ? (!m.voiceReady && m.canBeginVoiceSetup) : (m.viewOnly && m.child == nil) {
       action("Set up voice", "mic") { settings = false; m.beginVoiceSetup() }

@@ -61,7 +61,7 @@ private func isClosed(_ pipe: Pipe) -> Bool {
 @MainActor extension Model {
   // Exercise the QR gate without asking macOS for a permission or making a room.
   func testSetup() -> Bool {
-    guard testMode, child == nil, testStopListening(), testRemotePair(), testTrust(), testTrustLifecycle(), testFollowups(), testPairCode(), testRemoteCode(), testPairedCard(), testMainMenuXR(), testPairedXR(), testQAFixes() else { return false }
+    guard testMode, child == nil, testStopListening(), testRemotePair(), testTrust(), testTrustLifecycle(), testFollowups(), testPairCode(), testRemoteCode(), testPairedCard(), testMainMenuXR(), testPairedXR(), testPairhopConsent(), testQAFixes() else { return false }
     let sample = Model(defaults: testDefaults())
     sample.testMode = true
     sample.continueWithoutVoice()
@@ -1981,6 +1981,69 @@ private func b64(_ text: String) -> String { Data(text.utf8).base64EncodedString
     else { return bad("dismissing unused XR blocks the next pairing") }
     m.opened()
     guard m.mainScreen == .pairing else { return bad("opening after dismissing XR does not resume pairing") }
+    return true
+  }
+
+  private func testPairhopConsent() -> Bool {
+    func bad(_ label: String) -> Bool { print("FAIL Pairhop consent: " + label); return false }
+    let (m, _, log) = followupHarness(stored: nil)
+    defer { m.stop() }
+    m.displayProvider = { [701, 805, 906] }
+    var dispatched: [PairhopPointer] = []
+    m.testPairhopPointer = { dispatched.append($0) }
+    m.popoverOpen = true
+    m.pairXR()
+    m.share(true)
+    guard let helper = m.child, let pipe = log.pipes.last else { return bad("synthetic helper did not start") }
+    func take(_ line: String) { _ = m.take(line, from: helper) }
+    func drain() -> String {
+      var bytes = [UInt8](repeating: 0, count: 512)
+      let n = read(pipe.fileHandleForReading.fileDescriptor, &bytes, bytes.count)
+      return n > 0 ? String(decoding: bytes.prefix(n), as: UTF8.self) : ""
+    }
+    take("ready R1:synthetic-self-test")
+    take("session 127.0.0.1")
+    take("ph-start 8")
+    take("ph-request 7 control")
+    take("ph-pointer 8 tap 701 1 2")
+    guard m.pairhopConsent == nil, dispatched.isEmpty else { return bad("stale or unapproved pointer") }
+    take("ph-request 8 control")
+    guard m.pairhopConsent == .control, !m.pairhopControlActive else { return bad("request skips local approval") }
+    m.decidePairhop(true)
+    guard m.pairhopControlActive, drain() == "ph-decision 8 control 1\n"
+    else { return bad("control was not approved via helper pipe") }
+    take("ph-pointer 8 tap 701 5 6")
+    take("ph-pointer 8 tap 805 5 6")
+    take("ph-pointer 8 tap 701 10001 6")
+    take("ph-pointer 7 tap 701 5 6")
+    guard dispatched == [.init(display: 701, action: .tap(5, 6))]
+    else { return bad("pointer allowed outside current shared display or session") }
+    take("ph-request 8 second")
+    take("ph-pointer 8 tap 701 5 6")
+    guard !m.pairhopControlActive, m.pairhopConsent == .second, dispatched.count == 1,
+      drain() == "ph-decision 8 control 0\n" else { return bad("control survives a new approval prompt") }
+    m.decidePairhop(true)
+    guard drain() == "ph-decision 8 second 1 805\n" else { return bad("incorrect extended display") }
+    take("ph-request 8 control")
+    m.decidePairhop(true)
+    _ = drain()
+    take("ph-pointer 8 drag 805 0 0 10000 10000")
+    take("ph-pointer 8 scroll 906 50 50 1")
+    guard dispatched.count == 2, dispatched.last == .init(display: 805, action: .drag(0, 0, 10_000, 10_000))
+    else { return bad("display grant leaked past exact selection") }
+    m.screenLocked = true
+    take("ph-pointer 8 tap 701 5 6")
+    m.screenLocked = false
+    take("ph-release 8 control")
+    take("ph-pointer 8 tap 701 5 6")
+    take("ph-end 8")
+    take("ph-start 8")
+    take("ph-request 8 control")
+    guard !m.pairhopControlActive, m.pairhopConsent == nil, dispatched.count == 2
+    else { return bad("lock, release or session end left control active") }
+    let bounds = CGRect(x: -500, y: 10, width: 100, height: 200)
+    guard PairhopPointer.point(10_000, 10_000, in: bounds) == CGPoint(x: -401, y: 209)
+    else { return bad("pointer transform leaves the display") }
     return true
   }
 

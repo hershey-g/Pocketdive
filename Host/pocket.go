@@ -474,7 +474,10 @@ func servePocket(ctx context.Context, cancel context.CancelFunc, demo, viewOnly 
 	if named {
 		name = hostName()
 	}
-	welcome := string(welcomeInfoNamed(len(ids), driver, driver && voice.enabled, canDetail, resume, trust, name))
+	supportsPairhop := pairhopSupported()
+	ph := newPairhop(false, demo, send)
+	defer ph.end()
+	welcome := string(welcomeInfoNamed(len(ids), driver, driver && voice.enabled, canDetail, resume, trust, name, supportsPairhop))
 	send(welcome)
 	// The phone confirms it saved T with {"type":"trusted"}. If that has not
 	// come, repeat the welcome, but only for a phone that declared "repeats" in
@@ -518,6 +521,9 @@ func servePocket(ctx context.Context, cancel context.CancelFunc, demo, viewOnly 
 				if images.BufferedAmount() > 3*1024*1024 || sendPicture(images, index, frame) != nil {
 					cancel()
 					return
+				}
+				if supportsPairhop {
+					ph.markShared(index, ids[index])
 				}
 			}
 		}
@@ -607,6 +613,10 @@ func servePocket(ctx context.Context, cancel context.CancelFunc, demo, viewOnly 
 				switch {
 				case msg == "bye":
 					return nil
+				case supportsPairhop && msg == "ph1 hello":
+					ph.hello()
+				case supportsPairhop && strings.HasPrefix(msg, "ph1 "):
+					ph.command(strings.TrimPrefix(msg, "ph1 "), lastSignal)
 				case isTrustedMessage(msg):
 					// The phone saved T. Once, and only if this welcome carried it.
 					if trust != "" && stored != nil {

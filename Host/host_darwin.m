@@ -156,13 +156,22 @@ static void *encodePrivateJPEG(CGImageRef image, int *size, bool detail) {
 
 // Mode values are shared with displayMode in main.go.
 enum { PrivateMain, PrivateSecond, PrivatePair };
-void *grabPrivate(int *size, int *displayCount, int mode, bool detail, bool allowSecond) {
+int activePairhopDisplay(unsigned int id) { return id != kCGNullDirectDisplay && CGDisplayIsActive(id); }
+void *grabPrivate(int *size, int *displayCount, int mode, bool detail, bool allowSecond,
+                  unsigned int exactSecond, unsigned int *actualDisplay) {
     static DisplayCapture primaryCapture, secondaryCapture;
     @autoreleasepool {
         *displayCount = 1;
+        *actualDisplay = kCGNullDirectDisplay;
         if (!CGPreflightScreenCaptureAccess() && !CGRequestScreenCaptureAccess()) return NULL;
         CGDirectDisplayID main = CGMainDisplayID();
-        CGDirectDisplayID secondary = allowSecond ? secondaryDisplay(main) : kCGNullDirectDisplay;
+        CGDirectDisplayID secondary = kCGNullDirectDisplay;
+        if (exactSecond != kCGNullDirectDisplay) {
+            if (exactSecond != main && CGDisplayIsActive(exactSecond) && !CGDisplayIsInMirrorSet(exactSecond))
+                secondary = exactSecond;
+        } else if (allowSecond) {
+            secondary = secondaryDisplay(main);
+        }
         if (!secondary) clearCapture(&secondaryCapture);
         bool secondReady = secondary && prepareCapture(&secondaryCapture, secondary, true);
         *displayCount = secondReady ? 2 : 1;
@@ -173,7 +182,10 @@ void *grabPrivate(int *size, int *displayCount, int mode, bool detail, bool allo
             void *jpeg = encodePrivateJPEG(secondaryImage, size, detail);
             CGImageRelease(secondaryImage);
             secondaryImage = NULL;
-            if (jpeg) return jpeg;
+            if (jpeg) {
+                *actualDisplay = secondary;
+                return jpeg;
+            }
             *displayCount = 1;
         }
 
@@ -195,6 +207,7 @@ void *grabPrivate(int *size, int *displayCount, int mode, bool detail, bool allo
         }
         if (!jpeg) jpeg = encodePrivateJPEG(primaryImage, size, detail);
         CGImageRelease(primaryImage);
+        if (jpeg && mode == PrivateMain) *actualDisplay = main;
         return jpeg;
     }
 }

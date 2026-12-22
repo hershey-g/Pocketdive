@@ -113,6 +113,8 @@ func play(b []byte) bool {
 	return n == 0
 }
 
+func pairhopDisplayActive(uint32) bool { return false }
+
 func capturePrivateFrame(_ frameRequest, _ bool) ([]byte, int) { return capture(), 1 }
 
 func captureDisplay(_ uint32, _ bool) []byte { return capture() }
