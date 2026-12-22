@@ -2000,15 +2000,25 @@ private func b64(_ text: String) -> String { Data(text.utf8).base64EncodedString
     m.event("session 127.0.0.1")
     guard !m.auraActive else { return bad("unidentified private viewer activates Aura") }
     guard !m.take("xr-client aura", from: helper), !m.auraActive else { return bad("stale helper activates Aura") }
+    var badgeUpdates: [Bool] = []
+    m.updateIcon = { [weak m] in
+      if let m { badgeUpdates.append(m.auraActive) }
+    }
+    defer { m.updateIcon = nil }
     m.event("xr-client aura")
     guard m.auraActive, m.peer == "Pairhop XR · XREAL Aura · 127.0.0.1" else { return bad("Aura session and peer label") }
+    guard badgeUpdates.last == true else { return bad("Aura connect does not show the badge") }
+    badgeUpdates.removeAll()
     m.event("xr-client android")
+    guard badgeUpdates.last == false else { return bad("Android viewer does not clear the badge") }
     m.event("xr-client unknown")
     guard !m.auraActive, m.peer == "Pairhop XR · Android · 127.0.0.1" else { return bad("Android session and peer label") }
     m.event("xr-client aura")
     guard m.auraActive else { return bad("Aura session does not reactivate") }
+    badgeUpdates.removeAll()
     m.event("session -")
     guard !m.auraActive, !m.connected, m.running else { return bad("Aura status persists after disconnect") }
+    guard badgeUpdates.last == false else { return bad("Aura disconnect does not clear the badge") }
     m.event("session 127.0.0.1")
     guard !m.auraActive else { return bad("stale Aura status on the next private session") }
     m.event("xr-client aura")
