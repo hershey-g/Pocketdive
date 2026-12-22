@@ -83,14 +83,21 @@ struct Panel: View {
           case .pairedCard: pairedCard
           case .sessionClosed:
             Text("Session closed").font(.title3.bold())
-            if !m.notice.isEmpty { detail(m.notice) }
+            if !m.notice.isEmpty && m.notice != m.micRecoveryNotice { detail(m.notice) }
             action("New pairing code", "arrow.clockwise") { m.opened() }
           case .verification: verification
           case .pairing: pairing
           case .setup: setup
           }
         }
-        if !settings && !m.ended && !m.notice.isEmpty && (m.connected || m.running) {
+        if let recovery = m.micRecoveryNotice {
+          detail(recovery)
+          if !m.voice {
+            Button("Check microphone again") { m.retryMicrophoneRelease() }
+            detail("If the Mac mic stays off, mute Skydive before choosing your mic in Sound settings.")
+          }
+        }
+        if !settings && !m.ended && !m.notice.isEmpty && m.notice != m.micRecoveryNotice && (m.connected || m.running) {
           Text(m.notice).foregroundStyle(.orange).fixedSize(horizontal: false, vertical: true)
         }
         Divider()
@@ -124,7 +131,7 @@ struct Panel: View {
           .font(.system(size: 13)).foregroundStyle(Color.white.opacity(0.86))
           .fixedSize(horizontal: false, vertical: true)
       }
-      if !m.pairedNotice.isEmpty { Text(m.pairedNotice).font(.system(size: 13)).foregroundStyle(.orange).fixedSize(horizontal: false, vertical: true) }
+      if !m.pairedNotice.isEmpty && m.pairedNotice != m.micRecoveryNotice { Text(m.pairedNotice).font(.system(size: 13)).foregroundStyle(.orange).fixedSize(horizontal: false, vertical: true) }
       if !m.voiceReady {
         HStack(spacing: 6) {
           Text("Voice isn’t set up.").font(.system(size: 12)).foregroundStyle(Color.white.opacity(0.6))
@@ -327,7 +334,7 @@ struct Panel: View {
     if m.paired && !m.remote ? (!m.voiceReady && m.canBeginVoiceSetup) : (m.viewOnly && m.child == nil) {
       action("Set up voice", "mic") { settings = false; m.beginVoiceSetup() }
     }
-    if !m.notice.isEmpty { detail(m.notice) }
+    if !m.notice.isEmpty && m.notice != m.micRecoveryNotice { detail(m.notice) }
     if m.hasTrustedIPhone {
       Divider()
       HStack {
@@ -418,7 +425,7 @@ struct Panel: View {
     if m.paired && !m.running {
       detail("Turn on Sharing when you’re ready. Your iPhone stays paired and can reconnect when you return.")
     }
-    if !m.running && !m.notice.isEmpty { detail(m.notice) }
+    if !m.running && !m.notice.isEmpty && m.notice != m.micRecoveryNotice { detail(m.notice) }
     if m.showsPrivateQR, let qr = m.qr {
       code(qr).frame(maxWidth: .infinity)
       detail("Scan in Pairhop XR or the iPhone app. This reusable invitation is private.")

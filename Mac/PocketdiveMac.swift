@@ -163,6 +163,7 @@ func makeCode(_ invitation: String) -> NSImage? {
       && privatePeerAddress != nil && privateXrClient == "aura"
   }
   @Published var notice = ""
+  @Published var micRecoveryNotice: String?
   @Published var driver = Inputs.cable != nil
   @Published var login = SMAppService.mainApp.status == .enabled
   @Published var qr: NSImage? {
@@ -942,11 +943,11 @@ func makeCode(_ invitation: String) -> NSImage? {
     stopRequest = nil
     if automatic {
       if !mic.activate() { notice = "Couldn’t switch to the device microphone. Check voice setup and try again." }
-    } else if mic.holdsCable() {
+    } else if mic.needsMuteConfirmation() {
       // Phone voice is live but the Mac input is the phone cable and "use the phone" is off:
       // the Mac mic comes back only once Skydive is confirmed not listening, as after End.
       listening.trace = { [weak self] in self?.trace($0) }
-      listening.finish(force: true) { [weak self] confirmed in
+      listening.finish(force: true, mayPress: { [weak self] in self?.mic.holdsCable() == true }) { [weak self] confirmed in
         guard let self, !automatic else { return }
         afterStop(confirmed)
       }
@@ -960,14 +961,17 @@ func makeCode(_ invitation: String) -> NSImage? {
   }
   /// Do not expose the physical Mac mic to a listener that may still be on.
   private func afterStop(_ confirmed: Bool) {
-    if confirmed { releaseInput() } else if !quitting && mic.holdsCable() { watchRelease() }
+    if confirmed { releaseInput() } else if !quitting && mic.needsMuteConfirmation() { watchRelease() }
   }
   private func finishListening() {
     guard micGlue else { return }
     listening.trace = { [weak self] in self?.trace($0) }
     // Phone voice was the Mac's mic: stop Skydive however it was started. A leftover claim with
     // another input selected is not that: it never presses Mute in a Skydive on the person's own mic.
-    listening.finish(force: stopRequest != nil || quitting || mic.holdsCable()) { [weak self] confirmed in
+    let explicitStop = stopRequest != nil || quitting
+    listening.finish(force: explicitStop || mic.needsMuteConfirmation(), mayPress: { [weak self] in
+      explicitStop || self?.mic.holdsCable() == true
+    }) { [weak self] confirmed in
       guard let self, !voice else { return }
       afterStop(confirmed)
       if let id = stopRequest {
@@ -975,6 +979,11 @@ func makeCode(_ invitation: String) -> NSImage? {
         feedback((confirmed ? "stopped " : "unknown ") + id)
       }
     }
+  }
+  func retryMicrophoneRelease() {
+    guard !voice, mic.claimed() else { return }
+    restoreRetry.cancel()
+    finishListening()
   }
   private var quitting = false, quitWaiting = false
   /// Quit stops phone audio at once, then waits for Skydive to confirm it is

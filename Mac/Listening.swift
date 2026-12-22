@@ -111,7 +111,7 @@ import Carbon
         }
         guard !Task.isCancelled else { return }
         guard cableCurrent() else {
-          report?("Skydive stayed muted. In Settings → Advanced, turn on “Use iPhone as Mac mic” and try again.")
+          report?("Skydive stayed muted. In Settings → Advanced, turn on “Use connected device as Mac mic” and try again.")
           return
         }
       }
@@ -198,20 +198,20 @@ import Carbon
   var trace: ((String) -> Void)?
   private var pendingCheck: MicRelease?
   // One look at Skydive. True once the stop is confirmed.
-  private func sample(_ check: inout MicRelease) -> Bool {
+  private func sample(_ check: inout MicRelease, mayPress: Bool) -> Bool {
     let running = runningReader()
     guard running else { return true }
     let current = control()
     let capture = captureReader()
     var expand: AXUIElement?
-    if current == nil, capture == .capturing, !check.expanded, !sandboxed, !quiet { expand = expandButton() }
+    if current == nil, capture == .capturing, !check.expanded, !sandboxed, !quiet, mayPress { expand = expandButton() }
     switch check.check(
       MicRelease.Sample(
         running: true, button: current?.0, capture: capture, canExpand: expand != nil, now: clock()))
     {
     case .confirmed: return true
     case .press:
-      if !quiet, let (state, element) = current, state != .start, press(element) { check.pressed(state) }
+      if !quiet, mayPress, let (state, element) = current, state != .start, press(element) { check.pressed(state) }
     case .expand:
       if let expand {
         check.expandedOnce()
@@ -222,16 +222,24 @@ import Carbon
     }
     return false
   }
+  /// Recheck an already confirmed mute before retrying a failed Core Audio write.
+  func stillMuted() -> Bool {
+    if !runningReader() { return true }
+    if let (state, _) = control() { return state == .start }
+    return captureReader() == .idle
+  }
   /// Keep checking about once a second after finish() could not confirm, then call
   /// `done` once. Starting a new session, a new finish or cancel() ends the watch.
-  func watchRelease(every: Duration = .seconds(1), done: @escaping () -> Void) {
+  func watchRelease(
+    every: Duration = .seconds(1), mayPress: @escaping () -> Bool = { true }, done: @escaping () -> Void
+  ) {
     var check = pendingCheck ?? MicRelease(starting: false)
     pendingCheck = nil
     watch.start(
       every: every,
       step: { [weak self] in
         guard let self else { return true }
-        return sample(&check)
+        return sample(&check, mayPress: mayPress())
       },
       done: { [weak self] in
         self?.managed = false
@@ -241,7 +249,9 @@ import Carbon
   // Stop and verify by reading Skydive's own controls, or by CoreAudio showing
   // that nothing from OpenAI is capturing. A successful AXPress alone never
   // confirms that the microphone has stopped.
-  func finish(force: Bool = false, completion: @escaping (Bool) -> Void) {
+  func finish(
+    force: Bool = false, mayPress: @escaping () -> Bool = { true }, completion: @escaping (Bool) -> Void
+  ) {
     watch.cancel()
     guard managed || force else { completion(true); return }
     guard !stopping else { return }
@@ -249,14 +259,14 @@ import Carbon
     work?.cancel()
     stopping = true
     var check = MicRelease(starting: !listening)
-    let alreadyOff = sample(&check)
+    let alreadyOff = sample(&check, mayPress: mayPress())
     work = Task { [weak self] in
       guard let self else { return }
       var confirmed = alreadyOff
       for _ in 0..<32 where !confirmed {
         do { try await Task.sleep(for: finishStep) } catch { return }
         guard !Task.isCancelled else { return }
-        confirmed = sample(&check)
+        confirmed = sample(&check, mayPress: mayPress())
       }
       guard !Task.isCancelled else { return }
       stopping = false

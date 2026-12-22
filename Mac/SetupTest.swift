@@ -2519,7 +2519,8 @@ private func b64(_ text: String) -> String { Data(text.utf8).base64EncodedString
     guard MicCapture.classify([proc(sky, false), proc("com.electron.wispr-flow.helper", true)], ownPID: 1) == .idle else { return bad("other app capturing") }
     guard MicCapture.classify([proc("com.openai.codex.helper", true)], ownPID: 1) == .capturing else { return bad("any com.openai") }
     guard MicCapture.classify([proc(sky, nil)], ownPID: 1) == .unknown else { return bad("read error") }
-    guard MicCapture.classify([proc(nil, false)], ownPID: 1) == .unknown else { return bad("unreadable process") }
+    guard MicCapture.classify([proc(nil, false)], ownPID: 1) == .idle else { return bad("unreadable identity with confirmed idle input") }
+    guard MicCapture.classify([proc(nil, nil)], ownPID: 1) == .unknown else { return bad("unreadable process input") }
     guard MicCapture.classify([proc("", true)], ownPID: 1) == .unknown else { return bad("unnamed capturing process") }
     guard MicCapture.classify([proc("", true, pid: 1)], ownPID: 1) == .idle else { return bad("own process") }
     guard MicCapture.classify([proc(sky, true), proc("", nil)], ownPID: 1) == .capturing else { return bad("capturing beats unknown") }
@@ -2588,7 +2589,9 @@ private func b64(_ text: String) -> String { Data(text.utf8).base64EncodedString
     guard InputRestore.decide(saved: "Gone", current: cable, cable: cable, devices: devices) == .builtIn(1) else { return bad("saved device gone") }
     guard InputRestore.decide(saved: InputRestore.builtInMarker, current: cable, cable: cable, devices: devices) == .builtIn(1) else { return bad("cable was already input") }
     guard InputRestore.decide(saved: "AirPods", current: 7, cable: cable, devices: devices) == .keptChoice else { return bad("other input chosen") }
-    guard InputRestore.decide(saved: "AirPods", current: 1, cable: nil, devices: devices) == .keptChoice else { return bad("no cable") }
+    guard InputRestore.decide(saved: "AirPods", current: 1, cable: nil, devices: devices) == .unavailable else { return bad("cable discovery failed") }
+    guard InputRestore.decide(saved: "AirPods", current: 1, cable: nil, currentIsKnownOther: true, devices: devices) == .keptChoice else { return bad("known other input without cable discovery") }
+    guard InputRestore.decide(saved: "AirPods", current: 0, cable: cable, devices: devices) == .unavailable else { return bad("default-input read failed") }
     guard InputRestore.decide(saved: nil, current: cable, cable: cable, devices: devices) == .nothing else { return bad("nothing saved") }
     guard InputRestore.decide(saved: "AirPods", current: cable, cable: cable, devices: [device(5, "BlackHole"), device(7, "AirPods", input: false)]) == .unavailable else { return bad("no built-in mic") }
     guard InputRestore.decide(saved: "AirPods", current: cable, cable: cable, devices: [device(1, "BuiltIn", builtIn: true), device(7, "AirPods", input: false)]) == .builtIn(1) else { return bad("saved without input") }
@@ -2745,14 +2748,17 @@ private func b64(_ text: String) -> String { Data(text.utf8).base64EncodedString
   var claimed = false
   var cableCurrent = false
   var noInput = false
+  var inputReadFailed = false
   var restores = 0
   var activations = 0
   func io() -> MicIO {
     MicIO(
-      claimed: { self.claimed }, holdsCable: { self.claimed && self.cableCurrent },
+      claimed: { self.claimed }, holdsCable: { self.claimed && self.cableCurrent && !self.inputReadFailed },
+      needsMuteConfirmation: { self.claimed && (self.cableCurrent || self.inputReadFailed) },
       restore: {
         self.restores += 1
         guard self.claimed else { return .nothing }
+        guard !self.inputReadFailed else { return .unavailable }
         guard self.cableCurrent else { self.claimed = false; return .keptChoice }
         if self.noInput { return .unavailable }
         self.claimed = false
@@ -2894,6 +2900,31 @@ private func b64(_ text: String) -> String { Data(text.utf8).base64EncodedString
       guard m.listening.stopping else { return bad("hotkey cancelled the confirming stop") }
       pump(0.6)
       guard !m.listening.stopping, m.listening.watch.active, mic.claimed else { return bad("never on the cable with nothing watching") }
+      m.stop()
+      return true
+    }
+    run {
+      let (m, mic, sky, _) = micHarness(stored: nil)
+      m.running = true
+      m.event("session 127.0.0.1")
+      m.event("xr-client aura")
+      m.autoListen = false
+      m.event("voice 1")
+      guard m.auraActive, mic.claimed else { return bad("XR voice claims the cable") }
+      mic.inputReadFailed = true
+      sky.button = .stop
+      sky.capture = .capturing
+      m.event("session -")
+      pump(0.3)
+      guard mic.claimed, mic.restores == 0, m.listening.presses == 0, m.micRecoveryNotice == Model.waitingNotice
+      else { return bad("XR disconnect with unreadable input must wait without switching or pressing") }
+      mic.inputReadFailed = false
+      pump(0.2)
+      guard m.listening.presses == 1, mic.restores == 0 else { return bad("Skydive must confirm mute after the cable is found") }
+      sky.button = .start
+      sky.capture = .idle
+      pump(0.3)
+      guard !mic.claimed, m.micRecoveryNotice == nil else { return bad("XR disconnect restores after confirmed mute") }
       m.stop()
       return true
     }
