@@ -5,6 +5,7 @@ import Foundation
 @main struct PrivateViewerTests {
   static func main() {
     displayRequests()
+    frameRevisions()
     touchGrant()
     microphonePermission()
     visibleCrop()
@@ -41,10 +42,12 @@ import Foundation
     precondition(requests.targetRevision == 3)
     precondition(requests.accept("PH1:second:off"))
     precondition(requests.targetRevision == 3)
-    precondition(requests.accept("PH1:virtual:off"))
+    precondition(requests.request(.virtual))
+    precondition(requests.accept("PH1:virtual:off")) // Rate-limited repeat.
     precondition(requests.targetRevision == 4)
-    precondition(requests.accept("PH1:virtual:off"))
-    precondition(requests.targetRevision == 4)
+    precondition(requests.pending == nil)
+    precondition(requests.accept("PH1:virtual:off")) // Subsequent revocation.
+    precondition(requests.targetRevision == 5)
     requests = PrivateDisplayRequests()
     precondition(!requests.request(.virtual))
     precondition(PrivateDisplay.both.request == "pair")
@@ -52,6 +55,51 @@ import Foundation
     precondition(PrivateDisplay.second.received(available: 1) == .main)
     precondition(PrivateDisplay.both.received(available: 1) == .main)
     precondition(PrivateDisplay.second.received(available: 2) == .second)
+  }
+
+  private static func frameRevisions() {
+    var gate = PrivateFrameGate()
+    let initialMain = gate.request(for: .main)
+    precondition(gate.accepts(initialMain))
+    precondition(!gate.losesSecond(initialMain))
+
+    gate.invalidate() // Select Second while Main is in flight.
+    let second = gate.request(for: .second)
+    precondition(!gate.accepts(initialMain))
+    precondition(gate.accepts(second))
+    precondition(gate.losesSecond(second))
+
+    gate.invalidate() // Return to Main before the original response comes back.
+    let main = gate.request(for: .main)
+    precondition(!gate.accepts(initialMain))
+    precondition(!gate.accepts(second))
+    precondition(!gate.losesSecond(second))
+
+    var requests = PrivateDisplayRequests()
+    precondition(requests.accept("PH1:ready"))
+    let beforeApproval = requests.targetRevision
+    precondition(requests.accept("PH1:second:on"))
+    precondition(!requests.targetChanged(for: .main, since: beforeApproval))
+    precondition(requests.targetChanged(for: .second, since: beforeApproval))
+    precondition(requests.targetChanged(for: .both, since: beforeApproval))
+    precondition(gate.accepts(main))
+
+    gate.invalidate() // Select Both.
+    let both = gate.request(for: .both)
+    let beforeRevocation = requests.targetRevision
+    precondition(requests.accept("PH1:second:off"))
+    if requests.targetChanged(for: both.display, since: beforeRevocation) {
+      gate.invalidate()
+    }
+    precondition(!gate.accepts(both))
+    precondition(!gate.losesSecond(both))
+    let freshBoth = gate.request(for: .both)
+    precondition(gate.accepts(freshBoth))
+    precondition(gate.losesSecond(freshBoth))
+
+    gate.invalidate() // Connection ends.
+    precondition(!gate.accepts(freshBoth))
+    precondition(gate.accepts(gate.request(for: .main)))
   }
 
   private static func touchGrant() {

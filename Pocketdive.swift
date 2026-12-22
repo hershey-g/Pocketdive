@@ -526,7 +526,7 @@ struct Home: View {
   }
 
   private func startLive(for key: PrivateFraming.Key) {
-    guard phase == .active, let current = link.image else { return }
+    guard phase == .active, lens.canPresent, let current = link.image else { return }
     // Wait for the first new frame after the tap. Holding only a weak reference
     // to the last frame avoids keeping a second full-resolution desktop image.
     weak var lastFrame = current
@@ -665,16 +665,16 @@ struct Home: View {
             }
           } else {
             Button("Start live") { startLive(for: key) }
-              .disabled(link.image == nil)
+              .disabled(link.image == nil || !lens.canPresent)
             Spacer()
             if link.display != .both {
               Button(snapshotAt == nil ? "Show on glasses" : "Refresh snapshot") {
                 guard phase == .active, UIApplication.shared.applicationState == .active,
-                  let frame = link.image, let image = framing.crop(for: key, frame: frame),
+                  lens.canPresent, let frame = link.image, let image = framing.crop(for: key, frame: frame),
                   lens.show(image) else { return }
                 snapshotAt = .now
               }
-              .disabled(link.image == nil)
+              .disabled(link.image == nil || !lens.canPresent)
             }
           }
         } else {

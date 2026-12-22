@@ -48,11 +48,11 @@ Pair the glasses in Meta AI and follow the [iPhone developer setup](HANDOFF.md#m
 
 Tap **Connect glasses** from the iPhone home screen once a Mac is saved, or from the private viewer. Finish authorization in Meta AI, return to Pairhop, and tap **Connect glasses** again.
 
-Select **Main** or **Second**, then zoom and pan to the area you want. Tap **Start live** to keep sending the visible area to Meta Ray-Ban Display. **Both** is available for live view when the Mac shares two displays. Keep Pairhop in the foreground. **Stop live** clears the lens and keeps the iPhone viewer open. Live view also stops when a display changes, a connection ends, or new frames stop arriving. Tap **Start live** again when ready.
+Select **Main** or **Second**, then zoom and pan to the area you want. Tap **Start live** to keep sending the visible area to Meta Ray-Ban Display. **Both** is available for live view when the Mac shares two displays. Keep Pairhop in the foreground. **Stop live** clears the lens and keeps the iPhone viewer open. Live view also stops when a display changes or a connection ends. Tap **Start live** again when ready.
 
 For a single image of **Main** or **Second**, tap **Show on glasses**. Tap **Refresh snapshot** for another image. Pairhop clears the snapshot after 15 seconds or when you switch displays, leave the app, or disconnect.
 
-Live view sends successive images over Bluetooth. Updates can lag behind the iPhone, especially with two displays. The rate shown on iPhone counts completed sends. Check update speed and readability on the physical glasses.
+Live view sends successive images over Bluetooth. Updates can lag behind the iPhone, especially with two displays or a slow connection. After about two seconds without a fresh frame, the lens clears and waits for the next frame. After about eight seconds without one, live view ends. If the glasses stop responding to sends, reconnect them before starting live again. The rate shown on iPhone counts completed sends. Check update speed and readability on the physical glasses.
 
 With the lens connected, tap **Use Bluetooth mic** to talk. On glasses without a display, keep the desktop on your iPhone and choose **Unmute Bluetooth mic** in **Viewer options**. Check **Mic** for the input iOS selected. Pairhop mutes if the route changes.
 
