@@ -568,20 +568,25 @@ struct Home: View {
         } label: {
           Label("Zoom", systemImage: "plus.magnifyingglass")
         }.disabled(link.image == nil || link.touchControl.isGranted).frame(minHeight: 44)
-        if link.displayRequests.ready || link.touchControlAvailable {
-          Menu {
-            if link.touchControlAvailable {
-              Button(link.touchControl.title) { link.toggleTouchControl() }
+        Menu {
+          if !lens.active && !link.speaking {
+            Button("Unmute Bluetooth mic") {
+              Task { await link.toggle(bluetoothOnly: true) }
             }
+          }
+          if link.touchControlAvailable {
+            Button(link.touchControl.title) { link.toggleTouchControl() }
+          }
+          if link.displayRequests.ready {
             ForEach(PrivateDisplayRequests.Kind.allCases, id: \.self) { kind in
               Button(kind.label) { link.requestDisplay(kind) }
                 .disabled(link.displayRequests.pending != nil || link.touchControl != .viewOnly)
             }
-          } label: {
-            Label("Viewer options", systemImage: "ellipsis.circle").labelStyle(.iconOnly)
-              .frame(width: 44, height: 44)
           }
-        }
+        } label: {
+          Label("Viewer options", systemImage: "ellipsis.circle").labelStyle(.iconOnly)
+            .frame(width: 44, height: 44)
+        }.disabled(link.image == nil)
       }
       if link.touchControl != .viewOnly {
         TouchControlButton(mode: link.touchControl, toggle: link.toggleTouchControl)

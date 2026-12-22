@@ -668,7 +668,7 @@ private final class PrivateAudioTurn: @unchecked Sendable {
     requestedDetail = false
     status = ""
   }
-  func toggle() async {
+  func toggle(bluetoothOnly: Bool = false) async {
     if speaking {
       mute()
       return
@@ -684,14 +684,14 @@ private final class PrivateAudioTurn: @unchecked Sendable {
       return
     }
     let audio = AVAudioSession.sharedInstance()
-    let meta = metaActive
+    let requireBluetooth = bluetoothOnly || metaActive
     let v = Voice()
     let turn = PrivateAudioTurn()
     voice = v
     self.turn = turn
     do {
       // Discover HFP inputs only after enabling the record category. Never substitute the iPhone mic.
-      let preferredInput = try meta ? Self.currentBluetoothInput(audio) : nil
+      let preferredInput = try requireBluetooth ? Self.currentBluetoothInput(audio) : nil
       try v.start(frameBytes: 960, preferredInput: preferredInput) { data, done in
         turn.submit(t, data, done: done)
       }
@@ -705,7 +705,9 @@ private final class PrivateAudioTurn: @unchecked Sendable {
       speaking = true
     } catch {
       mute()
-      alert = meta ? "Select your glasses as the Bluetooth microphone before unmuting." : "Microphone unavailable."
+      alert = requireBluetooth
+        ? "Select the glasses as your Bluetooth input before unmuting."
+        : "Microphone unavailable."
     }
   }
   private static func currentBluetoothInput(_ audio: AVAudioSession) throws -> AVAudioSessionPortDescription {
