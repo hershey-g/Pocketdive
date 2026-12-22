@@ -48,7 +48,7 @@ struct Panel: View {
         LinearGradient(colors: [ink.opacity(0.54), .clear], startPoint: .leading, endPoint: .trailing)
         VStack(alignment: .leading, spacing: 4) {
           Text("Pairhop").font(.system(size: 25, weight: .bold, design: .rounded))
-          Text("Skydive in your pocket.").font(.callout.weight(.medium))
+          Text("Pair once. Hop anywhere.").font(.callout.weight(.medium))
         }.padding(19)
       }.frame(width: 358, height: 150).clipped()
 

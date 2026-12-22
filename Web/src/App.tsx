@@ -437,9 +437,9 @@ export default function App() {
               <div className="intro">
                 <ProjectLink />
                 <h1>
-                  Skydive in
+                  Pair once.
                   <br />
-                  your pocket.
+                  Hop anywhere.
                 </h1>
                 <p className="sub">
                   {macVersion

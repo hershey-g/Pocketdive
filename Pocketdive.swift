@@ -397,7 +397,7 @@ struct Home: View {
         LinearGradient(colors: [ink.opacity(0.55), .clear], startPoint: .leading, endPoint: .trailing)
         VStack(alignment: .leading, spacing: 5) {
           Text("Pairhop").font(.system(size: 27, weight: .bold, design: .rounded))
-          Text("Skydive in your pocket.").font(.footnote.weight(.medium))
+          Text("Pair once. Hop anywhere.").font(.footnote.weight(.medium))
           Text("by Hershey G").font(.caption2.weight(.medium)).opacity(0.85)
         }.foregroundStyle(.white).padding(18)
       }.aspectRatio(2, contentMode: .fit).clipShape(.rect(cornerRadius: 22))

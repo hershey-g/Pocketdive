@@ -4,7 +4,7 @@ By Hershey G. Pairhop lets you see your Mac’s screens, show your phone camera 
 
 Pairhop is a fork of Pocketdive by Samraaj Bath, licensed GPL-3.0-only.
 
-**Skydive in your pocket.** Scan the Mac menu’s QR code, enter the six digits from your phone on your Mac and see your displays in your phone browser. Talk to Skydive or show it what your phone camera sees. Touch gestures stay on your phone.
+**Pair once. Hop anywhere.** Scan the Mac menu’s QR code, enter the six digits from your phone on your Mac and see your displays in your phone browser. Talk to Skydive or show it what your phone camera sees. Touch gestures stay on your phone.
 
 Pairhop is free and open source under [GPL-3.0-only](LICENSE). The [GitHub repository](https://github.com/hershey-g/Pocketdive) and [source ZIP](https://github.com/hershey-g/Pocketdive/archive/refs/heads/main.zip) include the Mac menu app, phone website, pairing service, Go host and optional native iPhone viewer. [Build from the ZIP](HANDOFF.md#1-get-a-working-tree).
 
