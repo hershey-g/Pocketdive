@@ -9,28 +9,37 @@ internal fun sampleDesktop(both: Boolean): Bitmap {
     if (!both) return main
     val image = Bitmap.createBitmap(1616, 500, Bitmap.Config.ARGB_8888)
     val canvas = Canvas(image)
-    val paint = Paint(Paint.ANTI_ALIAS_FLAG)
+    val second = sampleSecondDesktop()
     canvas.drawColor(Color.rgb(12, 20, 27))
-    canvas.drawBitmap(main, 0f, 0f, paint)
+    canvas.drawBitmap(main, 0f, 0f, null)
+    canvas.drawBitmap(second, 812f, 0f, null)
     main.recycle()
-    paint.shader = LinearGradient(816f, 0f, 1616f, 500f, Color.rgb(74, 52, 101),
+    second.recycle()
+    return image
+}
+
+internal fun sampleSecondDesktop(): Bitmap {
+    val image = Bitmap.createBitmap(804, 500, Bitmap.Config.ARGB_8888)
+    val canvas = Canvas(image)
+    val paint = Paint(Paint.ANTI_ALIAS_FLAG)
+    paint.shader = LinearGradient(0f, 0f, 804f, 500f, Color.rgb(74, 52, 101),
         Color.rgb(25, 31, 60), Shader.TileMode.CLAMP)
-    canvas.drawRect(812f, 0f, 1616f, 500f, paint)
+    canvas.drawPaint(paint)
     paint.shader = null
     paint.color = Color.rgb(251, 241, 233)
-    canvas.drawRoundRect(862f, 55f, 1566f, 445f, 16f, 16f, paint)
+    canvas.drawRoundRect(50f, 55f, 754f, 445f, 16f, 16f, paint)
     paint.typeface = Typeface.DEFAULT_BOLD
     paint.textSize = 32f
     paint.color = Color.rgb(50, 35, 78)
-    canvas.drawText("Reading list", 902f, 122f, paint)
+    canvas.drawText("Reading list", 90f, 122f, paint)
     paint.typeface = Typeface.DEFAULT
     paint.textSize = 22f
     listOf("Planning the route", "Packing for the coast", "Checking the tides").forEachIndexed { index, title ->
         val top = 156f + index * 84f
         paint.color = Color.rgb(232, 218, 240)
-        canvas.drawRoundRect(902f, top, 1526f, top + 62f, 12f, 12f, paint)
+        canvas.drawRoundRect(90f, top, 714f, top + 62f, 12f, 12f, paint)
         paint.color = Color.rgb(50, 35, 78)
-        canvas.drawText(title, 926f, top + 40f, paint)
+        canvas.drawText(title, 114f, top + 40f, paint)
     }
     return image
 }

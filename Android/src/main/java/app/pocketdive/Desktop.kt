@@ -4,100 +4,219 @@ package app.pocketdive
 import android.content.Context
 import android.graphics.*
 import android.view.*
+import kotlin.math.abs
 import kotlin.math.max
 import kotlin.math.min
+import kotlin.math.pow
 
-// No session reference. All gestures affect only this canvas.
+// No session reference. All navigation affects this canvas or its local controls.
 internal class Desktop(context: Context) : View(context) {
+    data class Viewport(
+        val zoom: Float = 1f,
+        val panX: Float = 0f,
+        val panY: Float = 0f,
+        val previousZoom: Float = 1f,
+        val previousPanX: Float = 0f,
+        val previousPanY: Float = 0f,
+        val workspaceX: Float = 0f,
+        val workspaceY: Float = 0f,
+    ) {
+        fun fitted() = if (zoom == 1f) this else
+            copy(zoom = 1f, panX = 0f, panY = 0f, previousZoom = zoom,
+                previousPanX = panX, previousPanY = panY)
+
+        fun previous() = copy(zoom = previousZoom, panX = previousPanX, panY = previousPanY)
+    }
+
+    var onRevealControls: (() -> Unit)? = null
+    var onSwitchScreen: ((direction: Int) -> Unit)? = null
+    var onViewportChanged: ((Viewport) -> Unit)? = null
+
+    var viewport = Viewport()
+        private set
     private var image: Bitmap? = null
     private val destination = RectF()
     private val paint = Paint(Paint.FILTER_BITMAP_FLAG)
-    private var zoom = 1f
-    private var dx = 0f
-    private var dy = 0f
-    private val fit get() = image?.let {
-        min(width.toFloat() / it.width, height.toFloat() / it.height)
-    } ?: 1f
+    private val slop = ViewConfiguration.get(context).scaledTouchSlop
+    private var cinema = false
+    private var downX = 0f
+    private var downY = 0f
+    private var lastX = 0f
+    private var lastY = 0f
+    private var movingWorkspace = false
+    private var swipeAllowed = false
 
     init {
         setBackgroundColor(Color.BLACK)
-        contentDescription = "Desktop. Pinch to zoom, drag to pan, double tap to fill or reset."
+        isClickable = true
+        isFocusable = true
+        contentDescription = "Desktop. Tap to show controls. Scroll or pinch to zoom. " +
+            "Double tap to fit or restore zoom. Swipe sideways to switch screens when fitted."
+    }
+
+    private fun baseScale(frame: Bitmap): Float {
+        val horizontal = width.toFloat() / frame.width
+        val vertical = height.toFloat() / frame.height
+        return if (cinema) max(horizontal, vertical) else min(horizontal, vertical)
     }
 
     fun show(bitmap: Bitmap) {
-        val previous = image
         image = bitmap
-        if (previous == null || previous.width != bitmap.width || previous.height != bitmap.height) reset()
-        else invalidate()
-    }
-
-    fun reset() {
-        zoom = 1f
-        dx = 0f
-        dy = 0f
         invalidate()
     }
 
-    fun zoomBy(factor: Float) = scaleTo(zoom * factor, width / 2f, height / 2f)
+    fun setCinema(enabled: Boolean) {
+        if (cinema == enabled) return
+        cinema = enabled
+        invalidate()
+    }
+
+    fun restoreViewport(saved: Viewport) {
+        viewport = saved
+        invalidate()
+    }
+
+    fun reset() = update(viewport.fitted().copy(workspaceX = 0f, workspaceY = 0f))
+
+    fun zoomBy(factor: Float) = scaleTo(viewport.zoom * factor, width / 2f, height / 2f)
+
+    private fun update(next: Viewport) {
+        if (next == viewport) return
+        viewport = next
+        invalidate()
+        onViewportChanged?.invoke(next)
+    }
 
     private fun scaleTo(target: Float, x: Float, y: Float) {
+        if (image == null || width == 0 || height == 0) return
+        val current = viewport
         val next = target.coerceIn(1f, 6f)
-        val ratio = next / zoom
-        dx = dx * ratio + (x - width / 2f) * (1 - ratio)
-        dy = dy * ratio + (y - height / 2f) * (1 - ratio)
-        zoom = next
-        constrain()
+        if (next == current.zoom) return
+        if (next == 1f) {
+            update(current.fitted())
+            return
+        }
+        val ratio = next / current.zoom
+        val anchorX = x / width - .5f - current.workspaceX
+        val anchorY = y / height - .5f - current.workspaceY
+        update(clamp(current.copy(zoom = next, panX = current.panX * ratio + anchorX * (1 - ratio),
+            panY = current.panY * ratio + anchorY * (1 - ratio))))
     }
 
-    private fun constrain() {
-        val frame = image ?: return
-        val boundX = max(0f, (frame.width * fit * zoom - width) / 2)
-        val boundY = max(0f, (frame.height * fit * zoom - height) / 2)
-        dx = dx.coerceIn(-boundX, boundX)
-        dy = dy.coerceIn(-boundY, boundY)
-        invalidate()
+    private fun clamp(state: Viewport): Viewport {
+        val frame = image ?: return state
+        if (width == 0 || height == 0) return state
+        val scale = baseScale(frame) * state.zoom
+        val limitX = max(0f, (frame.width * scale / width - 1f) / 2)
+        val limitY = max(0f, (frame.height * scale / height - 1f) / 2)
+        val x = state.panX.coerceIn(-limitX, limitX)
+        val y = state.panY.coerceIn(-limitY, limitY)
+        return if (x == state.panX && y == state.panY) state else state.copy(panX = x, panY = y)
     }
 
     private val pinch = ScaleGestureDetector(context, object : ScaleGestureDetector.SimpleOnScaleGestureListener() {
         override fun onScale(detector: ScaleGestureDetector): Boolean {
-            scaleTo(zoom * detector.scaleFactor, detector.focusX, detector.focusY)
+            scaleTo(viewport.zoom * detector.scaleFactor, detector.focusX, detector.focusY)
             return true
         }
     }).apply { isQuickScaleEnabled = false }
 
     private val gestures = GestureDetector(context, object : GestureDetector.SimpleOnGestureListener() {
         override fun onDown(e: MotionEvent) = true
+
+        override fun onSingleTapConfirmed(e: MotionEvent) = performClick()
+
         override fun onDoubleTap(e: MotionEvent): Boolean {
+            swipeAllowed = false
             val frame = image ?: return true
-            val fill = max(width.toFloat() / frame.width, height.toFloat() / frame.height) / fit
-            scaleTo(if (zoom > 1f) 1f else if (fill < 1.05f) 2f else fill, e.x, e.y)
+            if (viewport.zoom > 1f) update(viewport.fitted())
+            else if (viewport.previousZoom > 1f) update(clamp(viewport.previous()))
+            else {
+                val fit = baseScale(frame)
+                if (fit > 0f) {
+                    val fill = max(width.toFloat() / frame.width, height.toFloat() / frame.height) / fit
+                    scaleTo(if (fill < 1.05f) 2f else fill, e.x, e.y)
+                }
+            }
             return true
         }
 
+        override fun onLongPress(e: MotionEvent) {
+            swipeAllowed = false
+            movingWorkspace = true
+        }
+
         override fun onScroll(e: MotionEvent?, current: MotionEvent, x: Float, y: Float): Boolean {
-            if (!pinch.isInProgress) {
-                dx -= x
-                dy -= y
-                constrain()
+            if (!pinch.isInProgress && !movingWorkspace && current.pointerCount == 1 &&
+                viewport.zoom > 1f && width > 0 && height > 0) {
+                val state = clamp(viewport)
+                update(clamp(state.copy(panX = state.panX - x / width, panY = state.panY - y / height)))
             }
             return true
         }
     })
 
-    // A single tap deliberately has no action.
-    @android.annotation.SuppressLint("ClickableViewAccessibility")
+    override fun performClick(): Boolean {
+        super.performClick()
+        onRevealControls?.invoke()
+        return true
+    }
+
     override fun onTouchEvent(event: MotionEvent): Boolean {
+        val action = event.actionMasked
+        if (action == MotionEvent.ACTION_DOWN) {
+            downX = event.x
+            downY = event.y
+            lastX = downX
+            lastY = downY
+            swipeAllowed = viewport.zoom == 1f
+            movingWorkspace = false
+            parent?.requestDisallowInterceptTouchEvent(true)
+        } else if (action == MotionEvent.ACTION_POINTER_DOWN) {
+            swipeAllowed = false
+            movingWorkspace = false
+        }
         pinch.onTouchEvent(event)
         gestures.onTouchEvent(event)
+        if (action == MotionEvent.ACTION_MOVE && movingWorkspace && width > 0 && height > 0) {
+            update(viewport.copy(
+                workspaceX = (viewport.workspaceX + (event.x - lastX) / width).coerceIn(-.25f, .25f),
+                workspaceY = (viewport.workspaceY + (event.y - lastY) / height).coerceIn(-.25f, .25f),
+            ))
+        }
+        lastX = event.x
+        lastY = event.y
+        if (action == MotionEvent.ACTION_UP || action == MotionEvent.ACTION_CANCEL) {
+            val x = event.x - downX
+            val y = event.y - downY
+            if (action == MotionEvent.ACTION_UP && swipeAllowed && abs(x) > slop * 4 &&
+                abs(x) > abs(y) * 1.5f) onSwitchScreen?.invoke(if (x < 0) 1 else -1)
+            swipeAllowed = false
+            movingWorkspace = false
+            parent?.requestDisallowInterceptTouchEvent(false)
+        }
         return true
+    }
+
+    override fun onGenericMotionEvent(event: MotionEvent): Boolean {
+        if (event.actionMasked == MotionEvent.ACTION_SCROLL) {
+            val scroll = event.getAxisValue(MotionEvent.AXIS_VSCROLL)
+            if (scroll != 0f) {
+                scaleTo(viewport.zoom * 1.18f.pow(scroll), event.x, event.y)
+                return true
+            }
+        }
+        return super.onGenericMotionEvent(event)
     }
 
     override fun onDraw(canvas: Canvas) {
         val frame = image ?: return
-        val x = frame.width * fit * zoom / 2
-        val y = frame.height * fit * zoom / 2
-        val cx = width / 2f + dx.coerceIn(-max(0f, x - width / 2f), max(0f, x - width / 2f))
-        val cy = height / 2f + dy.coerceIn(-max(0f, y - height / 2f), max(0f, y - height / 2f))
+        val state = clamp(viewport)
+        val scale = baseScale(frame) * state.zoom
+        val x = frame.width * scale / 2
+        val y = frame.height * scale / 2
+        val cx = width * (.5f + state.panX + state.workspaceX)
+        val cy = height * (.5f + state.panY + state.workspaceY)
         destination.set(cx - x, cy - y, cx + x, cy + y)
         canvas.drawBitmap(frame, null, destination, paint)
     }
