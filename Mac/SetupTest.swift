@@ -1935,8 +1935,9 @@ private func b64(_ text: String) -> String { Data(text.utf8).base64EncodedString
     m.stop()
     m.startTrustedListener()
     m.event("session trusted")
+    m.event("xr-client aura")
     m.pairXR()
-    guard m.connected, !m.privateMode else { return bad("XR interrupted a live phone session") }
+    guard m.connected, !m.privateMode, !m.auraActive else { return bad("trusted iPhone must not activate Aura or be interrupted") }
     m.endSession()
 
     m.pairXR()
@@ -1994,14 +1995,26 @@ private func b64(_ text: String) -> String { Data(text.utf8).base64EncodedString
     guard let nextHelper = m.child, nextHelper !== helper, m.take("ready " + invitation, from: nextHelper), m.running
     else { return bad("start private sharing again") }
     m.copyPrivateInvitation(to: board)
-    m.event("session 127.0.0.1")
     m.event("xr-client aura")
-    guard m.peer == "Pairhop XR · XREAL Aura · 127.0.0.1" else { return bad("Aura peer label") }
+    guard !m.auraActive else { return bad("Aura metadata before a live session") }
+    m.event("session 127.0.0.1")
+    guard !m.auraActive else { return bad("unidentified private viewer activates Aura") }
+    guard !m.take("xr-client aura", from: helper), !m.auraActive else { return bad("stale helper activates Aura") }
+    m.event("xr-client aura")
+    guard m.auraActive, m.peer == "Pairhop XR · XREAL Aura · 127.0.0.1" else { return bad("Aura session and peer label") }
     m.event("xr-client android")
     m.event("xr-client unknown")
-    guard m.peer == "Pairhop XR · Android · 127.0.0.1" else { return bad("Android peer label") }
+    guard !m.auraActive, m.peer == "Pairhop XR · Android · 127.0.0.1" else { return bad("Android session and peer label") }
+    m.event("xr-client aura")
+    guard m.auraActive else { return bad("Aura session does not reactivate") }
+    m.event("session -")
+    guard !m.auraActive, !m.connected, m.running else { return bad("Aura status persists after disconnect") }
+    m.event("session 127.0.0.1")
+    guard !m.auraActive else { return bad("stale Aura status on the next private session") }
+    m.event("xr-client aura")
+    guard m.auraActive else { return bad("Aura reconnect must reactivate status") }
     m.share(false)
-    guard board.string(forType: .string) == nil, !m.running, !m.privateMode, !m.shareSecondDisplay,
+    guard board.string(forType: .string) == nil, !m.running, !m.privateMode, !m.shareSecondDisplay, !m.auraActive,
           m.mainScreen == .pairedCard, m.listenerReady, store.value == followupOld else { return bad("return to paired iPhone when sharing stops") }
     guard !m.take("ready " + invitation, from: helper) else { return bad("stale private host event accepted") }
     m.copyPrivateInvitation(to: board)
@@ -2015,8 +2028,12 @@ private func b64(_ text: String) -> String { Data(text.utf8).base64EncodedString
     m.share(true)
     guard let backgroundHelper = m.child, m.take("ready " + invitation, from: backgroundHelper), m.running
     else { return bad("retry after malformed ready line") }
+    m.event("session 127.0.0.1")
+    m.event("xr-client aura")
+    guard m.auraActive else { return bad("missing Aura status before helper exit") }
     m.dismissed()
     m.helperExited(backgroundHelper)
+    guard !m.auraActive else { return bad("Aura status persists after helper exit") }
     m.opened()
     guard m.mainScreen == .pairedCard, m.listenerReady, m.pairedNotice == Model.privateSharingStoppedNotice,
           store.value == followupOld else { return bad("private host failure preserves trust and explains the stop") }
