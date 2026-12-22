@@ -243,7 +243,7 @@ class MainActivity : ComponentActivity() {
         pairing = true
         stopScan()
         page("Pair a computer") {
-            addView(label("On Mac, open Settings → Advanced → Use the private iPhone app. Enable Sharing and choose Pair iPhone app. On Windows, use the host’s private R1 code."))
+            addView(label("On Mac, open Settings → Advanced → Use Pairhop XR or the iPhone app. Enable Sharing and choose Pair a device. On Windows, use the host’s private R1 code."))
             addView(label("Keep this reusable code private. Anyone with it can view your screen and send voice.", 15, accent))
             if (error != null) addView(label(error, 16, Color.rgb(255, 177, 157)))
             gap()

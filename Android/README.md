@@ -10,7 +10,7 @@ Pairhop XR is a private R1 display viewer for Android 10 and newer. On Android X
 
 ## Pair
 
-1. On the Mac, choose **Settings → Advanced → Use the private iPhone app**, enable Sharing and choose **Pair iPhone app**. Those existing labels also apply to Android. The standalone Windows host can show its R1 QR with its private address and the pairing option described in [HANDOFF](../HANDOFF.md).
+1. On the Mac, choose **Settings → Advanced → Use Pairhop XR or the iPhone app**, enable Sharing and choose **Pair a device**. The standalone Windows host can show its R1 QR with its private address and the pairing option described in [HANDOFF](../HANDOFF.md).
 2. Choose **Pair a computer**. On a device with a supported camera, **Scan QR code** reads the private code. On Aura or any device without a usable camera, use **Paste R1 invitation** with the private R1 text in that device’s clipboard. The app reads the clipboard once. Keep the code private and clear any clipboard copies. The browser QR and six-digit flow are separate.
 3. Check the name and IP against your computer and save. Select the saved computer to connect.
 4. Use the menu next to a computer to forget it locally. To revoke a reusable invitation, reset the host credential following the handoff. Pair again after an address or key change.

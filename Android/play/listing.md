@@ -10,7 +10,7 @@ View your Mac’s main and second displays side by side on Android XR or Android
 
 Try the sample desktop offline. For a live session, you’ll need a computer running the compatible Pocketdive native host on trusted Wi-Fi or a reachable private VPN.
 
-On Mac, open Settings → Advanced → Use the private iPhone app. Enable Sharing, then choose Pair iPhone app. That same private code works on Android. Scan or paste it in Pairhop XR, check the name and address, then save the computer. The browser pairing link is a different connection method.
+On Mac, open Settings → Advanced → Use Pairhop XR or the iPhone app. Enable Sharing, then choose Pair a device. That same private code works on Android. Scan or paste it in Pairhop XR, check the name and address, then save the computer. The browser pairing link is a different connection method.
 
 Voice starts muted. Choose Unmute to send your microphone to the computer, then Mute to stop. Voice needs a compatible virtual microphone on the computer. Other apps using that input may hear you. There’s no return audio or remote keyboard or pointer control.
 
