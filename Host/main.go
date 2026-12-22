@@ -49,9 +49,10 @@ type Event struct {
 	Text string
 }
 type Host struct {
-	token string
-	demo  bool
-	busy  atomic.Bool
+	token         string
+	demo          bool
+	secondDisplay bool
+	busy          atomic.Bool
 }
 
 var panel bool
@@ -105,6 +106,7 @@ func main() {
 	pair := flag.Bool("pair", false, "Show the private pairing QR code")
 	reset := flag.Bool("reset", false, "Replace identity and revoke all phones")
 	demo := flag.Bool("demo", false, "Loopback simulator with synthetic frames and no desktop permissions")
+	secondDisplay := flag.Bool("second-display", false, "Allow any paired device to request the first extended display")
 	flag.BoolVar(&panel, "panel", false, "Private menu bar pipe")
 	webVoice := flag.Bool("web-voice", false, "A single approved browser audio session on loopback")
 	syncVoice := flag.Bool("sync-voice", false, "Confirm Skydive microphone state through the Mac app")
@@ -162,6 +164,9 @@ func main() {
 			check(e)
 			fmt.Print(q.ToSmallString(true))
 			fmt.Println("Private invitation. Anyone with this code can view the display and send voice until reset.")
+			if *secondDisplay && runtime.GOOS == "darwin" {
+				fmt.Println("Second display sharing is on for any paired device.")
+			}
 		}
 		if panel {
 			emit("ready", invite)
@@ -170,9 +175,13 @@ func main() {
 		}
 	}
 	log.Println("Pocketdive on", addr, "· Ctrl+C to stop")
-	srv := http.Server{Handler: &Host{token: id.Token, demo: *demo}, ReadHeaderTimeout: 5 * time.Second, IdleTimeout: 10 * time.Second, MaxHeaderBytes: 8192}
+	srv := http.Server{Handler: &Host{token: id.Token, demo: *demo, secondDisplay: *secondDisplay}, ReadHeaderTimeout: 5 * time.Second, IdleTimeout: 10 * time.Second, MaxHeaderBytes: 8192}
 	check(srv.Serve(ln))
 }
+func (h *Host) wantsDisplayPair(text string) bool {
+	return text == "pair" && runtime.GOOS == "darwin" && (h.demo || h.secondDisplay)
+}
+
 func (h *Host) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	if r.URL.Path != "/session" || r.Header.Get("Origin") != "" || len(h.token) != 43 || subtle.ConstantTimeCompare([]byte(r.Header.Get("Authorization")), []byte("Bearer "+h.token)) != 1 {
 		http.Error(w, "Unauthorized", 401)
@@ -218,7 +227,7 @@ func (h *Host) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	}
 	fail := func(s string) { send(websocket.TextMessage, []byte(s)) }
 	// Keep screen capture off the microphone path.
-	frames := make(chan struct{}, 1)
+	frames := make(chan bool, 1)
 	done := make(chan struct{})
 	joined := make(chan struct{})
 	defer func() { close(done); c.Close(); <-joined }()
@@ -229,7 +238,7 @@ func (h *Host) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 			select {
 			case <-done:
 				return
-			case <-frames:
+			case pair := <-frames:
 				if d := time.Until(next); d > 0 {
 					time.Sleep(d)
 				}
@@ -248,9 +257,14 @@ func (h *Host) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 					}
 				}
 				var b []byte
-				if h.demo {
+				switch {
+				case h.demo && pair:
+					b = fakePair()
+				case h.demo:
 					b = fake(0.5, 0.5)
-				} else {
+				case pair:
+					b = capturePair()
+				default:
 					b = capture()
 				}
 				if len(b) == 0 {
@@ -308,7 +322,7 @@ func (h *Host) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		switch v.Op {
 		case "frame":
 			select {
-			case frames <- struct{}{}:
+			case frames <- h.wantsDisplayPair(v.Text):
 			default:
 			}
 		case "mic":
@@ -336,18 +350,46 @@ func valid(v Event) bool {
 	}
 	return false
 }
+
+const (
+	demoWidth  = 800
+	demoHeight = 500
+	displayGap = 16
+)
+
 func fake(x, y float64) []byte {
-	im := image.NewRGBA(image.Rect(0, 0, 800, 500))
-	for j := 0; j < 500; j++ {
-		for i := 0; i < 800; i++ {
-			im.SetRGBA(i, j, color.RGBA{15, uint8(55 + j/4), uint8(80 + i/6), 255})
+	im := image.NewRGBA(image.Rect(0, 0, demoWidth, demoHeight))
+	drawDemoDisplay(im, x, y, false)
+	return encodeDemoJPEG(im)
+}
+
+func fakePair() []byte {
+	im := image.NewRGBA(image.Rect(0, 0, 2*demoWidth+displayGap, demoHeight))
+	right := demoWidth + displayGap
+	drawDemoDisplay(im.SubImage(image.Rect(0, 0, demoWidth, demoHeight)).(*image.RGBA), 0.5, 0.5, false)
+	drawDemoDisplay(im.SubImage(image.Rect(right, 0, right+demoWidth, demoHeight)).(*image.RGBA), 0.25, 0.7, true)
+	return encodeDemoJPEG(im)
+}
+
+func drawDemoDisplay(im *image.RGBA, x, y float64, secondary bool) {
+	origin := im.Bounds().Min
+	for j := 0; j < demoHeight; j++ {
+		for i := 0; i < demoWidth; i++ {
+			pixel := color.RGBA{15, uint8(55 + j/4), uint8(80 + i/6), 255}
+			if secondary {
+				pixel = color.RGBA{uint8(80 + i/6), uint8(55 + j/4), 15, 255}
+			}
+			im.SetRGBA(origin.X+i, origin.Y+j, pixel)
 		}
 	}
 	for j := 0; j < 12; j++ {
 		for i := 0; i < 12; i++ {
-			im.Set(int(x*799)+i, int(y*499)+j, color.White)
+			im.Set(origin.X+int(x*(demoWidth-1))+i, origin.Y+int(y*(demoHeight-1))+j, color.White)
 		}
 	}
+}
+
+func encodeDemoJPEG(im *image.RGBA) []byte {
 	var b bytes.Buffer
 	jpeg.Encode(&b, im, nil)
 	return b.Bytes()

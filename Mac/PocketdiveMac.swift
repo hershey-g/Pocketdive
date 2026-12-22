@@ -54,6 +54,7 @@ func makeCode(_ invitation: String) -> NSImage? {
   @Published var recovering = false
   private var activeSession: NSObjectProtocol?
   @Published var privateMode = false
+  @Published var shareSecondDisplay = false
   @Published var screenOK = false
   @Published var accessOK = false
   private var permissionWait: Task<Void, Never>?
@@ -187,7 +188,10 @@ func makeCode(_ invitation: String) -> NSImage? {
   func privateSharing(_ active: Bool) {
     if pocket && !connected { stop() }
     privateMode = active
-    if !active { startPocket() }
+    if !active {
+      shareSecondDisplay = false
+      startPocket()
+    }
   }
   func installDriver() {
     // Local consent only. No launch, web URL or remote message calls this action.
@@ -341,7 +345,8 @@ func makeCode(_ invitation: String) -> NSImage? {
       return
     }
     address = ip
-    launch(testMode ? ["-panel", "-demo"] : ["-panel", "-ip", ip])
+    let flags = testMode ? ["-panel", "-demo"] : ["-panel", "-ip", ip]
+    launch(flags + (shareSecondDisplay ? ["-second-display"] : []))
   }
   private func launch(_ arguments: [String], key: String? = nil) {
     let p = Process()
@@ -485,7 +490,7 @@ func makeCode(_ invitation: String) -> NSImage? {
           activeSession = ProcessInfo.processInfo.beginActivity(
             options: [.idleSystemSleepDisabled], reason: "Pocketdive phone session")
         }
-        peer = browser || pocket ? "iPhone browser" : "iPhone · " + value
+        peer = browser || pocket ? "iPhone browser" : "Private viewer · " + value
         connected = true
         updateIcon?()
       }

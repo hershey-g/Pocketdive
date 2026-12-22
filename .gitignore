@@ -51,3 +51,17 @@ __pycache__/
 
 # Mac downloads exist only in a separately prepared web staging tree.
 /Web/downloads/
+# hg-dev-team
+.claude/hg-dev-team/gate/
+.claude/worktrees/
+.hg-track
+.hg-gate.log
+.hg-gate-result.json
+.hg-gate-attempts*
+
+# Subagent worktrees are fresh checkouts with no node_modules, so a builder
+# tends to symlink one back to the main checkout. A `node_modules/` pattern
+# with a trailing slash matches a directory but NOT that symlink, so it shows
+# as untracked and the builder's clean-tree gate refuses to let it finish.
+# Keep the pattern slashless in the repo's own .gitignore:
+node_modules

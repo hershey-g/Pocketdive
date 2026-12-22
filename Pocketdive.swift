@@ -105,7 +105,7 @@ struct Home: View {
         Button("Enter manually") { scan = false }
       } else {
         Text(
-          "On your Mac, choose iPhone app in Pocketdive, enable Private sharing, then choose Pair iPhone app. Use the same Wi-Fi or a private VPN."
+          "On your Mac, open Pocketdive Settings → Advanced → Use Pairhop XR or the iPhone app. Turn on Sharing, then choose Pair a device. Use the same Wi-Fi or a private VPN."
         )
         .foregroundStyle(.secondary)
         if DataScannerViewController.isSupported {
