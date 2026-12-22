@@ -100,6 +100,15 @@ class ProtocolTest {
             """{"op":"mute"}""", """{"op":"mic"}""", """{"op":"mute"}""", "close 1000"), sent)
     }
 
+    @Test fun workspaceFrameRequestsIdentifyDeviceAndDetail() {
+        for ((screen, label) in listOf(Screen.BOTH to "pair", Screen.MAIN to "main", Screen.SECOND to "second")) {
+            assertEquals("""{"op":"frame","text":"$label","xr":"android"}""",
+                FrameRequest(screen, detail = false).json("phone"))
+            assertEquals("""{"op":"frame","text":"$label-detail","xr":"aura"}""",
+                FrameRequest(screen, detail = true).json("axrpuck"))
+        }
+    }
+
     private class Probe : WebSocketListener() {
         val events = LinkedBlockingQueue<Any>()
         override fun onOpen(webSocket: WebSocket, response: Response) { events.add("open") }

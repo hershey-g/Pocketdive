@@ -18,7 +18,7 @@ The camera is used only to scan pairing codes. Invitations are reusable, so keep
 
 ## Release notes
 
-Pairhop XR opens as a resizable Home Space window on Android XR. Pair by private QR code or paste, fit two displays side by side or focus on Main, and try the offline sample without pairing.
+Switch among Both, Main, and Second, or use Cinema and Glance. Controls hide between uses and the mic toggle stays visible. The app reconnects muted after a brief interruption. Try the interactive tour or sample desktop before pairing.
 
 ## App access for reviewers
 

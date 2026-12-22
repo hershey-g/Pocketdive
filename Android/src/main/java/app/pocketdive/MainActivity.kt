@@ -14,6 +14,7 @@ import android.graphics.drawable.RippleDrawable
 import android.graphics.drawable.StateListDrawable
 import android.net.Uri
 import android.os.Bundle
+import android.os.SystemClock
 import android.provider.Settings
 import android.view.*
 import android.widget.*
@@ -234,7 +235,12 @@ class MainActivity : ComponentActivity() {
             .setMessage("This removes all saved invitations from this device. Pair each computer again to connect.")
             .setNegativeButton("Cancel", null)
             .setPositiveButton("Reset") { _, _ ->
-                val error = runCatching { vault.reset() }.exceptionOrNull()
+                val error = runCatching {
+                    vault.reset()
+                    val editor = preferences.edit()
+                    preferences.all.keys.filter { it != "tourSeen" }.forEach { editor.remove(it) }
+                    editor.apply()
+                }.exceptionOrNull()
                 home(if (error == null) null else "Couldn’t reset saved computers. Unlock this device and try again.")
             }.show()
     }
@@ -268,13 +274,28 @@ class MainActivity : ComponentActivity() {
             addView(label("Sample desktop", 20, Color.WHITE).apply { gravity = Gravity.CENTER })
             addView(choices)
             addView(desktop, LinearLayout.LayoutParams(-1, 0, 1f))
-            addView(button("Exit sample", true) { home() })
+            addView(panel(true).apply {
+                share(compactButton("Fit") { desktop.reset() })
+                share(compactButton("−") { desktop.zoomBy(0.8f) }.apply { contentDescription = "Zoom out" })
+                share(compactButton("+") { desktop.zoomBy(1.4f) }.apply { contentDescription = "Zoom in" })
+                share(compactButton("Exit sample") { home() })
+            })
         })
     }
 
     private fun save(updated: List<Peer>) {
         try {
             vault.save(updated)
+            val removed = computers.filter { former -> updated.none { it.pin == former.pin } }
+            if (removed.isNotEmpty()) {
+                val editor = preferences.edit()
+                val keys = preferences.all.keys
+                removed.forEach { peer ->
+                    val prefix = workspaceKey(peer) + "."
+                    keys.filter { it.startsWith(prefix) }.forEach { editor.remove(it) }
+                }
+                editor.apply()
+            }
             home()
         } catch (_: Exception) {
             notice("Couldn’t save changes on this device.")
@@ -395,6 +416,7 @@ class MainActivity : ComponentActivity() {
         var connected = false
         var quality = "Connecting…"
         var latency: Double? = null
+        var lastStatusUpdate = 0L
         var toolsVisible = true
         var screenButtons = emptyMap<Screen, Button>()
         lateinit var tools: LinearLayout
@@ -584,7 +606,8 @@ class MainActivity : ComponentActivity() {
                 session = next
             },
             onFrame = { request, bitmap, count, roundTrip ->
-                if (monitorCount != count) monitorCount = count
+                val monitorsChanged = monitorCount != count
+                monitorCount = count
                 val target = frameScreen()
                 if (request.screen == target) {
                     if (presented != target) {
@@ -600,7 +623,12 @@ class MainActivity : ComponentActivity() {
                     smooth < 500 -> "Fair"
                     else -> "Slow"
                 }
-                quality = "$name • ${smooth.toInt()} ms"
+                val now = SystemClock.elapsedRealtime()
+                val updateStatus = now - lastStatusUpdate >= 1_000L || !connected
+                if (updateStatus) {
+                    quality = "$name • ${smooth.toInt()} ms"
+                    lastStatusUpdate = now
+                }
                 val first = !connected
                 connected = true
                 if (first) {
@@ -609,7 +637,7 @@ class MainActivity : ComponentActivity() {
                         practiceMic = false
                         notice("To check voice, choose Unmute, confirm Listening in Skydive on your Mac, then choose Mute.")
                     }
-                } else syncControls()
+                } else if (updateStatus || monitorsChanged) syncControls()
             },
             onStatus = { message ->
                 quality = message

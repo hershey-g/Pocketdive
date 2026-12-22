@@ -88,12 +88,14 @@ internal class LiveConnection(
                 }
             }
 
-            override fun onClosing(webSocket: WebSocket, code: Int, reason: String) =
-                update { end("The computer ended the session.") }
+            override fun onClosing(webSocket: WebSocket, code: Int, reason: String) = update {
+                if (code == 1001 || code == 1012 || code == 1013) handleLoss("Connection interrupted.")
+                else end("The computer ended the session.")
+            }
 
             override fun onFailure(webSocket: WebSocket, t: Throwable, response: Response?) = update {
                 when {
-                    response?.code in listOf(401, 403) -> end("Invitation rejected. Pair this computer again.")
+                    response?.code == 401 || response?.code == 403 -> end("Invitation rejected. Pair this computer again.")
                     t is SSLException -> end("Secure connection failed. Pair again if the certificate changed.")
                     response?.code == 409 -> {
                         if (shownFrame) handleLoss("The computer still has an active session.")
