@@ -105,14 +105,21 @@ func runNamedPairing(t *testing.T, device string, repeats bool) (events []string
 	defer cancel()
 	phone := startFakePhone(t, ctx, srv.URL, key, time.Now(), repeats)
 	approvals := make(chan string)
-	var readyEvents []string
 	events = captureEmitted(t, func() {
+		done := make(chan struct{})
+		joined := make(chan struct{})
 		go func() {
+			defer close(done)
 			_ = connectPocket(ctx, room, srv.URL+"/#pocket="+b64.EncodeToString(key), "resume", approvals,
 				func(context.Context) error {
 					emit("session", "pocket")
+					close(joined)
 					return nil
 				}, func() {}, false, true, []uint32{1}, &pocketVoice{}, nil, nil)
+		}()
+		defer func() {
+			cancel()
+			<-done
 		}()
 		code := phone.verifyCode(t, ctx)
 		approvals <- code
@@ -128,8 +135,12 @@ func runNamedPairing(t *testing.T, device string, repeats bool) (events []string
 				t.Fatal("no welcome")
 			}
 		}
+		select {
+		case <-joined:
+		case <-deadline:
+			t.Fatal("the Mac never reported a live session")
+		}
 	})
-	_ = readyEvents
 	return events, welcome, sink.String()
 }
 
