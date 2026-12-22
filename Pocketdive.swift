@@ -515,6 +515,12 @@ struct Home: View {
 
   func session(_ p: Peer) -> some View {
     let key = PrivateFraming.Key(peer: p.id, display: link.display)
+    let touch: ((TouchAction) -> Void)?
+    if link.touchControl.isGranted {
+      touch = { action in link.sendTouch(action) }
+    } else {
+      touch = nil
+    }
     return VStack(spacing: 8) {
       HStack {
         Text(p.name).font(.headline).lineLimit(1)
@@ -541,7 +547,7 @@ struct Home: View {
         if let frame = link.image {
           RemoteCanvas(
             frame: frame, zoomTick: zoomTick, onDetail: link.setDetail,
-            onTouch: link.touchControl.isGranted ? link.sendTouch : nil,
+            onTouch: touch,
             framing: framing, framingKey: key
           ).id(key)
         } else {
