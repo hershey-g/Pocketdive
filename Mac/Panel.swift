@@ -391,8 +391,12 @@ struct Panel: View {
       code(qr).frame(maxWidth: .infinity)
       detail("Scan in Pairhop XR or the iPhone app. This reusable invitation is private.")
       HStack(spacing: 14) {
-        Button(m.privateInvitationCopied ? "Copied" : "Copy R1 invitation") { m.copyPrivateInvitation() }
-        Button("Done") { pair = false; m.clearCopiedPrivateInvitation() }
+        if m.privateInvitationCopied {
+          Button("Clear clipboard copy") { m.clearCopiedPrivateInvitation() }
+        } else {
+          Button("Copy R1 invitation") { m.copyPrivateInvitation() }
+        }
+        Button("Done") { pair = false }
       }
       detail("The copy stays on this Mac and clears after one minute. Use the QR on your glasses.")
     } else {

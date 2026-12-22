@@ -485,7 +485,6 @@ func makeCode(_ invitation: String) -> NSImage? {
     popoverOpen = false
     phoneDigits = ""
     voiceSetup = false
-    clearCopiedPrivateInvitation()
     if privateMode && paired && child == nil {
       privateSharing(false)
       return

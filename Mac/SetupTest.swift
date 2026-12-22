@@ -1964,13 +1964,30 @@ private func b64(_ text: String) -> String { Data(text.utf8).base64EncodedString
     guard board.string(forType: .string) == nil, !m.privateInvitationCopied else { return bad("invitation expiry") }
 
     m.copyPrivateInvitation(to: board)
+    m.dismissed()
+    guard m.privateInvitationCopied, board.string(forType: .string) == invitation
+    else { return bad("copy survives closing the menu for local paste") }
+    m.opened()
+    guard m.mainScreen == .privateViewer, m.child === helper, m.running, m.qr != nil,
+          board.string(forType: .string) == invitation else { return bad("reopen with the current private QR") }
+
+    m.clearCopiedPrivateInvitation()
+    guard board.string(forType: .string) == nil, !m.privateInvitationCopied else { return bad("explicit clipboard cancellation") }
+
+    m.copyPrivateInvitation(to: board, expiresAfter: .milliseconds(10))
     board.clearContents()
     board.setString("later clipboard contents", forType: .string)
-    m.dismissed()
-    m.opened()
-    guard m.child === helper, m.running, !m.privateInvitationCopied,
-          board.string(forType: .string) == "later clipboard contents" else { return bad("reopen during private sharing") }
+    pump(0.15)
+    guard !m.privateInvitationCopied, board.string(forType: .string) == "later clipboard contents"
+    else { return bad("expiry preserves newer clipboard contents") }
+    m.share(false)
+    guard board.string(forType: .string) == "later clipboard contents" else { return bad("stopping sharing preserves newer clipboard contents") }
 
+    m.pairXR()
+    m.shareSecondDisplay = true
+    m.share(true)
+    guard let nextHelper = m.child, nextHelper !== helper, m.take("ready " + invitation, from: nextHelper), m.running
+    else { return bad("start private sharing again") }
     m.copyPrivateInvitation(to: board)
     m.share(false)
     guard board.string(forType: .string) == nil, !m.running, !m.privateMode, !m.shareSecondDisplay,
