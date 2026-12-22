@@ -130,7 +130,7 @@ class DemoCheck : Instrumentation() {
                 "displays" to listOf("Both", "Main", "Second"),
                 "view-modes" to listOf("Cinema", "Glance"),
                 "zoom-controls" to listOf("−", "Fit", "+"),
-                "session-actions" to listOf("Unmute", "Disconnect"),
+                "session-actions" to listOf("Controls", "Unmute", "Disconnect"),
             )
             val screen = Rect()
             check(root.getGlobalVisibleRect(screen))
