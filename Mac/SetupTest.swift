@@ -1948,6 +1948,11 @@ private func b64(_ text: String) -> String { Data(text.utf8).base64EncodedString
     guard m.qr != nil, m.showsPairXRShortcut, renderPanel(m, name: "xr-home-pairing")
     else { return bad("pairing menu layout with a QR") }
 
+    m.poppedOut = true
+    m.pairXR()
+    guard !m.showsPairXRShortcut, !m.canPairXR, !m.privateMode, m.child === pairingHelper
+    else { return bad("floating iPhone pairing window can open private sharing") }
+    m.poppedOut = false
     m.pairXR()
     guard m.mainScreen == .privateViewer, m.child == nil, !m.running, !m.shareSecondDisplay, log.args.count == 1,
           isClosed(log.pipes[0]), store.value == nil else { return bad("idle pairing switches without sharing or setting trust") }
@@ -1967,6 +1972,15 @@ private func b64(_ text: String) -> String { Data(text.utf8).base64EncodedString
     m.pairXR()
     guard !m.showsPairXRShortcut, !m.canPairXR, !m.privateMode, m.child === nextHelper, m.connected
     else { return bad("XR interrupts a live iPhone") }
+    m.endSession()
+    guard m.mainScreen == .sessionClosed, m.showsPairXRShortcut, m.canPairXR
+    else { return bad("XR shortcut missing after an iPhone session ends") }
+    m.pairXR()
+    m.dismissed()
+    guard !m.privateMode, m.child == nil, !m.running
+    else { return bad("dismissing unused XR blocks the next pairing") }
+    m.opened()
+    guard m.mainScreen == .pairing else { return bad("opening after dismissing XR does not resume pairing") }
     return true
   }
 
@@ -2103,6 +2117,21 @@ private func b64(_ text: String) -> String { Data(text.utf8).base64EncodedString
     m.opened()
     guard m.mainScreen == .pairedCard, m.listenerReady, m.pairedNotice == Model.privateSharingStoppedNotice,
           store.value == followupOld else { return bad("private host failure preserves trust and explains the stop") }
+    m.screenOK = false
+    guard m.mainScreen == .pairedNeedsScreen, m.showsPairXRShortcut, m.canPairXR
+    else { return bad("XR shortcut missing when a paired Mac needs screen permission") }
+    m.screenOK = true
+    m.beginVoiceSetup()
+    guard m.voiceSetup, !m.showsPairXRShortcut, m.canPairXR
+    else { return bad("Advanced XR entry unavailable during paired voice setup") }
+    m.pairXR()
+    guard m.privateMode, !m.voiceSetup, !m.running else { return bad("Advanced XR entry interrupts setup incorrectly") }
+    m.privateSharing(false)
+    store.failDelete = true
+    m.forgetTrustedIPhone()
+    m.pairXR()
+    guard m.privateMode, m.notice == forgetFailedNotice
+    else { return bad("XR entry clears the failed iPhone removal notice") }
     return true
   }
 
