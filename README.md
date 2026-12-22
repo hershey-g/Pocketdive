@@ -48,6 +48,14 @@ The phone never sends clicks or keystrokes. There is no Mac audio return. If a d
 
 If your iPhone is already paired, choose **Add Pairhop XR** on its card. Otherwise open **Settings → Advanced → Use Pairhop XR or the iPhone app**. Turn on **Sharing**, then choose **Pair a device** if the QR isn’t already open. To let any paired device request the main display and the first extended display together, turn on **Share a second display** before turning on **Sharing**. Scan the QR in Pairhop XR or use **Copy R1 invitation** for local paste. The clipboard copy stays on the Mac and expires after one minute. Scan the QR to pair directly on the glasses. The invitation itself is reusable. Keep it private. When you turn off Sharing, the paired iPhone can reconnect.
 
+### Let Skydive see when Pairhop XR is active
+
+Pocketdive shows a **Viewing via XREAL glasses** badge on the Mac while an XREAL Aura session is connected. The badge disappears when that session ends. After a silent Wi-Fi drop, the Mac can take about 20 seconds to detect the disconnect and clear the badge. In Skydive settings, add a [custom instruction](https://help.openai.com/en/articles/20001745-using-skydive-on-mac-and-windows) such as the following.
+
+> When you can see my Mac screen, check for the Pocketdive badge that reads “Viewing via XREAL glasses”. If it’s visible, I’m working through Pairhop XR. If you can see the full Mac screen and the badge is gone, switch back to normal Mac mode. Check the current screen again when the task depends on which device I’m using.
+
+Skydive needs screen access to read the badge. If the badge is out of view or screen access is unavailable, the current device may be unknown.
+
 ## Leave home with an active session
 
 Pair before leaving. With Mac 0.5, an approved session has no fixed time limit. Leave the Mac awake, unlocked and physically secure. Keep the same phone tab. If you switch apps, lock your phone or lose service, return to that tab. Pocketdive reconnects automatically and returns to the selected display when available. You can refresh the phone page if your browser allows tab storage. Turn the mic or camera back on when you’re ready.
