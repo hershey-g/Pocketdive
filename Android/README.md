@@ -11,8 +11,8 @@ Pairhop XR is a private R1 display viewer for Android 10 and newer. On Android X
 ## Pair
 
 1. On the Mac, choose **Settings → Advanced → Use Pairhop XR or the iPhone app**, turn on **Share a second display** if you want to share both screens, then enable Sharing and choose **Pair a device**. The second display setting starts off on each Mac app launch and can only be changed while Sharing is off. When enabled, anyone with a valid private invitation can request both displays. The standalone Windows host can show its R1 QR with its private address and the pairing option described in [HANDOFF](../HANDOFF.md).
-2. Choose **Pair a computer**. On a device with a supported camera, **Scan QR code** reads the private code. On Aura or any device without a usable camera, use **Paste R1 invitation** with the private R1 text in that device’s clipboard. The app reads the clipboard once. Keep the code private and clear any clipboard copies. The browser QR and six-digit flow are separate.
-3. Check the name and IP against your computer and save. Select the saved computer to connect.
+2. Choose **Pair a computer → Scan QR code**, allow camera access and aim at the private code on the Mac. Pairhop XR tries the rear camera first, then other cameras exposed to it by Android. If a camera cannot open, retry scanning or use **Paste R1 invitation**. On the Mac choose **Copy R1 invitation**, then put that text on the clipboard of the Android device running Pairhop XR. Copying on the Mac only puts it on the Mac’s clipboard. Pairhop XR reads one clipboard item when you choose Paste. Keep the code private and clear any clipboard copies. The browser QR and six-digit flow are separate.
+3. Check the name and IP against your computer and save. Select the saved computer to connect. To add another computer, return to the list and select **Pair a computer** again.
 4. Use the menu next to a computer to forget it locally. To revoke a reusable invitation, reset the host credential following the handoff. Pair again after an address or key change. If the app can’t read saved computers, first unlock your device and choose **Retry**. If that fails, **Reset saved computers** removes all local invitations after confirmation so you can pair again.
 
 Credentials are encrypted with an Android Keystore AES-GCM key in no-backup storage. The client checks the invitation’s SHA-256 digest of the full TLS leaf before sending the bearer, disables redirects and allows one active connection. The only messages are frame, mic, mute and 24 kHz mono signed little-endian PCM. **Both** requests a single JPEG with `{"op":"frame","text":"pair"}`. **Main** uses the original `{"op":"frame"}` request. There is no return audio. Camera forwarding, browser recovery and separate Skydive stop control require the web path.
@@ -44,7 +44,7 @@ adb shell pm grant app.pocketdive android.permission.RECORD_AUDIO
 python3 check-demo.py
 ```
 
-On an XR headset, check Home Space launch, resizing, controller or hand selection, paste pairing, and the window losing focus during voice. On a physical Android phone, check real QR focus and rotation, mic permission denial and recovery, pinch and pan, lock and network loss, audio timing, mute and computer input restoration. Confirm real speech and Windows VB-CABLE routing independently. Synthetic frames and simulated audio cannot verify either.
+On an XR headset, check Home Space launch, resizing, controller or hand selection, camera access and QR scan, paste pairing, and the window losing focus during voice. On a physical Android phone, check real QR focus and rotation, mic permission denial and recovery, pinch and pan, lock and network loss, audio timing, mute and computer input restoration. Confirm real speech and Windows VB-CABLE routing independently. Synthetic frames and simulated audio cannot verify either.
 
 ## Beta and Play
 

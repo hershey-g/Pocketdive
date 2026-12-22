@@ -4,6 +4,7 @@ package app.pocketdive
 import android.Manifest.permission.*
 import android.app.AlertDialog
 import android.content.ClipboardManager
+import android.content.Intent
 import android.content.pm.PackageManager
 import android.graphics.*
 import android.content.res.ColorStateList
@@ -11,7 +12,9 @@ import android.content.res.Configuration
 import android.graphics.drawable.GradientDrawable
 import android.graphics.drawable.RippleDrawable
 import android.graphics.drawable.StateListDrawable
+import android.net.Uri
 import android.os.Bundle
+import android.provider.Settings
 import android.view.*
 import android.widget.*
 import androidx.activity.ComponentActivity
@@ -38,12 +41,19 @@ class MainActivity : ComponentActivity() {
     private var redrawLiveViewer: (() -> Unit)? = null
     private var topResumed = false
     private var pairing = false
+    private var cameraRequestPending = false
     private var preview = false
     private val accent = Color.rgb(105, 231, 200)
     private val ink = Color.rgb(12, 20, 27)
     private val muted = Color.rgb(179, 197, 206)
     private val cameraPermission = registerForActivityResult(RequestPermission()) {
-        if (pairing && it) scan() else if (pairing) pair("Camera access denied. Paste a private invitation instead.")
+        val requested = cameraRequestPending
+        cameraRequestPending = false
+        if (requested && pairing) {
+            if (it) scan()
+            else pair("Camera access denied. Allow camera access in Settings, or paste your R1 invitation.",
+                cameraSettings = true)
+        }
     }
     private val audioPermission = registerForActivityResult(RequestPermission()) { allowed ->
         val target = pending
@@ -139,6 +149,7 @@ class MainActivity : ComponentActivity() {
 
     private fun home(error: String? = null) {
         pairing = false
+        cameraRequestPending = false
         preview = false
         stopScan()
         page(getString(R.string.app_name)) {
@@ -261,33 +272,57 @@ class MainActivity : ComponentActivity() {
         }
     }
 
-    private fun pair(error: String? = null) {
+    private fun pair(error: String? = null, cameraSettings: Boolean = false) {
         pairing = true
         stopScan()
         page("Pair a computer") {
-            addView(label("On Mac, open Settings → Advanced → Use Pairhop XR or the iPhone app. For two displays, enable Share a second display before turning on Sharing. Then choose Pair a device. On Windows, use the host’s private R1 code."))
-            addView(label("Keep this reusable code private. Anyone with it can view your screen and send voice.", 15, accent))
-            if (error != null) addView(label(error, 16, Color.rgb(255, 177, 157)))
+            addView(button("Scan QR code", true) { requestScan() })
             gap()
-            val hasCamera = packageManager.hasSystemFeature(PackageManager.FEATURE_CAMERA)
-            if (hasCamera) {
-                addView(button("Scan QR code", true) { cameraPermission.launch(CAMERA) })
+            addView(button("Paste R1 invitation") { pasteInvitation() })
+            if (error != null) addView(label(error, 16, Color.rgb(255, 177, 157)))
+            if (cameraSettings) {
                 gap()
+                addView(button("Open app settings") {
+                    startActivity(Intent(Settings.ACTION_APPLICATION_DETAILS_SETTINGS,
+                        Uri.fromParts("package", packageName, null)))
+                })
             }
-            addView(button("Paste R1 invitation", primary = !hasCamera) {
-                val clip = runCatching { getSystemService(ClipboardManager::class.java).primaryClip }.getOrNull()
-                review(clip?.getItemAt(0)?.text?.toString().orEmpty())
-            })
+            gap()
+            addView(label("On Mac, open Settings → Advanced → Use Pairhop XR or the iPhone app. For two displays, enable Share a second display before turning on Sharing. Then choose Pair a device."))
+            addView(label("Scanning uses the private QR code. For paste, use Copy R1 invitation on the Mac and put the text on this device’s clipboard."))
+            addView(label("Keep this reusable code private. Anyone with it can view your screen and send voice.", 15, accent))
             gap()
             addView(button("Cancel") { home() })
         }
     }
 
-    private fun review(text: String) {
-        val peer = try { Peer.parse(text) } catch (_: Exception) {
-            pair("Use the complete private R1 code. Browser pairing links won’t work here.")
+    private fun requestScan() {
+        if (checkSelfPermission(CAMERA) == PackageManager.PERMISSION_GRANTED) {
+            scan()
+        } else if (!cameraRequestPending) {
+            cameraRequestPending = true
+            cameraPermission.launch(CAMERA)
+        }
+    }
+
+    private fun pasteInvitation() {
+        val raw = runCatching {
+            val clip = getSystemService(ClipboardManager::class.java).primaryClip
+            if (clip != null && clip.itemCount > 0) clip.getItemAt(0).text?.toString() else null
+        }.getOrNull()
+        if (raw.isNullOrBlank()) {
+            pair("No text on this device’s clipboard. Copy the R1 invitation to this device, then try again.")
             return
         }
+        val peer = runCatching { Peer.parse(raw) }.getOrNull()
+        if (peer == null) {
+            pair("Use the complete private R1 code. Browser pairing links won’t work here.")
+        } else {
+            review(peer)
+        }
+    }
+
+    private fun review(peer: Peer) {
         pair()
         AlertDialog.Builder(this).setTitle("Save computer?")
             .setMessage("${peer.name}\n${peer.details()}\n\nCheck the name and address on your computer before saving.")
@@ -296,14 +331,27 @@ class MainActivity : ComponentActivity() {
     }
 
     private fun scan() {
+        stopScan()
         val current = Scanner(this)
         scanner = current
+        val status = label("Opening camera…").apply {
+            gravity = Gravity.CENTER
+            accessibilityLiveRegion = View.ACCESSIBILITY_LIVE_REGION_POLITE
+        }
         show(panel().apply {
+            addView(status)
             addView(current.view, LinearLayout.LayoutParams(-1, 0, 1f))
+            addView(button("Paste R1 invitation") { pasteInvitation() })
             addView(button("Cancel scan") { pair() })
         })
-        current.start { code ->
-            if (code == null) pair("Camera unavailable. Paste an invitation instead.") else review(code)
+        current.start({ status.text = it }) { peer ->
+            if (scanner === current) {
+                if (peer == null) {
+                    pair("No usable camera opened. Check camera access, try scanning again, or paste your R1 invitation.")
+                } else {
+                    review(peer)
+                }
+            }
         }
     }
 
@@ -497,18 +545,21 @@ class MainActivity : ComponentActivity() {
         super.onTopResumedActivityChanged(isTopResumedActivity)
         topResumed = isTopResumedActivity
         root.keepScreenOn = topResumed && session != null
-        if (!isTopResumedActivity && microphone != null) mute()
+        if (!isTopResumedActivity) {
+            if (microphone != null) mute()
+            if (scanner != null) pair()
+        }
     }
 
     override fun onPause() {
         root.keepScreenOn = false
         if (microphone != null) mute()
+        if (scanner != null) pair()
         super.onPause()
     }
 
     override fun onStop() {
         if (session != null) disconnect()
-        if (scanner != null) pair()
         super.onStop()
     }
 }
