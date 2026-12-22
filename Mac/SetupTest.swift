@@ -61,7 +61,7 @@ private func isClosed(_ pipe: Pipe) -> Bool {
 @MainActor extension Model {
   // Exercise the QR gate without asking macOS for a permission or making a room.
   func testSetup() -> Bool {
-    guard testMode, child == nil, testStopListening(), testRemotePair(), testTrust(), testTrustLifecycle(), testFollowups(), testPairCode(), testRemoteCode(), testPairedCard(), testQAFixes() else { return false }
+    guard testMode, child == nil, testStopListening(), testRemotePair(), testTrust(), testTrustLifecycle(), testFollowups(), testPairCode(), testRemoteCode(), testPairedCard(), testPairedXR(), testQAFixes() else { return false }
     let sample = Model(defaults: testDefaults())
     sample.testMode = true
     sample.continueWithoutVoice()
@@ -1921,6 +1921,102 @@ private func b64(_ text: String) -> String { Data(text.utf8).base64EncodedString
 }
 
 @MainActor extension Model {
+  private func testPairedXR() -> Bool {
+    func bad(_ label: String) -> Bool { print("FAIL paired XR: " + label); return false }
+    let (m, store, log) = followupHarness()
+    let board = NSPasteboard.withUniqueName()
+    defer { m.stop(); board.releaseGlobally() }
+
+    m.opened()
+    guard let listener = m.child, m.canPairXR else { return bad("XR action unavailable on paired card") }
+    m.event("trust seen " + String(repeating: "ab", count: 32))
+    m.pairXR()
+    guard !m.canEnterPrivateSharing, !m.privateMode, m.child === listener else { return bad("XR interrupted a phone handshake") }
+    m.stop()
+    m.startTrustedListener()
+    m.event("session trusted")
+    m.pairXR()
+    guard m.connected, !m.privateMode else { return bad("XR interrupted a live phone session") }
+    m.endSession()
+
+    m.pairXR()
+    guard m.mainScreen == .privateViewer, m.child == nil, !m.shareSecondDisplay, store.value == followupOld,
+          let pipe = log.pipes.last, isClosed(pipe) else { return bad("enter XR without changing trust") }
+    m.notice = "Simulated private network failure"
+    m.dismissed()
+    m.opened()
+    guard m.mainScreen == .pairedCard, m.listenerReady, store.value == followupOld, m.pairedNotice.isEmpty
+    else { return bad("return to the paired card without a stale private network error") }
+
+    m.pairXR()
+    m.shareSecondDisplay = true
+    m.share(true)
+    guard let helper = m.child, log.args.last?.contains("-second-display") == true else { return bad("XR host missing display consent") }
+    let invitation = "R1:synthetic-self-test"
+    guard m.take("ready " + invitation, from: helper), m.running, m.showsPrivateQR
+    else { return bad("private host opens the QR automatically") }
+    let layout = NSHostingController(rootView: Panel(m: m))
+    let size = layout.sizeThatFits(in: CGSize(width: 358, height: m.menuHeight))
+    guard size.width == 358, size.height > 360, size.height <= m.menuHeight else { return bad("XR pairing menu fits") }
+
+    m.copyPrivateInvitation(to: board, expiresAfter: .milliseconds(10))
+    guard board.string(forType: .string) == invitation, m.privateInvitationCopied,
+          board.types?.contains(.init("org.nspasteboard.ConcealedType")) == true,
+          board.types?.contains(.init("org.nspasteboard.TransientType")) == true else { return bad("concealed invitation copy") }
+    pump(0.15)
+    guard board.string(forType: .string) == nil, !m.privateInvitationCopied else { return bad("invitation expiry") }
+
+    m.copyPrivateInvitation(to: board)
+    m.dismissed()
+    guard m.privateInvitationCopied, board.string(forType: .string) == invitation
+    else { return bad("copy survives closing the menu for local paste") }
+    m.opened()
+    guard m.mainScreen == .privateViewer, m.child === helper, m.running, !m.showsPrivateQR, m.qr != nil,
+          board.string(forType: .string) == invitation else { return bad("reopen in private sharing") }
+    m.setPrivateQRVisible(true)
+    guard m.showsPrivateQR else { return bad("reveal the current QR again") }
+
+    m.clearCopiedPrivateInvitation()
+    guard board.string(forType: .string) == nil, !m.privateInvitationCopied else { return bad("explicit clipboard cancellation") }
+
+    m.copyPrivateInvitation(to: board, expiresAfter: .milliseconds(10))
+    board.clearContents()
+    board.setString("later clipboard contents", forType: .string)
+    pump(0.15)
+    guard !m.privateInvitationCopied, board.string(forType: .string) == "later clipboard contents"
+    else { return bad("expiry preserves newer clipboard contents") }
+    m.share(false)
+    guard board.string(forType: .string) == "later clipboard contents" else { return bad("stopping sharing preserves newer clipboard contents") }
+
+    m.pairXR()
+    m.shareSecondDisplay = true
+    m.share(true)
+    guard let nextHelper = m.child, nextHelper !== helper, m.take("ready " + invitation, from: nextHelper), m.running
+    else { return bad("start private sharing again") }
+    m.copyPrivateInvitation(to: board)
+    m.share(false)
+    guard board.string(forType: .string) == nil, !m.running, !m.privateMode, !m.shareSecondDisplay,
+          m.mainScreen == .pairedCard, m.listenerReady, store.value == followupOld else { return bad("return to paired iPhone when sharing stops") }
+    guard !m.take("ready " + invitation, from: helper) else { return bad("stale private host event accepted") }
+    m.copyPrivateInvitation(to: board)
+    guard board.string(forType: .string) == nil else { return bad("copy enabled after the private host stopped") }
+
+    m.pairXR()
+    m.share(true)
+    guard let brokenHelper = m.child, m.take("ready invalid", from: brokenHelper),
+          m.child == nil, !m.running, !m.showsPrivateQR, !m.notice.isEmpty
+    else { return bad("malformed private ready line leaves host stuck") }
+    m.share(true)
+    guard let backgroundHelper = m.child, m.take("ready " + invitation, from: backgroundHelper), m.running
+    else { return bad("retry after malformed ready line") }
+    m.dismissed()
+    m.helperExited(backgroundHelper)
+    m.opened()
+    guard m.mainScreen == .pairedCard, m.listenerReady, m.pairedNotice == Model.privateSharingStoppedNotice,
+          store.value == followupOld else { return bad("private host failure preserves trust and explains the stop") }
+    return true
+  }
+
   fileprivate func testPairedCard() -> Bool {
     func bad(_ label: String) -> Bool { print("FAIL paired card: " + label); return false }
     var passed = true
