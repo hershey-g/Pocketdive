@@ -26,6 +26,10 @@ internal class Desktop(context: Context) : View(context) {
                 previousPanX = panX, previousPanY = panY)
 
         fun previous() = copy(zoom = previousZoom, panX = previousPanX, panY = previousPanY)
+
+        fun isFitted(cinema: Boolean, frameWidth: Int, frameHeight: Int,
+                     windowWidth: Int, windowHeight: Int): Boolean =
+            zoom == 1f && (!cinema || frameWidth.toLong() * windowHeight == frameHeight.toLong() * windowWidth)
     }
 
     var onRevealControls: (() -> Unit)? = null
@@ -58,6 +62,11 @@ internal class Desktop(context: Context) : View(context) {
         val horizontal = width.toFloat() / frame.width
         val vertical = height.toFloat() / frame.height
         return if (cinema) max(horizontal, vertical) else min(horizontal, vertical)
+    }
+
+    private fun isFitted(): Boolean {
+        val frame = image ?: return true
+        return viewport.isFitted(cinema, frame.width, frame.height, width, height)
     }
 
     fun show(bitmap: Bitmap) {
@@ -148,7 +157,7 @@ internal class Desktop(context: Context) : View(context) {
 
         override fun onScroll(e: MotionEvent?, current: MotionEvent, x: Float, y: Float): Boolean {
             if (!pinch.isInProgress && !movingWorkspace && current.pointerCount == 1 &&
-                viewport.zoom > 1f && width > 0 && height > 0) {
+                !isFitted() && width > 0 && height > 0) {
                 val state = clamp(viewport)
                 update(clamp(state.copy(panX = state.panX - x / width, panY = state.panY - y / height)))
             }
@@ -169,7 +178,7 @@ internal class Desktop(context: Context) : View(context) {
             downY = event.y
             lastX = downX
             lastY = downY
-            swipeAllowed = viewport.zoom == 1f
+            swipeAllowed = isFitted()
             movingWorkspace = false
             parent?.requestDisallowInterceptTouchEvent(true)
         } else if (action == MotionEvent.ACTION_POINTER_DOWN) {
@@ -189,7 +198,7 @@ internal class Desktop(context: Context) : View(context) {
         if (action == MotionEvent.ACTION_UP || action == MotionEvent.ACTION_CANCEL) {
             val x = event.x - downX
             val y = event.y - downY
-            if (action == MotionEvent.ACTION_UP && swipeAllowed && abs(x) > slop * 4 &&
+            if (action == MotionEvent.ACTION_UP && swipeAllowed && isFitted() && abs(x) > slop * 4 &&
                 abs(x) > abs(y) * 1.5f) onSwitchScreen?.invoke(if (x < 0) 1 else -1)
             swipeAllowed = false
             movingWorkspace = false

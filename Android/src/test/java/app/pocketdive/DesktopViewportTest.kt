@@ -2,6 +2,8 @@
 package app.pocketdive
 
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
+import org.junit.Assert.assertTrue
 import org.junit.Test
 
 class DesktopViewportTest {
@@ -26,5 +28,20 @@ class DesktopViewportTest {
 
         assertEquals(fitted, fitted.fitted())
         assertEquals(2f, fitted.previous().zoom, 0f)
+    }
+
+    @Test
+    fun cinemaCropAllowsPanAtBaseZoomInEitherDirection() {
+        val viewport = Desktop.Viewport()
+        assertFalse(viewport.isFitted(true, 1600, 500, 800, 500))
+        assertFalse(viewport.isFitted(true, 800, 500, 1600, 500))
+    }
+
+    @Test
+    fun onlyAViewThatShowsTheWholeImageCanSwipeToSwitch() {
+        val viewport = Desktop.Viewport()
+        assertTrue(viewport.isFitted(false, 1600, 500, 800, 500))
+        assertTrue(viewport.isFitted(true, 1600, 500, 800, 250))
+        assertFalse(viewport.copy(zoom = 2f).isFitted(false, 1600, 500, 800, 250))
     }
 }
