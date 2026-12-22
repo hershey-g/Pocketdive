@@ -46,6 +46,7 @@ struct Home: View {
   @State private var framing = PrivateFraming()
   @State private var snapshotAt: Date?
   @State private var zoomTick = 0
+  @State private var sideways = false
   @State private var menu: MenuViewer?
   @State private var cameraHelp = false
   @State var pair = false
@@ -110,6 +111,9 @@ struct Home: View {
         if lens.status == "Snapshot expired" { snapshotAt = nil }
       }
       .onChange(of: link.display) { clearSnapshot() }
+      .onChange(of: link.selected) {
+        if link.selected == nil { sideways = false }
+      }
       .onReceive(NotificationCenter.default.publisher(for: AVAudioSession.routeChangeNotification)) { _ in
         link.routeChanged()
       }
@@ -514,6 +518,17 @@ struct Home: View {
   }
 
   func session(_ p: Peer) -> some View {
+    GeometryReader { proxy in
+      let rotate = sideways && proxy.size.height > proxy.size.width
+      sessionContent(p)
+        .frame(width: rotate ? proxy.size.height : proxy.size.width,
+               height: rotate ? proxy.size.width : proxy.size.height)
+        .rotationEffect(.degrees(rotate ? 90 : 0))
+        .position(x: proxy.size.width / 2, y: proxy.size.height / 2)
+    }
+  }
+
+  private func sessionContent(_ p: Peer) -> some View {
     let key = PrivateFraming.Key(peer: p.id, display: link.display)
     let touch: ((TouchAction) -> Void)?
     if link.touchControl.isGranted {
@@ -575,7 +590,8 @@ struct Home: View {
           Label("Zoom", systemImage: "plus.magnifyingglass")
         }.disabled(link.image == nil || link.touchControl.isGranted).frame(minHeight: 44)
         Menu {
-          if !lens.active && !link.speaking {
+          Button(sideways ? "Upright view" : "Landscape view") { sideways.toggle() }
+          if !lens.active && !link.speaking && link.image != nil {
             Button("Unmute Bluetooth mic") {
               Task { await link.toggle(bluetoothOnly: true) }
             }
@@ -592,7 +608,7 @@ struct Home: View {
         } label: {
           Label("Viewer options", systemImage: "ellipsis.circle").labelStyle(.iconOnly)
             .frame(width: 44, height: 44)
-        }.disabled(link.image == nil)
+        }
       }
       if link.touchControl != .viewOnly {
         TouchControlButton(mode: link.touchControl, toggle: link.toggleTouchControl)
