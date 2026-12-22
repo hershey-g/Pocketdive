@@ -6,7 +6,7 @@ Pairhop is a fork of Pocketdive by Samraaj Bath, licensed GPL-3.0-only.
 
 **Pair once. Hop anywhere.** Scan the Mac menu’s QR code, enter the six digits from your phone on your Mac and see your displays in your phone browser. Talk to Skydive or show it what your phone camera sees. Touch gestures stay on your phone.
 
-Pairhop is free and open source under [GPL-3.0-only](LICENSE). The [GitHub repository](https://github.com/hershey-g/Pocketdive) and [source ZIP](https://github.com/hershey-g/Pocketdive/archive/refs/heads/main.zip) include the Mac menu app, phone website, pairing service, Go host and optional native iPhone viewer. [Build from the ZIP](HANDOFF.md#1-get-a-working-tree).
+Pairhop is free and open source under [GPL-3.0-only](LICENSE). The [GitHub repository](https://github.com/hershey-g/Pocketdive/tree/rename/pairhop) and [source ZIP](https://github.com/hershey-g/Pocketdive/archive/refs/heads/rename/pairhop.zip) include the Mac menu app, phone website, pairing service, Go host and optional native iPhone viewer. [Build from the ZIP](HANDOFF.md#1-get-a-working-tree).
 
 ![Sky and parachute](Web/public/sky.webp)
 
@@ -21,7 +21,7 @@ For screen sharing and camera only, open [pairhop.app](https://pairhop.app/) in 
 For voice and automatic sharing of every display, build the Mac menu app. You need an Apple silicon Mac with macOS 14 or later, Apple’s Command Line Tools and Go 1.26.12 or newer. From Terminal, clone the project and build it. If you already extracted the source ZIP, open its folder and run just the last command.
 
 ```sh
-git clone https://github.com/hershey-g/Pocketdive.git
+git clone -b rename/pairhop https://github.com/hershey-g/Pocketdive.git
 cd Pocketdive
 bash setup-mac.sh
 ```

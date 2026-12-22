@@ -224,12 +224,12 @@ try {
   const project = mac.locator(".project")
   assert.match(await project.innerText(), /Free and open source\./)
   const gitHub = project.getByRole("link", { name: "GitHub", exact: true })
-  assert.equal(await gitHub.getAttribute("href"), "https://github.com/hershey-g/Pocketdive")
+  assert.equal(await gitHub.getAttribute("href"), "https://github.com/hershey-g/Pocketdive/tree/rename/pairhop")
   const source = project.getByRole("link", { name: "Source code", exact: true })
   if (await mac.getByRole("link", { name: "Download for Mac" }).count()) {
     assert.match(await source.getAttribute("href"), /^\/downloads\/Pocketdive-\d+\.\d+\.\d+-source\.zip$/)
   } else {
-    assert.equal(await source.getAttribute("href"), "https://github.com/hershey-g/Pocketdive/archive/refs/heads/main.zip")
+    assert.equal(await source.getAttribute("href"), "https://github.com/hershey-g/Pocketdive/archive/refs/heads/rename/pairhop.zip")
   }
   await mac.evaluate(() => document.fonts.ready)
   const png = PNG.sync.read(

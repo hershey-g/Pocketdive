@@ -70,7 +70,7 @@ Run `npm run test:download` after installing the Playwright browsers. The test b
 
 The production build includes [Pairhop’s license](public/license.txt) and [third-party notices](public/third-party.txt). Regenerate both from the repository root with `python3 scripts/notices.py` after installing locked dependencies.
 
-The **GitHub** link opens [hershey-g/Pocketdive](https://github.com/hershey-g/Pocketdive) in a separate tab. The **Source code** link downloads the main branch from GitHub, or the matching source ZIP on a site staged with a Mac download. To update such a site, [stage the web app and source together](../RELEASING.md#stage-a-website-with-public-source). The staging command creates `public/source` outside Git. Do not deploy an ordinary checkout over the source download.
+The **GitHub** link opens the [Pairhop branch](https://github.com/hershey-g/Pocketdive/tree/rename/pairhop) in a separate tab. The **Source code** link downloads the rename/pairhop branch from GitHub, or the matching source ZIP on a site staged with a Mac download. To update such a site, [stage the web app and source together](../RELEASING.md#stage-a-website-with-public-source). The staging command creates `public/source` outside Git. Do not deploy an ordinary checkout over the source download.
 
 The **Download for Mac** button appears only in a signed staging tree with `Web/downloads`, two matching ZIPs and checksums. Keep that directory outside the Git checkout. The Vite build verifies that the files match the checksum list. It does not verify Apple signatures. Use only the output of the signed packaging command.
 
