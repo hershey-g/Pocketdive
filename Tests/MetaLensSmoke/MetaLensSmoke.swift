@@ -72,6 +72,7 @@ struct LensMockHarness: App {
             lens.connect()
             try await check("Reconnect") { lens.active && lens.status == "Glasses ready" }
             try await runLive(on: device)
+            try await runTransportChecks()
             lens.stop()
             stage = "PASS"
             NSLog("META TEST PASS")
@@ -120,10 +121,15 @@ struct LensMockHarness: App {
         }
         try await staysStopped(desktop)
 
-        let stallingDesktop = try startLive()
-        try await check("Live resumed") { lens.liveFrameCount >= 2 }
+        let stallingDesktop = try startLive(MovingDesktop(interval: .milliseconds(2_500)))
+        try await check("Live kept running with slow desktop frames", timeout: .seconds(7)) {
+            lens.live && lens.active && lens.liveFrameCount >= 3
+        }
         stallingDesktop.produceFrames = false
-        try await check("Stale source stopped and cleared", timeout: .seconds(5)) {
+        try await check("Stale frame cleared while waiting", timeout: .seconds(5)) {
+            lens.live && lens.active && lens.status == "Waiting for desktop frames"
+        }
+        try await check("Stale source timed out", timeout: .seconds(10)) {
             !lens.live && lens.active && lens.status == "Desktop frames stopped"
         }
         stallingDesktop.produceFrames = true
@@ -148,8 +154,74 @@ struct LensMockHarness: App {
         }
     }
 
-    @MainActor private func startLive() throws -> MovingDesktop {
-        let desktop = MovingDesktop()
+    @MainActor private func runTransportChecks() async throws {
+        let gate = SendGate()
+        defer {
+            lens.sendLiveForTesting = nil
+            gate.release()
+        }
+
+        lens.sendLiveForTesting = { _, send in
+            await gate.hold()
+            try await send()
+        }
+        let desktop = try startLive()
+        try await check("Send held by transport") { gate.isHeld }
+        try await Task.sleep(for: .milliseconds(2_200))
+        guard lens.live && lens.active && lens.liveFrameCount == 0 else {
+            throw Failure(status: "Live send ended or counted before completion: \(lens.status)")
+        }
+        lens.sendLiveForTesting = nil
+        gate.release()
+        try await check("Delayed SDK send completed") { lens.liveFrameCount > 0 }
+
+        lens.sendLiveForTesting = { _, send in
+            await gate.hold()
+            try await send()
+        }
+        try await check("Send pending before Stop live") { gate.isHeld }
+        let countBeforeStop = lens.liveFrameCount
+        lens.stopLive()
+        guard !lens.live && lens.liveFPS == 0 else {
+            throw Failure(status: "Stop did not end Live while a send was pending")
+        }
+        lens.sendLiveForTesting = nil
+        gate.release()
+        try await check("Pending send settled and Live cleared") {
+            lens.active && lens.status == "Glasses ready"
+        }
+        try await staysStopped(desktop)
+        guard lens.liveFrameCount == countBeforeStop else {
+            throw Failure(status: "Pending send counted after Stop live")
+        }
+
+        lens.sendLiveForTesting = { _, send in
+            await gate.hold()
+            try await send()
+        }
+        let blockedDesktop = try startLive()
+        try await check("Transport blocked again") { gate.isHeld }
+        try await check("Transport timeout disconnected", timeout: .seconds(6)) {
+            !lens.live && !lens.active && lens.status == "Glasses stopped responding. Tap Connect to retry."
+        }
+        lens.connect()
+        try await check("Reconnect after send timeout") { lens.active && lens.status == "Glasses ready" }
+        gate.release()
+        try await staysStopped(blockedDesktop)
+        guard lens.active && lens.status == "Glasses ready" && lens.liveFrameCount == 0 else {
+            throw Failure(status: "Old SDK send changed the reconnected session")
+        }
+
+        lens.sendLiveForTesting = { _, _ in throw Failure(status: "Injected transport failure") }
+        let failedDesktop = try startLive()
+        try await check("Failed send disconnected") {
+            !lens.live && !lens.active && lens.status == "Live view failed. Tap Connect to retry."
+        }
+        try await staysStopped(failedDesktop)
+    }
+
+    @MainActor private func startLive(_ desktop: MovingDesktop? = nil) throws -> MovingDesktop {
+        let desktop = desktop ?? MovingDesktop()
         guard lens.startLive({ desktop.next() }), lens.liveFrameCount == 0 else {
             throw Failure(status: "Live did not start with a fresh count: \(lens.status)")
         }
@@ -207,14 +279,16 @@ struct LensMockHarness: App {
 
     @MainActor private final class MovingDesktop {
         private let clock = ContinuousClock()
-        private let started: ContinuousClock.Instant
+        private let interval: Duration
         private let renderer: UIGraphicsImageRenderer
-        private var lastNumber = -1
+        private var nextFrameAt: ContinuousClock.Instant
+        private var number = 0
         private(set) var requests = 0
         var produceFrames = true
 
-        init() {
-            started = clock.now
+        init(interval: Duration = .milliseconds(62)) {
+            self.interval = interval
+            nextFrameAt = clock.now
             let format = UIGraphicsImageRendererFormat()
             format.scale = 1
             renderer = UIGraphicsImageRenderer(size: CGSize(width: 480, height: 256), format: format)
@@ -222,11 +296,10 @@ struct LensMockHarness: App {
 
         func next() -> UIImage? {
             requests += 1
-            guard produceFrames else { return nil }
-            let elapsed = started.duration(to: clock.now).components
-            let number = Int(elapsed.seconds) * 16 + Int(elapsed.attoseconds / 62_500_000_000_000_000)
-            guard number > lastNumber else { return nil }
-            lastNumber = number
+            let now = clock.now
+            guard produceFrames, now >= nextFrameAt else { return nil }
+            nextFrameAt = now.advanced(by: interval)
+            number += 1
 
             return renderer.image { context in
                 UIColor(red: 0.08, green: 0.18, blue: 0.28, alpha: 1).setFill()
@@ -241,6 +314,21 @@ struct LensMockHarness: App {
                     .font: UIFont.monospacedDigitSystemFont(ofSize: 36, weight: .bold),
                 ])
             }
+        }
+    }
+
+    @MainActor private final class SendGate {
+        private var continuation: CheckedContinuation<Void, Never>?
+        var isHeld: Bool { continuation != nil }
+
+        func hold() async {
+            await withCheckedContinuation { continuation = $0 }
+        }
+
+        func release() {
+            let pending = continuation
+            continuation = nil
+            pending?.resume()
         }
     }
 

@@ -78,6 +78,8 @@ jobs:
           app="$RUNNER_TEMP/iphone/Build/Products/Debug-iphoneos/Pocketdive.app"
           test -f "$app/sky.webp"
           cmp LICENSE "$app/LICENSE"
+      - name: Test the Meta lens on a simulator
+        run: bash Tests/MetaLensSmoke/run.sh
 
       - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
         with:
