@@ -67,8 +67,9 @@ final class MetaLens: ObservableObject {
         }
     }
 
-    func show(_ image: UIImage) {
-        guard active, let display, display.state == .started, transfer == nil else { return }
+    @discardableResult
+    func show(_ image: UIImage) -> Bool {
+        guard active, let display, display.state == .started, transfer == nil else { return false }
 
         expiry?.cancel()
         let capturedAt = Date().formatted(date: .omitted, time: .standard)
@@ -94,6 +95,7 @@ final class MetaLens: ObservableObject {
             do { try await Task.sleep(for: .seconds(15)) } catch { return }
             self?.clearSnapshot(status: "Snapshot expired")
         }
+        return true
     }
 
     func clear() {
