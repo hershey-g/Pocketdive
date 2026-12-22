@@ -11,7 +11,7 @@ adb = ["adb", "-s", serial]
 port = "tcp:49721"
 binary = Path(os.environ["POCKETDIVE_DEMO"]).resolve(strict=True)
 display_pass = "PASS: display JPEGs Both 1616x500, Main 800x500, Both 1616x500"
-smoke_pass = "PASS: sample gestures, vault, JPEG, mic, mute, reconnect, background"
+smoke_pass = "PASS: sample gestures, vault, JPEG, mic, mute, muted recovery, auto-hide, background"
 pair_pass = "PASS: Scan QR visibility, invalid clipboard, paste confirmation, re-pair"
 
 
@@ -47,8 +47,8 @@ try:
             host.terminate()
             host.wait()
         logs = host.stderr.read()
-        if logs.count(b"simulated mic") != 3 or logs.count(b"simulated mute") != 3:
-            raise SystemExit("Host did not observe all three mic and mute pairs")
+        if logs.count(b"simulated mic") != 4 or logs.count(b"simulated mute") != 3:
+            raise SystemExit("Host did not observe four mic starts and three explicit mutes")
 finally:
     run("reverse", "--remove", port)
 print(display_pass)

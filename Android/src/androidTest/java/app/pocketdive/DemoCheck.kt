@@ -148,6 +148,28 @@ class DemoCheck : Instrumentation() {
         waitForDisplay("Both", 1616)
     }
 
+    private fun checkRecovery(activity: Activity) {
+        val root = activity.window.decorView
+        val active = MainActivity::class.java.getDeclaredField("session").apply { isAccessible = true }
+        val socket = Session::class.java.getDeclaredField("socket").apply { isAccessible = true }
+        lateinit var old: Session
+        runOnMainSync { old = active.get(activity) as Session }
+        // A dropped transport must never implicitly re-enable the microphone.
+        (socket.get(old) as okhttp3.WebSocket).cancel()
+        await({ "Viewer did not reconnect muted" }) {
+            val next = active.get(activity)
+            next != null && next !== old && find(root, "Unmute")?.isEnabled == true
+        }
+        waitFor(activity, "Both")
+        SystemClock.sleep(3600)
+        runOnMainSync {
+            check(find(root, "Both")?.isShown != true) { "Idle toolbar stayed open" }
+            find(root) { it as? Desktop }?.performClick()
+        }
+        waitFor(activity, "Both")
+        waitFor(activity, "Unmute")
+    }
+
     override fun onStart() {
         val result = Bundle()
         var status = Activity.RESULT_CANCELED
@@ -198,6 +220,10 @@ class DemoCheck : Instrumentation() {
             waitFor(activity, "Mute", true)
             waitFor(activity, "Unmute", true)
             waitFor(activity, "Mute")
+            SystemClock.sleep(400)
+            checkRecovery(activity)
+            waitFor(activity, "Unmute", true)
+            waitFor(activity, "Mute")
             waitFor(activity, "Disconnect", true)
             waitFor(activity, pairedName, true)
             waitFor(activity, "Unmute", true)
@@ -214,7 +240,7 @@ class DemoCheck : Instrumentation() {
             check(disconnected) { "Connection persisted in background" }
             status = Activity.RESULT_OK
             result.putString("stream", "PASS: display JPEGs Both 1616x500, Main 800x500, Both 1616x500\n" +
-                "PASS: sample gestures, vault, JPEG, mic, mute, reconnect, background\n" +
+                "PASS: sample gestures, vault, JPEG, mic, mute, muted recovery, auto-hide, background\n" +
                 "PASS: Scan QR visibility, invalid clipboard, paste confirmation, re-pair")
         } catch (e: Exception) {
             result.putString("stream", "Failed: " + (if (e is IllegalStateException) e.message else e.javaClass.simpleName))
