@@ -3,14 +3,20 @@ package app.pocketdive
 
 import android.app.Activity
 import android.app.Instrumentation
+import android.content.ClipData
+import android.content.ClipboardManager
 import android.content.Intent
 import android.graphics.Bitmap
 import android.os.Bundle
+import android.os.PersistableBundle
 import android.os.SystemClock
 import android.view.View
 import android.view.ViewGroup
+import android.view.inspector.WindowInspector
 import android.widget.Button
+import android.widget.TextView
 import java.io.File
+import java.util.Base64
 
 // Only for a disposable emulator with an empty vault and the loopback demo.
 class DemoCheck : Instrumentation() {
@@ -49,6 +55,71 @@ class DemoCheck : Instrumentation() {
                 true
             }
         }
+
+    private fun paste(activity: Activity, text: String) {
+        val clipboard = activity.getSystemService(ClipboardManager::class.java)
+        await({ "Pairing window did not have clipboard access" }) { activity.hasWindowFocus() }
+        try {
+            runOnMainSync {
+                val clip = ClipData.newPlainText("Synthetic invitation", text)
+                clip.description.extras = PersistableBundle().apply {
+                    putBoolean("android.content.extra.IS_SENSITIVE", true)
+                }
+                clipboard.setPrimaryClip(clip)
+            }
+            waitFor(activity, "Paste R1 invitation", true)
+        } finally {
+            runOnMainSync { clipboard.clearPrimaryClip() }
+        }
+    }
+
+    private fun waitForSaveDialog(click: Boolean = false) =
+        await({ "Missing Save computer confirmation" }) {
+            WindowInspector.getGlobalWindowViews().any { window ->
+                val title = find(window) {
+                    (it as? TextView)?.takeIf { label -> label.text.toString() == "Save computer?" }
+                }
+                val save = find(window, "Save")
+                if (title?.isShown != true || save == null || !save.isShown || !save.isEnabled) false
+                else {
+                    if (click) save.performClick()
+                    true
+                }
+            }
+        }
+
+    private fun checkClipboardPairing(activity: Activity, vault: Vault, peer: Peer): String {
+        waitFor(activity, "Pair a computer", true)
+        paste(activity, "https://example.invalid/")
+        await({ "Missing invalid invitation message" }) {
+            find(activity.window.decorView) {
+                (it as? TextView)?.takeIf { label ->
+                    label.isShown && label.text.startsWith("Use the complete private R1 code.")
+                }
+            } != null
+        }
+        check(vault.load().isEmpty()) { "Invalid clipboard content was saved" }
+
+        paste(activity, peer.invitation)
+        waitForSaveDialog()
+        check(vault.load().isEmpty()) { "Invitation was saved before confirmation" }
+        waitForSaveDialog(click = true)
+        waitFor(activity, peer.name)
+        check(vault.load().single().invitation == peer.invitation) { "Invitation did not survive a vault read" }
+
+        val newName = "Re-paired Test Mac"
+        val fields = peer.invitation.split(':').toMutableList()
+        fields[3] = Base64.getUrlEncoder().withoutPadding().encodeToString(newName.encodeToByteArray())
+        val updated = fields.joinToString(":")
+        waitFor(activity, "Pair a computer", true)
+        paste(activity, updated)
+        waitForSaveDialog()
+        check(vault.load().single().invitation == peer.invitation) { "Existing invitation changed before confirmation" }
+        waitForSaveDialog(click = true)
+        waitFor(activity, newName)
+        check(vault.load().single().invitation == updated) { "Re-pairing did not replace the existing invitation" }
+        return newName
+    }
 
     private fun checkDisplays(activity: Activity) {
         // Inspect the displayed bitmap in the debug viewer without exposing it in the app API.
@@ -90,6 +161,7 @@ class DemoCheck : Instrumentation() {
                 listing.branding()
             }
             waitFor(activity, "Pair a computer", true)
+            waitFor(activity, "Scan QR code")
             waitFor(activity, "Paste R1 invitation")
             runOnMainSync { listing.screen("pair") }
             waitFor(activity, "Cancel", true)
@@ -104,11 +176,10 @@ class DemoCheck : Instrumentation() {
                 }.exceptionOrNull()
             }
             check(gestureError == null) { "Offline sample gesture test failed" }
-            vault.save(listOf(peer))
-            seeded = true
-            check(vault.load().single().invitation == peer.invitation)
             waitFor(activity, "Exit sample", true)
-            waitFor(activity, "Test Mac", true)
+            seeded = true
+            val pairedName = checkClipboardPairing(activity, vault, peer)
+            waitFor(activity, pairedName, true)
             checkDisplays(activity)
             waitFor(activity, "Unmute", true)
             waitFor(activity, "Mute")
@@ -117,14 +188,14 @@ class DemoCheck : Instrumentation() {
             waitFor(activity, "Unmute", true)
             waitFor(activity, "Mute")
             waitFor(activity, "Disconnect", true)
-            waitFor(activity, "Test Mac", true)
+            waitFor(activity, pairedName, true)
             waitFor(activity, "Unmute", true)
             waitFor(activity, "Mute")
             runOnMainSync { activity.moveTaskToBack(true) }
             var disconnected = false
             for (attempt in 1..100) {
                 runOnMainSync {
-                    disconnected = find(activity.window.decorView, "Test Mac") != null
+                    disconnected = find(activity.window.decorView, pairedName) != null
                 }
                 if (disconnected) break
                 SystemClock.sleep(100)
@@ -132,7 +203,8 @@ class DemoCheck : Instrumentation() {
             check(disconnected) { "Connection persisted in background" }
             status = Activity.RESULT_OK
             result.putString("stream", "PASS: display JPEGs Both 1616x500, Main 800x500, Both 1616x500\n" +
-                "PASS: sample gestures, vault, JPEG, mic, mute, reconnect, background")
+                "PASS: sample gestures, vault, JPEG, mic, mute, reconnect, background\n" +
+                "PASS: Scan QR visibility, invalid clipboard, paste confirmation, re-pair")
         } catch (e: Exception) {
             result.putString("stream", "Failed: " + (if (e is IllegalStateException) e.message else e.javaClass.simpleName))
         } finally {
