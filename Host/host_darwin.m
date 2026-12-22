@@ -7,52 +7,175 @@
 #import <ImageIO/ImageIO.h>
 #include <stdatomic.h>
 
-static SCContentFilter *filter;
-static CGDirectDisplayID chosen;
-void *grab(int *size, unsigned int requested, int detail, int limit) {
- @autoreleasepool {
-  if (!CGPreflightScreenCaptureAccess() && !CGRequestScreenCaptureAccess()) return NULL;
-  CGDirectDisplayID target=requested ? requested : CGMainDisplayID();
-  if(chosen!=target){[filter release];filter=nil;chosen=target;}
-  if (!filter) {
-   dispatch_semaphore_t done=dispatch_semaphore_create(0);
-   [SCShareableContent getShareableContentExcludingDesktopWindows:NO onScreenWindowsOnly:YES completionHandler:^(SCShareableContent *content,NSError *e){
-    for(SCDisplay *d in content.displays) if(d.displayID==target) {
-     filter=[[SCContentFilter alloc] initWithDisplay:d excludingWindows:@[]];
-     break;
+typedef struct {
+    CGDirectDisplayID id;
+    CGSize bounds;
+    SCContentFilter *filter;
+} DisplayCapture;
+
+static void clearCapture(DisplayCapture *capture) {
+    [capture->filter release];
+    *capture = (DisplayCapture){0};
+}
+
+static BOOL prepareCapture(DisplayCapture *capture, CGDirectDisplayID target, bool bounded) {
+    CGSize bounds = bounded ? CGDisplayBounds(target).size : CGSizeZero;
+    if (capture->filter && capture->id == target && CGSizeEqualToSize(capture->bounds, bounds)) return YES;
+
+    clearCapture(capture);
+    dispatch_semaphore_t done = dispatch_semaphore_create(0);
+    [SCShareableContent getShareableContentExcludingDesktopWindows:NO onScreenWindowsOnly:YES
+        completionHandler:^(SCShareableContent *content, NSError *error) {
+            for (SCDisplay *display in content.displays) {
+                if (display.displayID != target || display.width <= 0 || display.height <= 0) continue;
+                capture->id = target;
+                capture->bounds = bounds;
+                capture->filter = [[SCContentFilter alloc] initWithDisplay:display excludingWindows:@[]];
+                break;
+            }
+            dispatch_semaphore_signal(done);
+        }];
+    dispatch_semaphore_wait(done, DISPATCH_TIME_FOREVER);
+    dispatch_release(done);
+    return capture->filter != nil;
+}
+
+static CGImageRef copyScreenshot(DisplayCapture *capture, bool detail, bool bounded) {
+    CGRect rect = capture->filter.contentRect;
+    if (rect.size.width < 1 || rect.size.height < 1) return NULL;
+    // Detail mode uses backing pixels up to a bounded long edge.
+    CGFloat scale = detail
+        ? MIN(capture->filter.pointPixelScale, 2560 / MAX(rect.size.width, rect.size.height))
+        : MIN(1, 1280 / rect.size.width);
+    // A paired canvas is at most 2576 × 2160, including the gap.
+    if (bounded) scale = MIN(scale, 2160 / rect.size.height);
+    SCStreamConfiguration *config = [[[SCStreamConfiguration alloc] init] autorelease];
+    config.width = MAX(1, lround(rect.size.width * scale));
+    config.height = MAX(1, lround(rect.size.height * scale));
+    config.showsCursor = YES;
+    __block CGImageRef image = NULL;
+    dispatch_semaphore_t done = dispatch_semaphore_create(0);
+    [SCScreenshotManager captureImageWithFilter:capture->filter configuration:config
+        completionHandler:^(CGImageRef result, NSError *error) {
+            if (result) image = CGImageRetain(result);
+            dispatch_semaphore_signal(done);
+        }];
+    dispatch_semaphore_wait(done, DISPATCH_TIME_FOREVER);
+    dispatch_release(done);
+    if (!image) clearCapture(capture);
+    return image;
+}
+
+static void *encodeJPEG(CGImageRef image, int *size, NSNumber *quality, NSUInteger byteLimit) {
+    NSMutableData *data = [NSMutableData data];
+    CGImageDestinationRef destination = CGImageDestinationCreateWithData(
+        (CFMutableDataRef)data, CFSTR("public.jpeg"), 1, NULL);
+    if (!destination) return NULL;
+    CGImageDestinationAddImage(destination, image,
+        (CFDictionaryRef)@{(id)kCGImageDestinationLossyCompressionQuality:quality});
+    BOOL encoded = CGImageDestinationFinalize(destination);
+    CFRelease(destination);
+    if (!encoded || data.length > byteLimit) return NULL;
+
+    void *buffer = malloc(data.length);
+    if (buffer) {
+        memcpy(buffer, data.bytes, data.length);
+        *size = (int)data.length;
     }
-    dispatch_semaphore_signal(done);
-   }];
-   dispatch_semaphore_wait(done,DISPATCH_TIME_FOREVER);dispatch_release(done);
-   if(!filter)return NULL;
-  }
-  CGRect rect=filter.contentRect;
-  if(rect.size.width<1 || rect.size.height<1)return NULL;
-  // ScreenCaptureKit reports points. Use backing pixels in detail mode,
-  // without upscaling small displays or exceeding a bounded long edge.
-  CGFloat scale=detail
-      ? MIN(filter.pointPixelScale,2560/MAX(rect.size.width,rect.size.height))
-      : MIN(1,1280/rect.size.width);
-  SCStreamConfiguration *cfg=[[[SCStreamConfiguration alloc] init] autorelease];
-  cfg.width=MAX(1,lround(rect.size.width*scale));
-  cfg.height=MAX(1,lround(rect.size.height*scale));
-  cfg.showsCursor=YES;
-  __block CGImageRef img=NULL;
-  dispatch_semaphore_t done=dispatch_semaphore_create(0);
-  [SCScreenshotManager captureImageWithFilter:filter configuration:cfg completionHandler:^(CGImageRef result,NSError *e){
-   if(result)img=CGImageRetain(result);
-   dispatch_semaphore_signal(done);
-  }];
-  dispatch_semaphore_wait(done,DISPATCH_TIME_FOREVER);dispatch_release(done);
-  if(!img){[filter release];filter=nil;return NULL;}
-  NSMutableData *data=[NSMutableData data];
-  CGImageDestinationRef dst=CGImageDestinationCreateWithData((CFMutableDataRef)data,CFSTR("public.jpeg"),1,NULL);
-  if(!dst){CGImageRelease(img);return NULL;}
-  CGImageDestinationAddImage(dst,img,(CFDictionaryRef)@{(id)kCGImageDestinationLossyCompressionQuality:(detail ? @0.76 : @0.64)});
-  BOOL ok=CGImageDestinationFinalize(dst);CFRelease(dst);CGImageRelease(img);
-  if(!ok || data.length>(NSUInteger)limit)return NULL;
-  *size=(int)data.length;void *p=malloc(*size);if(p)memcpy(p,data.bytes,*size);return p;
- }
+    return buffer;
+}
+
+void *grab(int *size, unsigned int requested, int detail, int limit) {
+    static DisplayCapture capture;
+    @autoreleasepool {
+        if (!CGPreflightScreenCaptureAccess() && !CGRequestScreenCaptureAccess()) return NULL;
+        CGDirectDisplayID target = requested ? requested : CGMainDisplayID();
+        if (!prepareCapture(&capture, target, false)) return NULL;
+        CGImageRef image = copyScreenshot(&capture, detail, false);
+        if (!image) return NULL;
+
+        void *jpeg = encodeJPEG(image, size, detail ? @0.76 : @0.64, (NSUInteger)limit);
+        CGImageRelease(image);
+        return jpeg;
+    }
+}
+
+static CGDirectDisplayID secondaryDisplay(CGDirectDisplayID main) {
+    uint32_t count = 0;
+    if (CGGetActiveDisplayList(0, NULL, &count) != kCGErrorSuccess || count < 2) return kCGNullDirectDisplay;
+    CGDirectDisplayID *displays = calloc(count, sizeof(*displays));
+    if (!displays) return kCGNullDirectDisplay;
+
+    CGDirectDisplayID secondary = kCGNullDirectDisplay;
+    if (CGGetActiveDisplayList(count, displays, &count) == kCGErrorSuccess) {
+        for (uint32_t i = 0; i < count; i++) {
+            if (displays[i] != main && CGDisplayMirrorsDisplay(displays[i]) == kCGNullDirectDisplay) {
+                secondary = displays[i];
+                break;
+            }
+        }
+    }
+    free(displays);
+    return secondary;
+}
+
+static CGImageRef copyDisplayPair(CGImageRef primary, CGImageRef secondary) {
+    const size_t gap = 16;
+    size_t primaryWidth = CGImageGetWidth(primary);
+    size_t primaryHeight = CGImageGetHeight(primary);
+    size_t secondaryWidth = CGImageGetWidth(secondary);
+    size_t secondaryHeight = CGImageGetHeight(secondary);
+    size_t width = primaryWidth + gap + secondaryWidth;
+    size_t height = MAX(primaryHeight, secondaryHeight);
+    if (width > 12000000 / height) return NULL;
+
+    CGColorSpaceRef colorSpace = CGColorSpaceCreateWithName(kCGColorSpaceSRGB);
+    if (!colorSpace) return NULL;
+    CGContextRef canvas = CGBitmapContextCreate(NULL, width, height, 8, 0, colorSpace,
+        (CGBitmapInfo)kCGImageAlphaNoneSkipLast);
+    CGColorSpaceRelease(colorSpace);
+    if (!canvas) return NULL;
+
+    CGContextSetRGBFillColor(canvas, 0, 0, 0, 1);
+    CGContextFillRect(canvas, CGRectMake(0, 0, width, height));
+    CGContextDrawImage(canvas, CGRectMake(0, (height - primaryHeight) / 2, primaryWidth, primaryHeight), primary);
+    CGContextDrawImage(canvas, CGRectMake(primaryWidth + gap, (height - secondaryHeight) / 2,
+        secondaryWidth, secondaryHeight), secondary);
+
+    CGImageRef image = CGBitmapContextCreateImage(canvas);
+    CGContextRelease(canvas);
+    return image;
+}
+
+void *grabPair(int *size) {
+    static DisplayCapture primaryCapture, secondaryCapture;
+    const NSUInteger byteLimit = 8 * 1024 * 1024;
+    @autoreleasepool {
+        if (!CGPreflightScreenCaptureAccess() && !CGRequestScreenCaptureAccess()) return NULL;
+        CGDirectDisplayID main = CGMainDisplayID();
+        CGDirectDisplayID secondary = secondaryDisplay(main);
+        if (!secondary) clearCapture(&secondaryCapture);
+        if (!prepareCapture(&primaryCapture, main, true)) return NULL;
+        CGImageRef primaryImage = copyScreenshot(&primaryCapture, false, true);
+        if (!primaryImage) return NULL;
+
+        void *jpeg = NULL;
+        if (secondary && prepareCapture(&secondaryCapture, secondary, true)) {
+            CGImageRef secondaryImage = copyScreenshot(&secondaryCapture, false, true);
+            if (secondaryImage) {
+                CGImageRef pair = copyDisplayPair(primaryImage, secondaryImage);
+                CGImageRelease(secondaryImage);
+                if (pair) {
+                    jpeg = encodeJPEG(pair, size, @0.64, byteLimit);
+                    if (!jpeg) jpeg = encodeJPEG(pair, size, @0.45, byteLimit);
+                    CGImageRelease(pair);
+                }
+            }
+        }
+        if (!jpeg) jpeg = encodeJPEG(primaryImage, size, @0.64, byteLimit);
+        CGImageRelease(primaryImage);
+        return jpeg;
+    }
 }
 // Route only to BlackHole 2ch. Never intentionally use the default speakers.
 #include <os/lock.h>

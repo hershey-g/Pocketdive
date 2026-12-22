@@ -113,6 +113,8 @@ func play(b []byte) bool {
 	return n == 0
 }
 
+func capturePair() []byte { return capture() }
+
 func captureDisplay(_ uint32, _ bool) []byte { return capture() }
 func cableAvailable() bool                   { return false }
 

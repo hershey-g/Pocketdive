@@ -253,7 +253,7 @@ func (h *Host) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	}
 	fail := func(s string) { send(websocket.TextMessage, []byte(s)) }
 	// Keep screen capture off the microphone path.
-	frames := make(chan struct{}, 1)
+	frames := make(chan bool, 1)
 	done := make(chan struct{})
 	joined := make(chan struct{})
 	defer func() { close(done); c.Close(); <-joined }()
@@ -264,7 +264,7 @@ func (h *Host) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 			select {
 			case <-done:
 				return
-			case <-frames:
+			case pair := <-frames:
 				if d := time.Until(next); d > 0 {
 					time.Sleep(d)
 				}
@@ -283,9 +283,14 @@ func (h *Host) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 					}
 				}
 				var b []byte
-				if h.demo {
+				switch {
+				case h.demo && pair:
+					b = fakePair()
+				case h.demo:
 					b = fake(0.5, 0.5)
-				} else {
+				case pair:
+					b = capturePair()
+				default:
 					b = capture()
 				}
 				if len(b) == 0 {
@@ -343,7 +348,7 @@ func (h *Host) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		switch v.Op {
 		case "frame":
 			select {
-			case frames <- struct{}{}:
+			case frames <- v.Text == "pair" && runtime.GOOS == "darwin":
 			default:
 			}
 		case "mic":
@@ -371,6 +376,13 @@ func valid(v Event) bool {
 	}
 	return false
 }
+
+const (
+	demoWidth  = 800
+	demoHeight = 500
+	displayGap = 16
+)
+
 func fake(x, y float64) []byte {
 	return fakeDisplay(x, y, false)
 }
@@ -380,18 +392,38 @@ func fakeDisplay(x, y float64, detail bool) []byte {
 	if detail {
 		scale = 2
 	}
-	w, h := 800*scale, 500*scale
-	im := image.NewRGBA(image.Rect(0, 0, w, h))
-	for j := 0; j < h; j++ {
-		for i := 0; i < w; i++ {
-			im.SetRGBA(i, j, color.RGBA{15, uint8(55 + j/(4*scale)), uint8(80 + i/(6*scale)), 255})
+	im := image.NewRGBA(image.Rect(0, 0, demoWidth*scale, demoHeight*scale))
+	drawDemoDisplay(im, x, y, scale, false)
+	return encodeDemoJPEG(im)
+}
+
+func fakePair() []byte {
+	im := image.NewRGBA(image.Rect(0, 0, 2*demoWidth+displayGap, demoHeight))
+	right := demoWidth + displayGap
+	drawDemoDisplay(im.SubImage(image.Rect(0, 0, demoWidth, demoHeight)).(*image.RGBA), 0.5, 0.5, 1, false)
+	drawDemoDisplay(im.SubImage(image.Rect(right, 0, right+demoWidth, demoHeight)).(*image.RGBA), 0.25, 0.7, 1, true)
+	return encodeDemoJPEG(im)
+}
+
+func drawDemoDisplay(im *image.RGBA, x, y float64, scale int, secondary bool) {
+	bounds := im.Bounds()
+	for j := 0; j < bounds.Dy(); j++ {
+		for i := 0; i < bounds.Dx(); i++ {
+			pixel := color.RGBA{15, uint8(55 + j/(4*scale)), uint8(80 + i/(6*scale)), 255}
+			if secondary {
+				pixel.R, pixel.B = pixel.B, pixel.R
+			}
+			im.SetRGBA(bounds.Min.X+i, bounds.Min.Y+j, pixel)
 		}
 	}
 	for j := 0; j < 12*scale; j++ {
 		for i := 0; i < 12*scale; i++ {
-			im.Set(int(x*float64(w-1))+i, int(y*float64(h-1))+j, color.White)
+			im.Set(bounds.Min.X+int(x*float64(bounds.Dx()-1))+i, bounds.Min.Y+int(y*float64(bounds.Dy()-1))+j, color.White)
 		}
 	}
+}
+
+func encodeDemoJPEG(im *image.RGBA) []byte {
 	var b bytes.Buffer
 	jpeg.Encode(&b, im, nil)
 	return b.Bytes()
