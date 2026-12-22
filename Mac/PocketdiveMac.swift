@@ -160,13 +160,24 @@ func makeCode(_ invitation: String) -> NSImage? {
   @Published var driver = Inputs.cable != nil
   @Published var login = SMAppService.mainApp.status == .enabled
   @Published var qr: NSImage? {
-    didSet { if qr == nil { pocketLink = nil; forgetCopiedLink() } }
+    didSet {
+      if qr == nil {
+        pocketLink = nil
+        forgetCopiedLink()
+        privateInvitation = nil
+        clearCopiedPrivateInvitation()
+      }
+    }
   }
   /// The link behind the QR, for Copy link (Jump Desktop and other remote
   /// sessions sync the clipboard to the phone).
   private(set) var pocketLink: String?
   @Published var linkCopied = false
   private var copiedChange: Int?
+  private var privateInvitation: String?
+  @Published private(set) var privateInvitationCopied = false
+  private var privatePasteboard: (board: NSPasteboard, changeCount: Int)?
+  private var privatePasteboardExpiry: Task<Void, Never>?
   @Published var automatic = true {
     didSet {
       defaults.set(automatic, forKey: "automatic")
@@ -438,6 +449,7 @@ func makeCode(_ invitation: String) -> NSImage? {
     idleStop = nil
     cancelPermissionWait()
     if !testMode { refresh() }
+    if privateMode { return }
     if skydiveOK && driver && (accessOK || !autoListen) { viewOnly = false }
     // A paired iPhone is waiting for Start session: the idle listener stays, and no code is made.
     if paired && !remote {
@@ -473,6 +485,11 @@ func makeCode(_ invitation: String) -> NSImage? {
     popoverOpen = false
     phoneDigits = ""
     voiceSetup = false
+    clearCopiedPrivateInvitation()
+    if privateMode && paired && child == nil {
+      privateSharing(false)
+      return
+    }
     guard pocket && !connected else {
       startTrustedListener()
       return
@@ -710,6 +727,7 @@ func makeCode(_ invitation: String) -> NSImage? {
     trace("screen \(reason)")
     screenLocked = true
     if child != nil { stop(reason) }
+    if privateMode && paired { privateSharing(false) }
   }
   func screenDidUnlock() {
     trace("screen unlock or wake")
@@ -764,11 +782,25 @@ func makeCode(_ invitation: String) -> NSImage? {
       startTrustedListener()
       return
     }
+    if privateMode && paired && !popoverOpen {
+      privateSharing(false)
+      return
+    }
     notice =
       "Couldn’t run the host. Stop any Terminal copy of Pocketdive and check Keychain access, then turn sharing on again."
   }
+  var canPairXR: Bool {
+    showsPairedCard && !privateMode && !connected && !recovering && !browser && !running
+      && !installingMic && !isLockedNow && (child == nil || trustedIdle)
+  }
+  func pairXR() {
+    guard canPairXR else { return }
+    privateSharing(true)
+    notice = ""
+  }
   func privateSharing(_ active: Bool) {
-    if (pocket || trustedListening) && !connected { stop("private-mode") }
+    guard !connected, !active || !trustedListening || trustedIdle else { return }
+    if pocket || trustedListening || (!active && privateMode && child != nil) { stop("private-mode") }
     privateMode = active
     if !active {
       shareSecondDisplay = false
@@ -973,6 +1005,31 @@ func makeCode(_ invitation: String) -> NSImage? {
     linkCopied = false
     if NSPasteboard.general.changeCount == copied { NSPasteboard.general.clearContents() }
   }
+  func copyPrivateInvitation(to board: NSPasteboard = .general, expiresAfter: Duration = .seconds(60)) {
+    guard privateMode, running, child != nil, let privateInvitation, qr != nil else { return }
+    clearCopiedPrivateInvitation()
+
+    let item = NSPasteboardItem()
+    item.setString(privateInvitation, forType: .string)
+    item.setString("", forType: .init("org.nspasteboard.ConcealedType"))
+    item.setString("", forType: .init("org.nspasteboard.TransientType"))
+    board.prepareForNewContents(with: .currentHostOnly)
+    guard board.writeObjects([item]) else { return }
+    privatePasteboard = (board, board.changeCount)
+    privateInvitationCopied = true
+    privatePasteboardExpiry = Task { [weak self] in
+      do { try await Task.sleep(for: expiresAfter) } catch { return }
+      self?.clearCopiedPrivateInvitation()
+    }
+  }
+  func clearCopiedPrivateInvitation() {
+    privatePasteboardExpiry?.cancel()
+    privatePasteboardExpiry = nil
+    guard let copy = privatePasteboard else { return }
+    privatePasteboard = nil
+    privateInvitationCopied = false
+    if copy.board.changeCount == copy.changeCount { copy.board.clearContents() }
+  }
   func stop(_ reason: String = "unspecified") {
     trace("stop \(reason)")
     if remote { remote = false; RemotePair.clear(); RemotePair.clearCode() }
@@ -1023,6 +1080,7 @@ func makeCode(_ invitation: String) -> NSImage? {
     notice = forgetPending ? forgetFailedNotice : ""
     guard on else {
       stop("sharing-off")
+      if privateMode && paired { privateSharing(false) }
       return
     }
     guard child == nil else { return }
@@ -1222,8 +1280,10 @@ func makeCode(_ invitation: String) -> NSImage? {
     case "web": webReady = browser && value == "ready"
     case "confirm": confirmBrowser(value)
     case "ready":
-      guard !browser else { return }
-      qr = makeCode(value)
+      guard !browser, !pocket, !trustedListening, value.hasPrefix("R1:"), let code = makeCode(value) else { return }
+      clearCopiedPrivateInvitation()
+      privateInvitation = value
+      qr = code
       running = true
       updateIcon?()
       if !testMode && !CGPreflightScreenCaptureAccess() {

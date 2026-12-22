@@ -46,7 +46,7 @@ The phone never sends clicks or keystrokes. There is no Mac audio return. If a d
 
 **Open at login** starts the Mac menu app when you sign in. In **Advanced**, leave both voice switches on for hands-free setup. **Use iPhone as Mac mic** switches the Mac’s input while you talk and switches it back after mute is confirmed. **Sync Skydive’s mic** starts and stops listening in Skydive when you unmute and mute on your phone.
 
-For Pairhop XR or the private iPhone app, open **Settings → Advanced → Use Pairhop XR or the iPhone app**, turn on **Sharing**, then choose **Pair a device**. To let any paired device request the main display and the first extended display together, turn on **Share a second display** before turning on **Sharing**. The R1 invitation is reusable. Keep it private.
+If your iPhone is already paired, choose **Add Pairhop XR** on its card. Otherwise open **Settings → Advanced → Use Pairhop XR or the iPhone app**. Turn on **Sharing**, then choose **Pair a device** if the QR isn’t already open. To let any paired device request the main display and the first extended display together, turn on **Share a second display** before turning on **Sharing**. Scan the QR in Pairhop XR or use **Copy R1 invitation** for local paste. The clipboard copy stays on the Mac and expires after one minute. Scan the QR to pair directly on the glasses. The invitation itself is reusable. Keep it private. When you turn off Sharing, the paired iPhone can reconnect.
 
 ## Leave home with an active session
 

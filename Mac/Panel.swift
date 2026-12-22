@@ -16,9 +16,10 @@ struct Panel: View {
   @State private var confirmForget = false
   @FocusState private var codeFocused: Bool
 
-  init(m: Model, confirmingForget: Bool = false) {
+  init(m: Model, confirmingForget: Bool = false, showingPrivateQR: Bool = false) {
     _m = ObservedObject(wrappedValue: m)
     _confirmForget = State(initialValue: confirmingForget)
+    _pair = State(initialValue: showingPrivateQR)
   }
 
   var body: some View {
@@ -30,7 +31,7 @@ struct Panel: View {
       .onDisappear {
         pair = false; settings = false; advanced = false; terms = false; accessHelp = false; confirmForget = false
       }
-      .onChange(of: m.running) { _, _ in pair = false }
+      .onChange(of: m.running) { _, running in pair = running && m.privateMode && m.paired }
       .task {
         while !Task.isCancelled && !m.testMode {
           do { try await Task.sleep(for: .seconds(1)) } catch { return }
@@ -126,6 +127,7 @@ struct Panel: View {
           }.font(.system(size: 13, weight: .medium))
         }.padding(12).background(.white.opacity(0.07), in: .rect(cornerRadius: 12))
       } else {
+        action("Add Pairhop XR", "vision.pro") { m.pairXR() }.disabled(!m.canPairXR)
         Button("Forget this iPhone") { confirmForget = true }
           .buttonStyle(.plain).foregroundStyle(Color.white.opacity(0.72)).font(.system(size: 12))
       }
@@ -381,10 +383,18 @@ struct Panel: View {
     Toggle("Share a second display", isOn: $m.shareSecondDisplay)
       .disabled(m.running || m.child != nil)
     detail("Any paired device can view your main display and the first extended display while this is on.")
+    if m.paired && !m.running {
+      detail("Turn on Sharing when you’re ready. Your iPhone stays paired and can reconnect when you return.")
+    }
+    if !m.running && !m.notice.isEmpty { detail(m.notice) }
     if pair, let qr = m.qr {
       code(qr).frame(maxWidth: .infinity)
-      detail("Scan in Pairhop XR or the iPhone app. This private invitation is reusable.")
-      Button("Done") { pair = false }
+      detail("Scan in Pairhop XR or the iPhone app. This reusable invitation is private.")
+      HStack(spacing: 14) {
+        Button(m.privateInvitationCopied ? "Copied" : "Copy R1 invitation") { m.copyPrivateInvitation() }
+        Button("Done") { pair = false; m.clearCopiedPrivateInvitation() }
+      }
+      detail("The copy stays on this Mac and clears after one minute. Use the QR on your glasses.")
     } else {
       Text(m.peer).lineLimit(1)
       detail(m.address + "  " + m.delay)
@@ -392,8 +402,12 @@ struct Panel: View {
       meter
       if m.running {
         action("Pair a device", "qrcode") { pair = true }.disabled(m.qr == nil)
-      } else {
-        action("Back to browser pairing", "qrcode.viewfinder") { m.privateSharing(false) }
+      }
+    }
+    if !m.connected && (m.paired || !m.running) {
+      action(m.paired ? "Back to paired iPhone" : "Back to browser pairing", "chevron.left") {
+        pair = false
+        m.privateSharing(false)
       }
     }
   }
