@@ -65,6 +65,3 @@ __pycache__/
 # as untracked and the builder's clean-tree gate refuses to let it finish.
 # Keep the pattern slashless in the repo's own .gitignore:
 node_modules
-
-node_modules
-.claude/worktrees/
