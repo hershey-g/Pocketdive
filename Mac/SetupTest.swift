@@ -1986,7 +1986,8 @@ private func b64(_ text: String) -> String { Data(text.utf8).base64EncodedString
     m.event("session trusted")
     m.event("xr-client aura")
     m.pairXR()
-    guard m.connected, !m.privateMode, !m.auraActive else { return bad("trusted iPhone must not activate Aura or be interrupted") }
+    guard m.connected, !m.privateMode, !m.auraActive, m.microphoneStatusLabel == "iPhone mic off"
+    else { return bad("trusted iPhone session or microphone label") }
     m.endSession()
 
     m.pairXR()
@@ -2047,7 +2048,8 @@ private func b64(_ text: String) -> String { Data(text.utf8).base64EncodedString
     m.event("xr-client aura")
     guard !m.auraActive else { return bad("Aura metadata before a live session") }
     m.event("session 127.0.0.1")
-    guard !m.auraActive else { return bad("unidentified private viewer activates Aura") }
+    guard !m.auraActive, m.microphoneStatusLabel == "Device mic off"
+    else { return bad("unidentified private viewer microphone label") }
     guard !m.take("xr-client aura", from: helper), !m.auraActive else { return bad("stale helper activates Aura") }
     var badgeUpdates: [Bool] = []
     m.updateIcon = { [weak m] in
@@ -2056,10 +2058,15 @@ private func b64(_ text: String) -> String { Data(text.utf8).base64EncodedString
     defer { m.updateIcon = nil }
     m.event("xr-client aura")
     guard m.auraActive, m.peer == "Pairhop XR · XREAL Aura · 127.0.0.1" else { return bad("Aura session and peer label") }
-    guard badgeUpdates.last == true else { return bad("Aura connect does not show the badge") }
+    guard badgeUpdates.last == true, m.microphoneStatusLabel == "XR mic off"
+    else { return bad("Aura badge or muted microphone label") }
+    m.event("voice 1")
+    guard m.microphoneStatusLabel == "XR mic live" else { return bad("Aura live microphone label") }
+    m.event("voice 0")
     badgeUpdates.removeAll()
     m.event("xr-client android")
-    guard badgeUpdates.last == false else { return bad("Android viewer does not clear the badge") }
+    guard badgeUpdates.last == false, m.microphoneStatusLabel == "Device mic off"
+    else { return bad("Android viewer badge or microphone label") }
     m.event("xr-client unknown")
     guard !m.auraActive, m.peer == "Pairhop XR · Android · 127.0.0.1" else { return bad("Android session and peer label") }
     m.event("xr-client aura")

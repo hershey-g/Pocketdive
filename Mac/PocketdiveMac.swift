@@ -298,6 +298,10 @@ func makeCode(_ invitation: String) -> NSImage? {
     if pocket { return .pairing }
     return .setup
   }
+  var microphoneStatusLabel: String {
+    let device = mainScreen == .privateViewer ? (auraActive ? "XR" : "Device") : "iPhone"
+    return "\(device) mic \(voice ? "live" : "off")"
+  }
   static let pairedHeading = "Paired iPhone"
   static let pairedReadyLine = "Ready. Tap Start session on your iPhone."
   static let pairedStartingLine = "Getting ready…"
@@ -939,7 +943,7 @@ func makeCode(_ invitation: String) -> NSImage? {
     cancelRelease()
     stopRequest = nil
     if automatic {
-      if !mic.activate() { notice = "Couldn’t switch to the phone microphone. Check voice setup and try again." }
+      if !mic.activate() { notice = "Couldn’t switch to the device microphone. Check voice setup and try again." }
     } else if mic.holdsCable() {
       // Phone voice is live but the Mac input is the phone cable and "use the phone" is off:
       // the Mac mic comes back only once Skydive is confirmed not listening, as after End.

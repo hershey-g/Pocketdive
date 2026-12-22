@@ -307,7 +307,7 @@ struct Panel: View {
   private var meter: some View {
     HStack {
       Image(systemName: m.voice ? "mic.fill" : "mic.slash").foregroundStyle(m.voice ? blue : Color.gray)
-      Text(m.voice ? "Phone mic live" : "Phone mic off")
+      Text(m.microphoneStatusLabel)
       Spacer()
       HStack(spacing: 3) {
         ForEach(0..<18) { i in
@@ -364,14 +364,14 @@ struct Panel: View {
 
   @ViewBuilder private var advancedSettings: some View {
     heading("Advanced", "slider.horizontal.3")
-    setting("Use iPhone as Mac mic",
-      "Unmute to switch your Mac’s input to your phone. Mute to switch it back.", $m.automatic)
+    setting("Use connected device as Mac mic",
+      "Unmute on your phone or glasses to use its mic on your Mac. Mute to switch back.", $m.automatic)
       .disabled(m.voice)
     setting("Sync Skydive’s mic",
-      "Unmute on your phone to start listening in Skydive. Mute to stop.", $m.autoListen)
+      "Unmute on your phone or glasses to start listening in Skydive. Mute to stop.", $m.autoListen)
       .disabled(m.voice || (m.pocket && m.connected))
     if m.pocket && m.connected { detail("Change Skydive sync after this session.") }
-    else if m.voice { detail("Mute your phone before changing voice settings.") }
+    else if m.voice { detail("Mute your device before changing voice settings.") }
     Divider()
     HStack {
       Button("Open Skydive  ⌃Space") { m.shortcut(false) }
