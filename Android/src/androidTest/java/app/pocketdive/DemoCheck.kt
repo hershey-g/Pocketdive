@@ -124,22 +124,65 @@ class DemoCheck : Instrumentation() {
     private fun checkDisplays(activity: Activity) {
         // Inspect the displayed bitmap in the debug viewer without exposing it in the app API.
         val image = Desktop::class.java.getDeclaredField("image").apply { isAccessible = true }
-        fun waitForDisplay(label: String, width: Int) {
+        fun waitForDisplay(label: String, width: Int, height: Int = 500) {
             var observed = "no bitmap"
-            await({ "Expected $label selected with ${width}x500. Last frame: $observed" }) {
+            await({ "Expected $label selected with ${width}x$height. Last frame: $observed" }) {
                 val root = activity.window.decorView
                 val desktop = find(root) { it as? Desktop }
                 val bitmap = desktop?.let { image.get(it) as? Bitmap }
                 observed = bitmap?.let { "${it.width}x${it.height}" } ?: "no bitmap"
                 val selected = find(root, label)?.isSelected == true
-                selected && bitmap != null && bitmap.width == width && bitmap.height == 500
+                val pixel = bitmap?.getPixel(0, 0) ?: 0
+                val secondary = android.graphics.Color.red(pixel) > android.graphics.Color.blue(pixel)
+                selected && bitmap != null && bitmap.width == width && bitmap.height == height &&
+                    secondary == (label == "Second")
             }
         }
         waitForDisplay("Both", 1616)
         waitFor(activity, "Main", true)
         waitForDisplay("Main", 800)
+        // Select and zoom before the next frame can arrive. Main must stay fitted.
+        runOnMainSync {
+            val root = activity.window.decorView
+            check(find(root, "Second")?.performClick() == true)
+            check(find(root, "+")?.performClick() == true)
+        }
+        waitForDisplay("Second", 1600, 1000)
+        waitFor(activity, "Fit", true)
+        waitForDisplay("Second", 800)
+        waitFor(activity, "Main", true)
+        waitForDisplay("Main", 800)
+        waitFor(activity, "Cinema", true)
+        await({ "Cinema was not selected" }) { find(activity.window.decorView, "Cinema")?.isSelected == true }
+        waitFor(activity, "Fit", true)
+        await({ "Fit left Cinema cropped" }) { find(activity.window.decorView, "Cinema")?.isSelected == false }
+        waitFor(activity, "Glance", true)
+        await({ "Glance was not selected" }) { find(activity.window.decorView, "Glance")?.isSelected == true }
+        waitFor(activity, "Glance", true)
         waitFor(activity, "Both", true)
         waitForDisplay("Both", 1616)
+    }
+
+    private fun checkRecovery(activity: Activity) {
+        val root = activity.window.decorView
+        val active = MainActivity::class.java.getDeclaredField("session").apply { isAccessible = true }
+        val socket = Session::class.java.getDeclaredField("socket").apply { isAccessible = true }
+        lateinit var old: Session
+        runOnMainSync { old = active.get(activity) as Session }
+        // A dropped transport must never implicitly re-enable the microphone.
+        (socket.get(old) as okhttp3.WebSocket).cancel()
+        await({ "Viewer did not reconnect muted" }) {
+            val next = active.get(activity)
+            next != null && next !== old && find(root, "Unmute")?.isEnabled == true
+        }
+        waitFor(activity, "Both")
+        SystemClock.sleep(3600)
+        runOnMainSync {
+            check(find(root, "Both")?.isShown != true) { "Idle toolbar stayed open" }
+            find(root) { it as? Desktop }?.performClick()
+        }
+        waitFor(activity, "Both")
+        waitFor(activity, "Unmute")
     }
 
     override fun onStart() {
@@ -155,6 +198,11 @@ class DemoCheck : Instrumentation() {
             val activity = startActivitySync(Intent(targetContext, MainActivity::class.java)
                 .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK))
             val listing = Listing(activity)
+            await({ "No tour or pairing screen" }) {
+                val root = activity.window.decorView
+                find(root, "Skip")?.let { if (it.isShown) it.performClick() }
+                find(root, "Pair a computer")?.isShown == true
+            }
             waitFor(activity, "Pair a computer")
             runOnMainSync {
                 listing.screen("home")
@@ -164,6 +212,18 @@ class DemoCheck : Instrumentation() {
             waitFor(activity, "Scan QR code")
             waitFor(activity, "Paste R1 invitation")
             runOnMainSync { listing.screen("pair") }
+            waitFor(activity, "Cancel", true)
+            waitFor(activity, "Replay tour", true)
+            waitFor(activity, "Next", true)
+            waitFor(activity, "Zoom +", true)
+            waitFor(activity, "Fit", true)
+            waitFor(activity, "Next", true)
+            waitFor(activity, "Second", true)
+            await({ "Tour did not switch to Second" }) { find(activity.window.decorView, "Second")?.isSelected == true }
+            waitFor(activity, "Back", true)
+            repeat(4) { waitFor(activity, "Next", true) }
+            waitFor(activity, "Pair a computer", true)
+            waitFor(activity, "Scan QR code")
             waitFor(activity, "Cancel", true)
             waitFor(activity, "Try a sample desktop", true)
             waitFor(activity, "Exit sample")
@@ -187,6 +247,10 @@ class DemoCheck : Instrumentation() {
             waitFor(activity, "Mute", true)
             waitFor(activity, "Unmute", true)
             waitFor(activity, "Mute")
+            SystemClock.sleep(400)
+            checkRecovery(activity)
+            waitFor(activity, "Unmute", true)
+            waitFor(activity, "Mute")
             waitFor(activity, "Disconnect", true)
             waitFor(activity, pairedName, true)
             waitFor(activity, "Unmute", true)
@@ -203,7 +267,7 @@ class DemoCheck : Instrumentation() {
             check(disconnected) { "Connection persisted in background" }
             status = Activity.RESULT_OK
             result.putString("stream", "PASS: display JPEGs Both 1616x500, Main 800x500, Both 1616x500\n" +
-                "PASS: sample gestures, vault, JPEG, mic, mute, reconnect, background\n" +
+                "PASS: sample gestures, vault, JPEG, mic, mute, muted recovery, auto-hide, background\n" +
                 "PASS: Scan QR visibility, invalid clipboard, paste confirmation, re-pair")
         } catch (e: Exception) {
             result.putString("stream", "Failed: " + (if (e is IllegalStateException) e.message else e.javaClass.simpleName))

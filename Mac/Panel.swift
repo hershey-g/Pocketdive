@@ -288,7 +288,7 @@ struct Panel: View {
       detail("Scan in Pairhop XR or the iPhone app. This private invitation is reusable.")
       Button("Done") { pair = false }
     } else {
-      Text(m.peer).lineLimit(1)
+      Text(m.peer).fixedSize(horizontal: false, vertical: true)
       detail(m.address + "  " + m.delay)
       detail("Use the same Wi-Fi or a VPN that reaches this Mac.")
       meter

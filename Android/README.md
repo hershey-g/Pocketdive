@@ -4,9 +4,13 @@ Pairhop XR is a private R1 display viewer for Android 10 and newer. On Android X
 
 ## View and talk
 
-- **Both** fits the main and second displays side by side in a single image when **Share a second display** is enabled on the Mac. With that setting off, a single-display Mac, or an older host, **Both** shows the main display. **Main** focuses on the primary display.
-- **Fit**, **+**, and **−** work with standard XR selection, a pointer, or keyboard focus. You can also pinch up to 6×, drag to pan, or double-tap to fill or reset on a touchscreen. Single taps on the image and keyboard input never send desktop commands.
-- **Unmute** asks for microphone access. The mint **Sending mic audio** status reports the Android microphone. Check Skydive’s Listening state on the Mac. **Mute** stops forwarding. The display stays awake while the live viewer is in the foreground. **Disconnect**, Back or leaving the app ends the session. The app also mutes when it pauses or loses foreground focus.
+- **Both** fits the main and second displays side by side when the Mac has **Share a second display** enabled. Choose **Main** or **Second** for one display. Second is available when the 0.4 Mac host reports a second display. Both and Main are also available on legacy hosts. If a second display cannot be captured, Pairhop XR shows Main until you select Second again.
+- **Cinema** fills the workspace with the selected display. **Glance** shrinks the picture inside the resizeable system window. Pairhop XR remembers the layout and zoom for each saved computer. **Fit** restores the full frame and exits Cinema. Zoom with **+** and **−**, pinch or scroll. Drag to pan. Double-tap to toggle fit and your previous zoom, and swipe sideways while fitted to switch displays. All these actions stay within the viewer.
+- The controls fade after three idle seconds. Click or tap the desktop or select **⋯** to show them. The mic control and **Disconnect** stay available. The millisecond figure is the most recent smoothed frame request/response time, including the host’s capture and JPEG encoding.
+- **Unmute** asks for microphone access. The mint **Sending mic audio** status reports the Android microphone. Check Skydive’s Listening state on the Mac. Pairhop XR sends mic audio and a viewer device label to the host. It does not automatically tell Skydive you are wearing a headset. Say that explicitly if it matters to your request.
+- The viewer tries to reconnect up to three times after a temporary failure while it is in the foreground. It reconnects muted. **Disconnect**, Back or leaving the app ends the session and stops retries. A rejected invitation requires you to pair again. The screen stays awake during foreground viewing.
+
+The first-run tour uses a sample desktop and ends with pairing and a manual microphone check. Use **Replay tour** to run it again, or **Try a sample desktop** for the offline viewer.
 
 ## Pair
 
@@ -15,7 +19,7 @@ Pairhop XR is a private R1 display viewer for Android 10 and newer. On Android X
 3. Check the name and IP against your computer and save. Select the saved computer to connect. To add another computer, return to the list and select **Pair a computer** again.
 4. Use the menu next to a computer to forget it locally. To revoke a reusable invitation, reset the host credential following the handoff. Pair again after an address or key change. If the app can’t read saved computers, first unlock your device and choose **Retry**. If that fails, **Reset saved computers** removes all local invitations after confirmation so you can pair again.
 
-Credentials are encrypted with an Android Keystore AES-GCM key in no-backup storage. The client checks the invitation’s SHA-256 digest of the full TLS leaf before sending the bearer, disables redirects and allows one active connection. The only messages are frame, mic, mute and 24 kHz mono signed little-endian PCM. **Both** requests a single JPEG with `{"op":"frame","text":"pair"}`. **Main** uses the original `{"op":"frame"}` request. There is no return audio. Camera forwarding, browser recovery and separate Skydive stop control require the web path.
+Credentials are encrypted with an Android Keystore AES-GCM key in no-backup storage. The client checks the invitation’s SHA-256 digest of the full TLS leaf before sending the bearer, disables redirects and allows one active connection. The only messages are frame, mic, mute and 24 kHz mono signed little-endian PCM. Frame requests select `pair`, `main` or `second`, with a `-detail` suffix for higher-resolution frames while zoomed. **Both** returns a single combined JPEG. A 0.4 host prefixes each JPEG with `XR1:1` or `XR1:2` to report available displays. A frame request identifies the viewer as `aura` for the Aura compute puck and `android` elsewhere. If the connection drops during a detail request, the viewer reconnects using normal-resolution frames. There is no return audio. Camera forwarding, browser recovery and separate Skydive stop control require the web path.
 
 ## Build and verify
 

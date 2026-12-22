@@ -4,6 +4,7 @@ package app.pocketdive
 import android.app.Activity
 import android.graphics.*
 import android.os.SystemClock
+import android.view.InputDevice
 import android.view.MotionEvent
 import android.view.View
 import android.view.ViewGroup
@@ -54,6 +55,33 @@ internal class Listing(private val activity: Activity) {
         dispatch(680, MotionEvent.ACTION_MOVE, x + desktop.width * 0.21f)
         dispatch(700, MotionEvent.ACTION_UP, x + desktop.width * 0.21f)
         check(!zoomed.sameAs(render())) { "Drag did not pan the sample" }
+        desktop.reset()
+        val props = MotionEvent.PointerProperties().apply { id = 0; toolType = MotionEvent.TOOL_TYPE_MOUSE }
+        val coords = MotionEvent.PointerCoords().apply {
+            this.x = desktop.width / 2f
+            y = desktop.height / 2f
+            setAxisValue(MotionEvent.AXIS_VSCROLL, 2f)
+        }
+        val scroll = MotionEvent.obtain(start, start + 800, MotionEvent.ACTION_SCROLL,
+            1, arrayOf(props), arrayOf(coords), 0, 0, 1f, 1f, 0, 0, InputDevice.SOURCE_MOUSE, 0)
+        try {
+            check(desktop.dispatchGenericMotionEvent(scroll))
+            check(desktop.viewport.zoom > 1f) { "Puck scroll did not zoom" }
+        } finally {
+            scroll.recycle()
+        }
+        desktop.reset()
+        val callback = desktop.onSwitchScreen
+        var direction = 0
+        try {
+            desktop.onSwitchScreen = { direction = it }
+            dispatch(1100, MotionEvent.ACTION_DOWN, desktop.width * .8f)
+            dispatch(1180, MotionEvent.ACTION_MOVE, desktop.width * .55f)
+            dispatch(1210, MotionEvent.ACTION_UP, desktop.width * .2f)
+            check(direction == 1) { "Fitted swipe did not advance the display" }
+        } finally {
+            desktop.onSwitchScreen = callback
+        }
     }
 
     fun branding() {
@@ -70,7 +98,7 @@ internal class Listing(private val activity: Activity) {
         paint.typeface = Typeface.DEFAULT_BOLD
         paint.color = Color.WHITE
         paint.textSize = 64f
-        canvas.drawText("Pocketdive", 76f, 274f, paint)
+        canvas.drawText("Pairhop XR", 76f, 274f, paint)
         paint.typeface = Typeface.DEFAULT
         paint.color = Color.rgb(105, 231, 200)
         paint.textSize = 29f

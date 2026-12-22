@@ -8,6 +8,14 @@ import SwiftUI
     guard testMode, child == nil, testStopListening() else { return false }
     let sample = Model()
     sample.testMode = true
+    sample.event("ready R1:synthetic-self-test")
+    sample.event("session 127.0.0.1")
+    sample.event("xr-client aura")
+    guard sample.peer == "Pairhop XR · XREAL Aura · 127.0.0.1" else { return false }
+    sample.event("xr-client android")
+    sample.event("xr-client unknown")
+    guard sample.peer == "Pairhop XR · Android · 127.0.0.1" else { return false }
+    sample.stop()
     sample.continueWithoutVoice()
     guard sample.viewOnly, !sample.readyForQR, sample.child == nil else { return false }
     sample.screenOK = true
