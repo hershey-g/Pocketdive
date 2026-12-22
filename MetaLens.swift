@@ -8,6 +8,8 @@ final class MetaLens: ObservableObject {
     @Published private(set) var status = "Glasses disconnected"
     @Published private(set) var active = false
 
+    private static var configuredWearables: (any WearablesInterface)?
+
     private var session: DeviceSession?
     private var display: Display?
     private var displayListener: (any AnyListenerToken)?
@@ -106,9 +108,17 @@ final class MetaLens: ObservableObject {
         disconnect("Glasses disconnected")
     }
 
-    private func sdk() throws -> any WearablesInterface {
-        do { try Wearables.configure() } catch WearablesError.alreadyConfigured {}
-        return Wearables.shared
+    private func sdk() throws(WearablesError) -> any WearablesInterface {
+        if let wearables = Self.configuredWearables { return wearables }
+
+        do throws(WearablesError) {
+            try Wearables.configure()
+        } catch {
+            guard error == .alreadyConfigured else { throw error }
+        }
+        let wearables = Wearables.shared
+        Self.configuredWearables = wearables
+        return wearables
     }
 
     private func beginRegistration(_ wearables: any WearablesInterface) {

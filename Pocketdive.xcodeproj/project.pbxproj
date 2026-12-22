@@ -312,6 +312,7 @@
 				GENERATE_INFOPLIST_FILE = NO;
 				INFOPLIST_FILE = Info.plist;
 				IPHONEOS_DEPLOYMENT_TARGET = 18.0;
+				META_APP_ID = 0;
 				META_CALLBACK_SCHEME = "$(PRODUCT_BUNDLE_IDENTIFIER).wearables";
 				LD_RUNPATH_SEARCH_PATHS = "$(inherited) @executable_path/Frameworks";
 				MARKETING_VERSION = 0.6.0;
@@ -334,6 +335,7 @@
 				GENERATE_INFOPLIST_FILE = NO;
 				INFOPLIST_FILE = Info.plist;
 				IPHONEOS_DEPLOYMENT_TARGET = 18.0;
+				META_APP_ID = 0;
 				META_CALLBACK_SCHEME = "$(PRODUCT_BUNDLE_IDENTIFIER).wearables";
 				LD_RUNPATH_SEARCH_PATHS = "$(inherited) @executable_path/Frameworks";
 				MARKETING_VERSION = 0.6.0;
