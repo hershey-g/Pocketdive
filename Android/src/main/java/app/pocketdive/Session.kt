@@ -37,7 +37,7 @@ internal data class FrameRequest(val screen: Screen, val detail: Boolean) {
     fun json(device: String): String {
         val platform = if (device == "axrpuck") "aura" else "android"
         val mode = screen.request + if (detail) "-detail" else ""
-        return """{"op":"frame","text":"$mode","xr":"$platform"}"""
+        return """{"op":"frame","text":"$mode","xr":"$platform","pairhop":1}"""
     }
 }
 
@@ -51,6 +51,16 @@ internal class Session(private val socket: WebSocket) {
     )
 
     @Synchronized fun frame(request: FrameRequest) = !closed && socket.send(request.json(Build.DEVICE))
+
+    @Synchronized fun pairhop(action: String) =
+        !closed && socket.send("""{"op":"pairhop","text":"$action"}""")
+
+    @Synchronized fun pointer(screen: Screen, gesture: DesktopPointer): Boolean {
+        if (closed) return false
+        val action = gesture.command(screen) ?: return true
+        if (socket.queueSize() > 3_840) return true
+        return pairhop(action)
+    }
 
     @Synchronized fun start(token: Any): Boolean {
         if (closed || turn != null || !socket.send("""{"op":"mic"}""")) return false
