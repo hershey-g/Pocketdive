@@ -13,9 +13,9 @@ android {
         applicationId = "app.pocketdive"
         minSdk = 29
         targetSdk = 36
-        versionCode = 4
+        versionCode = 5
         testInstrumentationRunner = "app.pocketdive.DemoCheck"
-        versionName = "0.4"
+        versionName = "0.5"
     }
     buildTypes {
         create("beta") {

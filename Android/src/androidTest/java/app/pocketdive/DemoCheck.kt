@@ -6,14 +6,18 @@ import android.app.Instrumentation
 import android.content.ClipData
 import android.content.ClipboardManager
 import android.content.Intent
+import android.content.res.Configuration
 import android.graphics.Bitmap
+import android.graphics.Rect
 import android.os.Bundle
 import android.os.PersistableBundle
 import android.os.SystemClock
+import android.view.MotionEvent
 import android.view.View
 import android.view.ViewGroup
 import android.view.inspector.WindowInspector
 import android.widget.Button
+import android.widget.ScrollView
 import android.widget.TextView
 import java.io.File
 import java.util.Base64
@@ -36,10 +40,17 @@ class DemoCheck : Instrumentation() {
     private fun find(view: View, label: String) =
         find(view) { (it as? Button)?.takeIf { button -> button.text.startsWith(label) } }
 
+    // Return UI failures to the instrumentation thread so the fixture is always cleaned up.
+    private fun onMain(action: () -> Unit) {
+        var failure: Throwable? = null
+        runOnMainSync { failure = runCatching(action).exceptionOrNull() }
+        failure?.let { throw it }
+    }
+
     private fun await(message: () -> String, condition: () -> Boolean) {
         repeat(100) {
             var ready = false
-            runOnMainSync { ready = condition() }
+            onMain { ready = condition() }
             if (ready) return
             SystemClock.sleep(100)
         }
@@ -60,7 +71,7 @@ class DemoCheck : Instrumentation() {
         val clipboard = activity.getSystemService(ClipboardManager::class.java)
         await({ "Pairing window did not have clipboard access" }) { activity.hasWindowFocus() }
         try {
-            runOnMainSync {
+            onMain {
                 val clip = ClipData.newPlainText("Synthetic invitation", text)
                 clip.description.extras = PersistableBundle().apply {
                     putBoolean("android.content.extra.IS_SENSITIVE", true)
@@ -69,7 +80,7 @@ class DemoCheck : Instrumentation() {
             }
             waitFor(activity, "Paste R1 invitation", true)
         } finally {
-            runOnMainSync { clipboard.clearPrimaryClip() }
+            onMain { clipboard.clearPrimaryClip() }
         }
     }
 
@@ -121,6 +132,86 @@ class DemoCheck : Instrumentation() {
         return newName
     }
 
+    private fun checkLiveLayout(activity: Activity, listing: Listing) {
+        waitFor(activity, "Both")
+        onMain {
+            val root = activity.window.decorView
+            val rows = listOf(
+                "displays" to listOf("Both", "Main", "Second"),
+                "view-modes" to listOf("Cinema", "Glance"),
+                "zoom-controls" to listOf("−", "Fit", "+"),
+                "session-actions" to listOf("Controls", "Unmute", "Disconnect"),
+            )
+            val screen = Rect()
+            check(root.getGlobalVisibleRect(screen))
+            val allBounds = mutableListOf<Rect>()
+            for ((tag, labels) in rows) {
+                val group = checkNotNull(root.findViewWithTag<View>(tag)) { "Missing $tag group" }
+                var previous: Rect? = null
+                for (label in labels) {
+                    val button = checkNotNull(find(group, label)) { "Missing $label in $tag" }
+                    val bounds = Rect()
+                    check(button.getGlobalVisibleRect(bounds) && screen.contains(bounds) &&
+                        bounds.width() == button.width && bounds.height() == button.height) {
+                        "$label is clipped"
+                    }
+                    val line = button.layout
+                    check(line != null && line.lineCount == 1 && line.getEllipsisCount(0) == 0 &&
+                        button.paint.measureText(button.text.toString()) <=
+                            button.width - button.totalPaddingLeft - button.totalPaddingRight + 1) { "$label does not fit on one line" }
+                    previous?.let {
+                        check(it.top == bounds.top && it.height() == bounds.height() &&
+                            (it.right <= bounds.left || bounds.right <= it.left)) {
+                            "$label is misaligned in $tag"
+                        }
+                    }
+                    check(allBounds.none { Rect.intersects(it, bounds) }) { "$label overlaps another control" }
+                    previous = bounds
+                    allBounds += bounds
+                }
+            }
+            listing.screen("live")
+        }
+    }
+
+    private fun checkResizeAndToolsInteraction(activity: Activity) {
+        val original = Configuration(activity.resources.configuration)
+        lateinit var tools: ScrollView
+        val start = SystemClock.uptimeMillis()
+        onMain {
+            val root = activity.window.decorView
+            fun groupsShareRow(): Boolean {
+                val displays = checkNotNull(root.findViewWithTag<View>("displays"))
+                val modes = checkNotNull(root.findViewWithTag<View>("view-modes"))
+                return (displays.parent as View).parent === (modes.parent as View).parent &&
+                    ((displays.parent as View).parent as View).parent is android.widget.LinearLayout
+            }
+            activity.onConfigurationChanged(Configuration(original).apply {
+                screenWidthDp = 720
+                fontScale = 1f
+            })
+            check(groupsShareRow()) { "Wide viewer did not place control groups side by side" }
+            activity.onConfigurationChanged(Configuration(original).apply { screenWidthDp = 320 })
+            check(!groupsShareRow()) { "Narrow viewer did not stack the control groups" }
+            activity.onConfigurationChanged(original)
+            val displays = checkNotNull(root.findViewWithTag<View>("displays"))
+            var parent = displays.parent
+            while (parent != null && parent !is ScrollView) parent = parent.parent
+            tools = checkNotNull(parent as? ScrollView) { "Controls are missing their scroll container" }
+            val down = MotionEvent.obtain(start, start, MotionEvent.ACTION_DOWN, 1f, 1f, 0)
+            try { tools.dispatchTouchEvent(down) } finally { down.recycle() }
+        }
+        try {
+            SystemClock.sleep(3300)
+            onMain { check(tools.isShown) { "Controls hid during a touch on the scroll panel" } }
+        } finally {
+            onMain {
+                val cancel = MotionEvent.obtain(start, SystemClock.uptimeMillis(), MotionEvent.ACTION_CANCEL, 1f, 1f, 0)
+                try { tools.dispatchTouchEvent(cancel) } finally { cancel.recycle() }
+            }
+        }
+    }
+
     private fun checkDisplays(activity: Activity) {
         // Inspect the displayed bitmap in the debug viewer without exposing it in the app API.
         val image = Desktop::class.java.getDeclaredField("image").apply { isAccessible = true }
@@ -142,7 +233,7 @@ class DemoCheck : Instrumentation() {
         waitFor(activity, "Main", true)
         waitForDisplay("Main", 800)
         // Select and zoom before the next frame can arrive. Main must stay fitted.
-        runOnMainSync {
+        onMain {
             val root = activity.window.decorView
             check(find(root, "Second")?.performClick() == true)
             check(find(root, "+")?.performClick() == true)
@@ -168,7 +259,7 @@ class DemoCheck : Instrumentation() {
         val active = MainActivity::class.java.getDeclaredField("session").apply { isAccessible = true }
         val socket = Session::class.java.getDeclaredField("socket").apply { isAccessible = true }
         lateinit var old: Session
-        runOnMainSync { old = active.get(activity) as Session }
+        onMain { old = active.get(activity) as Session }
         // A dropped transport must never implicitly re-enable the microphone.
         (socket.get(old) as okhttp3.WebSocket).cancel()
         await({ "Viewer did not reconnect muted" }) {
@@ -177,7 +268,7 @@ class DemoCheck : Instrumentation() {
         }
         waitFor(activity, "Both")
         SystemClock.sleep(3600)
-        runOnMainSync {
+        onMain {
             check(find(root, "Both")?.isShown != true) { "Idle toolbar stayed open" }
             find(root) { it as? Desktop }?.performClick()
         }
@@ -198,49 +289,27 @@ class DemoCheck : Instrumentation() {
             val activity = startActivitySync(Intent(targetContext, MainActivity::class.java)
                 .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK))
             val listing = Listing(activity)
-            await({ "No tour or pairing screen" }) {
-                val root = activity.window.decorView
-                find(root, "Skip")?.let { if (it.isShown) it.performClick() }
-                find(root, "Pair a computer")?.isShown == true
-            }
             waitFor(activity, "Pair a computer")
-            runOnMainSync {
+            onMain {
+                val root = activity.window.decorView
+                check(listOf("Skip tour", "Replay tour", "Try a sample desktop").none { find(root, it) != null }) {
+                    "Demo entry still appears on first launch"
+                }
                 listing.screen("home")
                 listing.branding()
             }
             waitFor(activity, "Pair a computer", true)
             waitFor(activity, "Scan QR code")
             waitFor(activity, "Paste R1 invitation")
-            runOnMainSync { listing.screen("pair") }
+            onMain { listing.screen("pair") }
             waitFor(activity, "Cancel", true)
-            waitFor(activity, "Replay tour", true)
-            waitFor(activity, "Next", true)
-            waitFor(activity, "Zoom +", true)
-            waitFor(activity, "Fit", true)
-            waitFor(activity, "Next", true)
-            waitFor(activity, "Second", true)
-            await({ "Tour did not switch to Second" }) { find(activity.window.decorView, "Second")?.isSelected == true }
-            waitFor(activity, "Back", true)
-            repeat(4) { waitFor(activity, "Next", true) }
-            waitFor(activity, "Pair a computer", true)
-            waitFor(activity, "Scan QR code")
-            waitFor(activity, "Cancel", true)
-            waitFor(activity, "Try a sample desktop", true)
-            waitFor(activity, "Exit sample")
-            waitForIdleSync()
-            var gestureError: Throwable? = null
-            runOnMainSync {
-                gestureError = runCatching {
-                    listing.screen("sample")
-                    listing.gestures()
-                }.exceptionOrNull()
-            }
-            check(gestureError == null) { "Offline sample gesture test failed" }
-            waitFor(activity, "Exit sample", true)
+            onMain { listing.gestures() }
             seeded = true
             val pairedName = checkClipboardPairing(activity, vault, peer)
             waitFor(activity, pairedName, true)
             checkDisplays(activity)
+            checkLiveLayout(activity, listing)
+            checkResizeAndToolsInteraction(activity)
             waitFor(activity, "Unmute", true)
             waitFor(activity, "Mute")
             SystemClock.sleep(500)
@@ -255,10 +324,10 @@ class DemoCheck : Instrumentation() {
             waitFor(activity, pairedName, true)
             waitFor(activity, "Unmute", true)
             waitFor(activity, "Mute")
-            runOnMainSync { activity.moveTaskToBack(true) }
+            onMain { activity.moveTaskToBack(true) }
             var disconnected = false
             for (attempt in 1..100) {
-                runOnMainSync {
+                onMain {
                     disconnected = find(activity.window.decorView, pairedName) != null
                 }
                 if (disconnected) break
@@ -267,10 +336,10 @@ class DemoCheck : Instrumentation() {
             check(disconnected) { "Connection persisted in background" }
             status = Activity.RESULT_OK
             result.putString("stream", "PASS: display JPEGs Both 1616x500, Main 800x500, Both 1616x500\n" +
-                "PASS: sample gestures, vault, JPEG, mic, mute, muted recovery, auto-hide, background\n" +
+                "PASS: live layout, canvas gestures, vault, mic, mute, muted recovery, auto-hide, background\n" +
                 "PASS: Scan QR visibility, invalid clipboard, paste confirmation, re-pair")
-        } catch (e: Exception) {
-            result.putString("stream", "Failed: " + (if (e is IllegalStateException) e.message else e.javaClass.simpleName))
+        } catch (e: Throwable) {
+            result.putString("stream", "Failed: " + (e.message ?: e.javaClass.simpleName))
         } finally {
             if (seeded) vault.save(emptyList())
             finish(status, result)
