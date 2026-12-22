@@ -22,6 +22,14 @@ The menu makes all active displays available and streams the selected display. B
 
 Accessibility is a broad macOS permission. Pairhop uses it for Skydive’s microphone controls and approved pointer actions. First-time voice setup contacts Existential Audio to fetch the driver after consent. Installing it requires local administrator approval. Skydive and ChatGPT process data under their own settings and terms.
 
+## Meta glasses
+
+**Connect glasses** opens Meta AI to authorize Pairhop for the glasses. Meta manages that registration under its own terms. Pairhop opts out of Meta Wearables SDK analytics and crash reporting. [Meta Wearables SDK settings](https://github.com/meta/meta-wearables-dat-ios#analytics)
+
+The private iPhone viewer receives the Mac screen over a direct connection on the local network or private VPN. When you tap **Show on glasses** or **Refresh snapshot**, Pairhop sends the visible crop of one selected display from the iPhone to the glasses over Bluetooth. Pairhop keeps snapshots in memory and clears them after 15 seconds, on a display change, when the app goes into the background, or when either connection ends.
+
+**Use Bluetooth mic** and **Unmute Bluetooth mic** send speech through the iPhone to the Mac after iOS confirms a Bluetooth hands-free microphone. The iPhone shows the active input. Pairhop stops sending audio if that route changes and requires another unmute.
+
 ## End access
 
 Tap **Close** or choose **End session** on the Mac. Mute alone leaves screen sharing active. Check that Skydive stopped listening. Stopping audio does not undo actions already started.
