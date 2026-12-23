@@ -284,6 +284,10 @@ enum MenuTrust {
   /// \z is a true end of string. ICU's $ also matches before a trailing newline.
   static let keyPattern = "^[A-Za-z0-9_-]{43}\\z"
 
+  static func awaitingSavedMac(beganTrusted: Bool, everApproved: Bool) -> Bool {
+    beganTrusted && !everApproved
+  }
+
   static let unreachableMessage =
     "Wake and unlock your Mac, then open Pairhop. If it shows a QR code, pair again."
   static let forgottenMessage = "This Mac forgot your iPhone. Scan a fresh QR to pair again."

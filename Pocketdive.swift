@@ -98,6 +98,7 @@ struct Home: View {
   @State var scan = false
   @State var code = ""
   @State var remove: Peer?
+  @State private var computerPath = NavigationPath()
   @State var privacy = false
   @State private var trusted = Home.savedTrusted()
   @State private var trustedName = MenuNames.fallbackMac
@@ -106,7 +107,22 @@ struct Home: View {
   @State private var forgetMac = false
   @State private var trustNotice = ""
   @Environment(\.scenePhase) var phase
-  var body: some View {
+  private var computerList: some View {
+    NavigationStack(path: $computerPath) {
+      devices.background(ink.ignoresSafeArea())
+        .navigationDestination(for: Computer.self) { computer in
+          switch computer {
+          case .trustedMac:
+            if trusted { computerDetails(nil) }
+          case .saved(let id):
+            if let peer = link.list.first(where: { $0.id == id }) { computerDetails(peer) }
+          }
+        }
+    }
+    .onDisappear { computerPath = NavigationPath() }
+  }
+
+  private var content: some View {
     ZStack {
       ink.ignoresSafeArea()
       if let menu {
@@ -117,39 +133,15 @@ struct Home: View {
       } else if let p = link.selected {
         session(p)
       } else {
-        NavigationStack { devices.background(ink.ignoresSafeArea()) }
+        computerList
       }
       if privacy { ink.ignoresSafeArea() }
-    }.buttonStyle(.plain).tint(ocean)
-      .onChange(of: phase) {
-        #if DEBUG
-          print("[menu] scene", phase)
-        #endif
-        let scene: MenuScene = phase == .active ? .active : phase == .background ? .background : .inactive
-        menu?.scene = scene
-        link.micSceneChanged(phase == .active ? .active : phase == .background ? .background : .inactive)
-        let plan = MenuPairingLifecycle.plan(scene: scene, pairing: menu?.pairingPhase ?? .idle)
-        privacy = plan.coverScreen
-        if phase != .active { clearLensContent() }
-        if plan.stopCapture {
-          link.stopTouchControl()
-          menu?.stopTouchControl()
-          menu?.stopTalking()
-          menu?.endCamera(notice: nil, tellMac: true)
-        }
-        // A pairing waiting for its code stays connected (the viewer holds a background task).
-        if plan.holdBackgroundTask { menu?.noteAway() }
-        if plan.closeLink {
-          link.close()
-          stopLens()
-        }
-        if plan.suspendViewer { menu?.suspend() }
-        if phase == .active {
-          refreshTrusted()
-          restoreMenu()
-          menu?.resume()
-        }
-      }
+    }
+  }
+
+  var body: some View {
+    content.buttonStyle(.plain).tint(ocean)
+      .onChange(of: phase) { sceneChanged() }
       .onOpenURL { lens.handleURL($0) }
       .onChange(of: lens.active) {
         link.mute()
@@ -194,6 +186,7 @@ struct Home: View {
         presenting: remove
       ) { p in
         Button("Forget " + p.name, role: .destructive) {
+          computerPath = NavigationPath()
           link.save(link.list.filter { $0.id != p.id })
         }
       }
@@ -235,6 +228,36 @@ struct Home: View {
         #endif
       }
   }
+  private func sceneChanged() {
+    #if DEBUG
+      print("[menu] scene", phase)
+    #endif
+    let scene: MenuScene = phase == .active ? .active : phase == .background ? .background : .inactive
+    menu?.scene = scene
+    link.micSceneChanged(phase == .active ? .active : phase == .background ? .background : .inactive)
+    let plan = MenuPairingLifecycle.plan(scene: scene, pairing: menu?.pairingPhase ?? .idle)
+    privacy = plan.coverScreen
+    if phase != .active { clearLensContent() }
+    if plan.stopCapture {
+      link.stopTouchControl()
+      menu?.stopTouchControl()
+      menu?.stopTalking()
+      menu?.endCamera(notice: nil, tellMac: true)
+    }
+    // A pairing waiting for its code stays connected (the viewer holds a background task).
+    if plan.holdBackgroundTask { menu?.noteAway() }
+    if plan.closeLink {
+      link.close()
+      stopLens()
+    }
+    if plan.suspendViewer { menu?.suspend() }
+    if phase == .active {
+      refreshTrusted()
+      restoreMenu()
+      menu?.resume()
+    }
+  }
+
   private func restoreMenu() {
     guard menu == nil, link.selected == nil, let grant = Vault.recovery() else { return }
     menu = MenuViewer(grant, restoring: true)
@@ -345,6 +368,7 @@ struct Home: View {
       let result = await Task.detached { Vault.readTrusted(reason: "Forget this Mac") }.value
       var told = false
       if case .found(let invite) = result { told = await MenuSignaling(invite: invite).revoke() }
+      computerPath = NavigationPath()
       Vault.clearTrusted()
       refreshTrusted()
       var alreadyGone = false
@@ -441,37 +465,17 @@ struct Home: View {
       }
     }.padding(24).padding(.top, 12).presentationDragIndicator(.visible)
   }
-  // A nil peer is the Face ID Mac. Private peers keep their own transport and credentials.
+  private enum Computer: Hashable {
+    case trustedMac
+    case saved(Data)
+  }
+
+  // Keep credentials out of the navigation path. Look up the current record when opening details.
   private func computerRow(_ peer: Peer?) -> some View {
     let mac = peer == nil || peer?.os == "darwin"
     let name = peer?.name ?? trustedName
     let detail = peer == nil ? trustedDetail : peer?.ip
-    return NavigationLink {
-      ScrollView {
-        VStack(spacing: 18) {
-          ComputerIcon(mac: mac).scaleEffect(1.6).frame(height: 135)
-          Text(name).font(.title.bold()).multilineTextAlignment(.center)
-          Text(mac ? "macOS" : "Windows").foregroundStyle(.secondary)
-          if let detail { Text(detail).font(.subheadline).foregroundStyle(ocean) }
-          Button {
-            if let peer { link.connect(peer) } else { connectTrusted() }
-          } label: {
-            HStack {
-              if connecting { ProgressView().tint(ink) }
-              else { Image(systemName: peer == nil ? "faceid" : "play.fill") }
-              Text(MenuTrust.connectLabel)
-            }.font(.title3.bold()).frame(maxWidth: .infinity).padding()
-              .foregroundStyle(ink).background(ocean, in: .capsule)
-          }.disabled(connecting)
-          if peer == nil {
-            Button("Pair again") { pair = true }.foregroundStyle(ocean).frame(minHeight: 44)
-          }
-          forgetButton(peer).foregroundStyle(.red).frame(minHeight: 44)
-        }.padding(22)
-      }
-      .background(ink.ignoresSafeArea())
-      .navigationTitle("Computer").navigationBarTitleDisplayMode(.inline).toolbar(.visible, for: .navigationBar)
-    } label: {
+    return NavigationLink(value: peer.map { Computer.saved($0.id) } ?? .trustedMac) {
       HStack(spacing: 14) {
         ComputerIcon(mac: mac)
         VStack(alignment: .leading, spacing: 6) {
@@ -485,6 +489,36 @@ struct Home: View {
         Image(systemName: "chevron.right").foregroundStyle(.secondary).font(.footnote.bold())
       }.padding(16).frame(minHeight: 116).background(panel, in: .rect(cornerRadius: 22))
     }.contextMenu { forgetButton(peer) }
+  }
+
+  private func computerDetails(_ peer: Peer?) -> some View {
+    let mac = peer == nil || peer?.os == "darwin"
+    let name = peer?.name ?? trustedName
+    let detail = peer == nil ? trustedDetail : peer?.ip
+    return ScrollView {
+      VStack(spacing: 18) {
+        ComputerIcon(mac: mac).scaleEffect(1.6).frame(height: 135)
+        Text(name).font(.title.bold()).multilineTextAlignment(.center)
+        Text(mac ? "macOS" : "Windows").foregroundStyle(.secondary)
+        if let detail { Text(detail).font(.subheadline).foregroundStyle(ocean) }
+        Button {
+          if let peer { link.connect(peer) } else { connectTrusted() }
+        } label: {
+          HStack {
+            if connecting { ProgressView().tint(ink) }
+            else { Image(systemName: peer == nil ? "faceid" : "play.fill") }
+            Text(MenuTrust.connectLabel)
+          }.font(.title3.bold()).frame(maxWidth: .infinity).padding()
+            .foregroundStyle(ink).background(ocean, in: .capsule)
+        }.disabled(connecting)
+        if peer == nil {
+          Button("Pair again") { pair = true }.foregroundStyle(ocean).frame(minHeight: 44)
+        }
+        forgetButton(peer).foregroundStyle(.red).frame(minHeight: 44)
+      }.padding(22)
+    }
+    .background(ink.ignoresSafeArea())
+    .navigationTitle("Computer").navigationBarTitleDisplayMode(.inline).toolbar(.visible, for: .navigationBar)
   }
 
   private func forgetButton(_ peer: Peer?) -> some View {

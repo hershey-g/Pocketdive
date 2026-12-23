@@ -23,6 +23,12 @@ extension TrustTests {
   }
 
   static func pairedCard() {
+    check("Pair again while the saved Mac has not answered",
+      MenuTrust.awaitingSavedMac(beganTrusted: true, everApproved: false))
+    check("Do not offer pairing during recovery of a live session",
+      !MenuTrust.awaitingSavedMac(beganTrusted: true, everApproved: true))
+    check("No second pairing prompt during first setup",
+      !MenuTrust.awaitingSavedMac(beganTrusted: false, everApproved: false))
     // Connect label.
     check("card: Start session label", MenuTrust.connectLabel == "Start session")
     check("card: start reason has no dashes", !MenuTrust.startReason.contains("\u{2014}"))
