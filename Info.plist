@@ -28,7 +28,7 @@
 <key>NSCameraUsageDescription</key><string>Scan your computer’s pairing code, or share what you point at with Skydive on your Mac when you tap Camera.</string>
 <key>NSFaceIDUsageDescription</key><string>Connect to your Mac.</string>
 <key>NSLocalNetworkUsageDescription</key><string>Connect to the computer you selected.</string>
-<key>NSMicrophoneUsageDescription</key><string>Forward voice to your selected computer when you unmute.</string>
+<key>NSMicrophoneUsageDescription</key><string>Send your voice to the selected computer when you start a session with the mic enabled or turn it on during a session.</string>
 <key>NSAppTransportSecurity</key><dict><key>NSAllowsLocalNetworking</key><true/></dict>
 <key>UILaunchScreen</key><dict/>
 <key>ITSAppUsesNonExemptEncryption</key><false/>

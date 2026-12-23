@@ -103,7 +103,9 @@ struct Home: View {
   @State private var trusted = Home.savedTrusted()
   @State private var trustedName = MenuNames.fallbackMac
   @State private var trustedDetail: String?
-  @State private var connecting = false
+  @AppStorage("startWithMic") private var startWithMic = true
+  @State private var trustedStart: UUID?
+  private var connecting: Bool { trustedStart != nil }
   @State private var forgetMac = false
   @State private var trustNotice = ""
   @Environment(\.scenePhase) var phase
@@ -161,7 +163,9 @@ struct Home: View {
         link.routeChanged()
       }
       .onReceive(NotificationCenter.default.publisher(for: AVAudioSession.interruptionNotification))
-    { _ in
+    { notification in
+      guard let type = notification.userInfo?[AVAudioSessionInterruptionTypeKey] as? UInt,
+        type == AVAudioSession.InterruptionType.began.rawValue else { return }
       link.mute()
       menu?.stopTalking()
     }
@@ -229,6 +233,7 @@ struct Home: View {
       }
   }
   private func sceneChanged() {
+    if phase == .background { trustedStart = nil }
     #if DEBUG
       print("[menu] scene", phase)
     #endif
@@ -241,7 +246,7 @@ struct Home: View {
     if plan.stopCapture {
       link.stopTouchControl()
       menu?.stopTouchControl()
-      menu?.stopTalking()
+      menu?.stopForSceneChange()
       menu?.endCamera(notice: nil, tellMac: true)
     }
     // A pairing waiting for its code stays connected (the viewer holds a background task).
@@ -336,17 +341,20 @@ struct Home: View {
   /// One tap: Face ID unlocks the trusted invite, then it reconnects like a restored session.
   private func connectTrusted() {
     guard !connecting else { return }
-    connecting = true
+    let attempt = UUID()
+    trustedStart = attempt
+    let enableMic = startWithMic
     Task {
       let result = await Task.detached { Vault.readTrusted() }.value
-      connecting = false
+      guard trustedStart == attempt else { return }
+      trustedStart = nil
       switch result {
       case .found(let invite):
         stopLens()
         link.close()
         closeMenu()
         pair = false
-        let viewer = MenuViewer(invite, restoring: true, trusted: true)
+        let viewer = MenuViewer(invite, restoring: true, trusted: true, startWithMic: enableMic)
         menu = viewer
         if phase == .active { viewer.resume() }
       case .missing:
@@ -501,8 +509,12 @@ struct Home: View {
         Text(name).font(.title.bold()).multilineTextAlignment(.center)
         Text(mac ? "macOS" : "Windows").foregroundStyle(.secondary)
         if let detail { Text(detail).font(.subheadline).foregroundStyle(ocean) }
+        Toggle(isOn: $startWithMic) {
+          Label("Start with mic on", systemImage: startWithMic ? "mic.fill" : "mic.slash.fill")
+        }
+        .tint(ocean).disabled(connecting)
         Button {
-          if let peer { link.connect(peer) } else { connectTrusted() }
+          if let peer { link.connect(peer, startWithMic: startWithMic) } else { connectTrusted() }
         } label: {
           HStack {
             if connecting { ProgressView().tint(ink) }
@@ -518,6 +530,7 @@ struct Home: View {
       }.padding(22)
     }
     .background(ink.ignoresSafeArea())
+    .onDisappear { trustedStart = nil }
     .navigationTitle("Computer").navigationBarTitleDisplayMode(.inline).toolbar(.visible, for: .navigationBar)
   }
 
@@ -685,7 +698,7 @@ struct Home: View {
       }.clipShape(.rect(cornerRadius: 12))
       HStack {
         Button {
-          Task { await link.toggle() }
+          link.toggle()
         } label: {
           MicLabel(on: link.speaking, bluetoothOnly: lens.active)
             .foregroundStyle(link.speaking ? .mint : .white)
@@ -697,7 +710,7 @@ struct Home: View {
           zoomTick += 1
         } label: {
           Label("Zoom", systemImage: "plus.magnifyingglass")
-        }.disabled(link.image == nil || link.touchControl.isGranted).frame(minHeight: 44)
+        }.disabled(link.image == nil).frame(minHeight: 44)
         Menu {
           Button(sideways ? "Upright view" : "Landscape view") { sideways.toggle() }
           if lens.active {
@@ -705,7 +718,7 @@ struct Home: View {
           }
           if !lens.active && !link.speaking && link.image != nil {
             Button("Turn on Bluetooth mic") {
-              Task { await link.toggle(bluetoothOnly: true) }
+              link.toggle(bluetoothOnly: true)
             }
           }
           if link.touchControlAvailable {
@@ -821,7 +834,7 @@ struct TouchControlButton: View {
   let toggle: () -> Void
   var body: some View {
     Button(action: toggle) {
-      Label(mode.title, systemImage: mode.isGranted ? "hand.tap.fill" : "hand.tap")
+      Label(mode.title, systemImage: mode.isGranted ? "cursorarrow.click" : "cursorarrow")
         .font(.system(size: 14, weight: .semibold)).foregroundStyle(.white)
         .padding(.horizontal, 12).frame(minHeight: 44)
         .background(mode.isGranted ? Color.blue : Color(white: 0.14), in: Capsule())
@@ -860,14 +873,81 @@ enum TouchAction {
 }
 
 // Local navigation is the default. Touch input requires explicit control in this live session.
-struct RemoteCanvas: UIViewRepresentable {
+@MainActor
+private final class Trackpad {
+  weak var canvas: DesktopScroll?
+}
+
+struct RemoteCanvas: View {
+  let frame: UIImage
+  var zoomTick = 0
+  var screen = 0
+  var onDetail: ((Bool) -> Void)? = nil
+  var onTouch: ((TouchAction) -> Void)? = nil
+  var framing: PrivateFraming? = nil
+  var framingKey: PrivateFraming.Key? = nil
+  @State private var trackpad = Trackpad()
+
+  var body: some View {
+    VStack(spacing: 0) {
+      if let onTouch {
+        TrackpadBar(trackpad: trackpad, send: onTouch).id(screen)
+      }
+      DesktopSurface(frame: frame, zoomTick: zoomTick, screen: screen, onDetail: onDetail,
+        controlled: onTouch != nil, trackpad: trackpad, framing: framing, framingKey: framingKey)
+        .accessibilityLabel("Shared computer screen")
+    }
+  }
+}
+
+private struct TrackpadBar: View {
+  let trackpad: Trackpad
+  let send: (TouchAction) -> Void
+  @State private var dragOrigin: TouchPoint?
+
+  var body: some View {
+    HStack(spacing: 8) {
+      Button {
+        guard let point = trackpad.canvas?.target else { return }
+        if let dragOrigin {
+          send(.drag(dragOrigin, point))
+          self.dragOrigin = nil
+        } else {
+          send(.tap(point))
+        }
+      } label: {
+        Label(dragOrigin == nil ? "Click" : "Drop", systemImage: "cursorarrow.click")
+          .frame(maxWidth: .infinity, minHeight: 44)
+          .background(ocean, in: Capsule()).foregroundStyle(ink)
+      }
+      Button(dragOrigin == nil ? "Drag" : "Cancel") {
+        dragOrigin = dragOrigin == nil ? trackpad.canvas?.target : nil
+      }.frame(minWidth: 60, minHeight: 44)
+      ForEach([3, -3], id: \.self) { lines in
+        Button {
+          if let point = trackpad.canvas?.target { send(.scroll(point, lines)) }
+        } label: {
+          Image(systemName: lines > 0 ? "arrow.up" : "arrow.down")
+            .frame(width: 44, height: 44).background(panel, in: Circle())
+        }
+        .accessibilityLabel(lines > 0 ? "Scroll up" : "Scroll down")
+        .disabled(dragOrigin != nil)
+      }
+    }
+    .font(.subheadline.weight(.semibold)).foregroundStyle(.white)
+    .padding(.horizontal, 10).padding(.vertical, 4).frame(maxWidth: 350)
+  }
+}
+
+private struct DesktopSurface: UIViewRepresentable {
   let frame: UIImage
   /// Changing this toggles between fit and a closer look, for a zoom button.
   var zoomTick = 0
   /// The selected display. Switching displays returns to the fit view.
   var screen = 0
   var onDetail: ((Bool) -> Void)? = nil
-  var onTouch: ((TouchAction) -> Void)? = nil
+  let controlled: Bool
+  let trackpad: Trackpad
   var framing: PrivateFraming? = nil
   var framingKey: PrivateFraming.Key? = nil
   func makeUIView(context: Context) -> DesktopScroll {
@@ -875,7 +955,8 @@ struct RemoteCanvas: UIViewRepresentable {
     view.zoomTick = zoomTick
     view.screen = screen
     view.onDetail = onDetail
-    view.setTouchHandler(onTouch)
+    trackpad.canvas = view
+    view.setControl(controlled)
     framing?.canvas = view
     view.framing = framing
     view.framingKey = framingKey
@@ -883,7 +964,8 @@ struct RemoteCanvas: UIViewRepresentable {
   }
   func updateUIView(_ view: DesktopScroll, context: Context) {
     view.onDetail = onDetail
-    view.setTouchHandler(onTouch)
+    trackpad.canvas = view
+    view.setControl(controlled)
     if view.screen != screen {
       view.screen = screen
       view.refit()
@@ -906,11 +988,22 @@ final class DesktopScroll: UIScrollView, UIScrollViewDelegate {
   weak var framing: PrivateFraming?
   var framingKey: PrivateFraming.Key?
   private var restoringFraming = false
-  private var touchHandler: ((TouchAction) -> Void)?
+  private var controlled = false
+  private var cursor: CGPoint?
+  private let arrow = UIImageView(image: UIImage(systemName: "cursorarrow",
+    withConfiguration: UIImage.SymbolConfiguration(pointSize: 24, weight: .bold)))
   private lazy var zoomTap = UITapGestureRecognizer(target: self, action: #selector(fitOrFill(_:)))
-  private lazy var controlTap = UITapGestureRecognizer(target: self, action: #selector(remoteTap(_:)))
-  private lazy var controlDrag = UIPanGestureRecognizer(target: self, action: #selector(remoteDrag(_:)))
-  private lazy var controlScroll = UIPanGestureRecognizer(target: self, action: #selector(remoteScroll(_:)))
+  private lazy var move = UIPanGestureRecognizer(target: self, action: #selector(moveCursor(_:)))
+  private let gestures = CursorGestures()
+
+  // A second finger must be able to begin local pinch/pan even mid-swipe.
+  private final class CursorGestures: NSObject, UIGestureRecognizerDelegate {
+    func gestureRecognizer(_ gestureRecognizer: UIGestureRecognizer,
+      shouldRecognizeSimultaneouslyWith otherGestureRecognizer: UIGestureRecognizer) -> Bool {
+      otherGestureRecognizer is UIPinchGestureRecognizer || otherGestureRecognizer is UIPanGestureRecognizer
+    }
+  }
+
   override init(frame: CGRect) {
     super.init(frame: frame)
     delegate = self
@@ -923,51 +1016,58 @@ final class DesktopScroll: UIScrollView, UIScrollViewDelegate {
     picture.contentMode = .scaleAspectFit
     addSubview(picture)
     zoomTap.numberOfTapsRequired = 2
-    controlDrag.maximumNumberOfTouches = 1
-    controlScroll.minimumNumberOfTouches = 2
-    controlScroll.maximumNumberOfTouches = 2
     addGestureRecognizer(zoomTap)
-    for recognizer in [controlTap, controlDrag, controlScroll] as [UIGestureRecognizer] {
-      recognizer.isEnabled = false
-      addGestureRecognizer(recognizer)
-    }
+    move.maximumNumberOfTouches = 1
+    move.delegate = gestures
+    move.isEnabled = false
+    addGestureRecognizer(move)
+    arrow.tintColor = .white
+    arrow.layer.shadowColor = UIColor.black.cgColor
+    arrow.layer.shadowOpacity = 1
+    arrow.layer.shadowRadius = 2
+    arrow.layer.shadowOffset = .zero
+    arrow.isHidden = true
+    arrow.isUserInteractionEnabled = false
+    addSubview(arrow)
   }
   required init?(coder: NSCoder) { fatalError() }
-  func setTouchHandler(_ handler: ((TouchAction) -> Void)?) {
-    let changed = (touchHandler != nil) != (handler != nil)
-    touchHandler = handler
-    guard changed else { return }
-    let enabled = handler != nil
-    zoomTap.isEnabled = !enabled
-    panGestureRecognizer.isEnabled = !enabled
-    pinchGestureRecognizer?.isEnabled = !enabled
-    controlTap.isEnabled = enabled
-    controlDrag.isEnabled = enabled
-    controlScroll.isEnabled = enabled
+
+  func setControl(_ enabled: Bool) {
+    guard controlled != enabled else { return }
+    controlled = enabled
+    cursor = nil
+    panGestureRecognizer.minimumNumberOfTouches = enabled ? 2 : 1
+    move.isEnabled = enabled
+    updateCursor()
   }
 
-  @objc private func remoteTap(_ recognizer: UITapGestureRecognizer) {
-    guard recognizer.state == .ended, picture.image != nil,
-      let point = TouchPoint(recognizer.location(in: picture), within: picture.bounds)
-    else { return }
-    touchHandler?(.tap(point))
+  var target: TouchPoint? {
+    guard controlled, !isZooming, !isDragging, !isDecelerating, !arrow.isHidden,
+      let cursor, picture.image != nil, bounds.contains(picture.convert(cursor, to: self))
+    else { return nil }
+    return TouchPoint(cursor, within: picture.bounds)
   }
 
-  @objc private func remoteDrag(_ recognizer: UIPanGestureRecognizer) {
-    guard recognizer.state == .ended, picture.image != nil else { return }
-    let end = recognizer.location(in: picture)
-    let delta = recognizer.translation(in: picture)
-    guard let a = TouchPoint(CGPoint(x: end.x - delta.x, y: end.y - delta.y), within: picture.bounds),
-      let b = TouchPoint(end, within: picture.bounds) else { return }
-    touchHandler?(.drag(a, b))
+  @objc private func moveCursor(_ gesture: UIPanGestureRecognizer) {
+    let delta = gesture.translation(in: picture)
+    gesture.setTranslation(.zero, in: picture)
+    guard controlled, gesture.numberOfTouches == 1, !isZooming, !isDragging,
+      gesture.state == .began || gesture.state == .changed else { return }
+    updateCursor(delta)
   }
 
-  @objc private func remoteScroll(_ recognizer: UIPanGestureRecognizer) {
-    guard recognizer.state == .ended, picture.image != nil,
-      let point = TouchPoint(recognizer.location(in: picture), within: picture.bounds)
-    else { return }
-    let lines = Int((recognizer.translation(in: self).y / 24).rounded())
-    if lines != 0 { touchHandler?(.scroll(point, min(10, max(-10, lines)))) }
+  private func updateCursor(_ delta: CGPoint = .zero) {
+    guard !restoringFraming else { return }
+    guard controlled, picture.image != nil,
+      let next = TrackpadPosition.moved(cursor, by: delta, viewport: convert(bounds, to: picture),
+        image: picture.bounds) else {
+      arrow.isHidden = true
+      return
+    }
+    cursor = next
+    let tip = picture.convert(next, to: self)
+    arrow.frame.origin = CGPoint(x: tip.x - 1, y: tip.y - 1)
+    arrow.isHidden = false
   }
 
   func display(_ image: UIImage) {
@@ -981,13 +1081,14 @@ final class DesktopScroll: UIScrollView, UIScrollViewDelegate {
     }
   }
   /// The next frame starts at the fit view, even when it has the same aspect ratio.
-  func refit() { source = .zero }
+  func refit() { source = .zero; cursor = nil }
   override func layoutSubviews() {
     super.layoutSubviews()
     guard source.width > 0, source.height > 0, bounds.width > 0, bounds.height > 0,
       viewport != bounds.size
     else { return }
     let previous = framingKey.flatMap { framing?.positions[$0] }
+    let oldBounds = picture.bounds
     restoringFraming = true
     viewport = bounds.size
     setZoomScale(1, animated: false)
@@ -1006,16 +1107,20 @@ final class DesktopScroll: UIScrollView, UIScrollViewDelegate {
         x: min(max(center.x - bounds.width / 2, -contentInset.left), contentSize.width - bounds.width + contentInset.right),
         y: min(max(center.y - bounds.height / 2, -contentInset.top), contentSize.height - bounds.height + contentInset.bottom))
     }
+    cursor = TrackpadPosition.resized(cursor, from: oldBounds, to: picture.bounds)
     restoringFraming = false
+    updateCursor()
     reportDetail()
   }
   func viewForZooming(in scrollView: UIScrollView) -> UIView? { picture }
   func scrollViewDidZoom(_ scrollView: UIScrollView) {
     centerImage()
+    updateCursor()
     rememberFraming()
     if !restoringFraming { reportDetail() }
   }
   func scrollViewDidScroll(_ scrollView: UIScrollView) {
+    updateCursor()
     rememberFraming()
   }
 
@@ -1049,7 +1154,8 @@ final class DesktopScroll: UIScrollView, UIScrollViewDelegate {
     }
     let w = bounds.width / 2.5
     let h = bounds.height / 2.5
-    let c = CGPoint(x: picture.bounds.midX, y: picture.bounds.midY)
+    let center = CGPoint(x: picture.bounds.midX, y: picture.bounds.midY)
+    let c = controlled ? (cursor ?? center) : center
     zoom(to: CGRect(x: c.x - w / 2, y: c.y - h / 2, width: w, height: h), animated: true)
   }
   @objc func fitOrFill(_ tap: UITapGestureRecognizer) {

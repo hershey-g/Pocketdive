@@ -209,12 +209,12 @@ test("relays a Skydive turn: mic, audio, levels, listening and a verified stop",
     assert.equal(context.startMic("42"), true)
     assert.equal(sent.at(-1), "mic 42")
     const pcm = Buffer.alloc(960, 7).toString("base64")
-    assert.equal(context.sendAudio(pcm), true)
+    assert.equal(context.sendAudio(pcm, "42"), true)
     assert.equal(sent.at(-1).byteLength, 960)
-    assert.equal(context.sendAudio(Buffer.alloc(10).toString("base64")), false)
+    assert.equal(context.sendAudio(Buffer.alloc(10).toString("base64"), "42"), false)
     control.bufferedAmount = 20000
     const before = sent.length
-    assert.equal(context.sendAudio(pcm), true)
+    assert.equal(context.sendAudio(pcm, "42"), false)
     assert.equal(sent.length, before)
     control.bufferedAmount = 0
     session.host("level 41 900")
@@ -932,9 +932,11 @@ test("only sends touch gestures after the Mac approves control over an up-to-dat
     context.touchMode(true)
     assert.deepEqual(sent, ["ready"])
     session.host({ type: "welcome", count: 2, pairhop: 1 })
-    assert.deepEqual(sent, ["ready", "ph1 hello"])
+    assert.deepEqual(sent, ["ready"])
+    context.beginViewing()
+    assert.deepEqual(sent, ["ready", "ping", "ph1 hello", "frame 0"])
     context.touchMode(true)
-    assert.equal(sent.at(-1), "ph1 hello")
+    assert.equal(sent.at(-1), "frame 0")
     session.host("PH1:ready")
     assert.equal(session.value("touch"), "ready")
     context.touchMode(true)
@@ -984,5 +986,25 @@ test("the phone never asks an older host for touch control", async () => {
     assert.deepEqual(session.sent, ["ready"])
   } finally {
     session.context.close()
+  }
+})
+
+test("a second mic start cannot overlap or send stale audio into a new turn", async () => {
+  const session = await approved({ voice: true, micMeter: true })
+  const { context, sent } = session
+  const pcm = Buffer.alloc(960).toString("base64")
+  try {
+    assert.equal(context.startMic("11"), true)
+    assert.equal(context.startMic("12"), false)
+    assert.equal(sent.at(-1), "mic 11")
+    context.stopMic(null)
+    assert.equal(context.sendAudio(pcm, "11"), false)
+    assert.equal(context.startMic("12"), true)
+    assert.equal(context.sendAudio(pcm, "11"), false)
+    assert.equal(context.sendAudio(pcm, "12"), true)
+    session.host("muted")
+    assert.equal(context.sendAudio(pcm, "12"), false)
+  } finally {
+    context.close()
   }
 })

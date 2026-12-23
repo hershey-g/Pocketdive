@@ -1,0 +1,54 @@
+# Saved synthetic Test Mac, fresh preferences, microphone permission granted.
+# Use a panel demo host configured to approve the synthetic control request.
+appId: local.pocketdive.client
+---
+- tapOn: ".*Test Mac.*"
+- assertVisible: "Start session"
+- assertVisible: ".*Start with mic on.*"
+- tapOn: "Start session"
+- extendedWaitUntil:
+    visible: "Mic on"
+    timeout: 14000
+- tapOn: "Mic on"
+- assertVisible: "Mic off"
+- tapOn: "Viewer options"
+- waitForAnimationToEnd
+- tapOn: "Control"
+- extendedWaitUntil:
+    visible: "Click"
+    timeout: 12000
+- assertVisible: "Stop control"
+- swipe:
+    start: "45%,42%"
+    end: "65%,48%"
+    duration: 600
+- tapOn: "Click"
+- tapOn: "Scroll down"
+- tapOn: "Scroll up"
+- tapOn: "Zoom"
+- waitForAnimationToEnd
+- assertVisible: "Click"
+- tapOn: "Drag"
+- assertVisible: "Drop"
+- swipe:
+    start: "65%,48%"
+    end: "45%,42%"
+    duration: 600
+- tapOn: "Drop"
+- tapOn: "Drag"
+- tapOn: "Cancel"
+- tapOn: "Stop control"
+- assertNotVisible: "Click"
+- assertVisible: "Mic off"
+- tapOn: "Disconnect"
+- tapOn: ".*Test Mac.*"
+- tapOn: ".*Start with mic on.*"
+- tapOn: "Start session"
+- extendedWaitUntil:
+    visible: "Viewer options"
+    timeout: 14000
+- assertVisible: "Mic off"
+- assertNotVisible: "Click"
+- tapOn: "Disconnect"
+- tapOn: ".*Test Mac.*"
+- tapOn: ".*Start with mic on.*"

@@ -97,9 +97,10 @@ Check on a physical iPhone:
 | Check | Expected result |
 | --- | --- |
 | Pair | In Settings → Advanced choose Use Pairhop XR or the iPhone app, enable Sharing, then choose Pair a device. In Pairhop on the phone choose Pair a computer → Scan QR code. Check the host name and IP before saving. |
-| Connect | Tap the saved Mac. The display rotates 90° inside the portrait app. The Mac panel shows the peer and round-trip delay. |
+| Connect | Open the saved Mac, check **Start with mic on**, then tap **Start session**. Repeat with the switch off. The Mac panel shows the peer and round-trip delay. |
 | View | Single taps do nothing. Pinch up to 6×, drag to pan, double-tap to fill or reset. The Mac cursor must not move in response. |
-| Talk | Tap the crossed-out mic. Grant phone microphone access. Verify BlackHole becomes Mac input, the meter moves during speech and Skydive says Listening. Try a harmless command such as “Open Notes.” |
+| Control | Approve on the Mac. Slide to position the cursor, pinch to zoom and pan with two fingers. Verify no click until **Click**, and no drag until **Drop**. Revoke control and check that the cursor disappears. |
+| Talk | Grant phone microphone access. When starting muted, tap **Mic off** to speak. Verify BlackHole becomes Mac input, the meter moves during speech and Skydive says Listening. Try a harmless command such as “Open Notes.” |
 | Mute | Mute on the phone and check Skydive reports muted. Verify the prior physical input returns. Repeat by closing the session while live. Check manually if Skydive's button cannot be located. |
 | Shortcut | Control–Option–Space on an external iPhone keyboard toggles Talk in a session. The same shortcut on the Mac toggles Skydive on its current input. It cannot activate the phone microphone. |
 | Disconnect | X closes the session. Select another saved computer from the list. Backgrounding the app disconnects. |
