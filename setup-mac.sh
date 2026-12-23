@@ -26,5 +26,5 @@ if lsof -nP -iTCP:49721 -iTCP:49877 -sTCP:LISTEN >/dev/null 2>&1; then
   echo "A Pairhop test port is in use. Leave the running host alone and run the self-test later." >&2
   exit 1
 fi
-"$out/Pocketdive.app/Contents/MacOS/Pocketdive" --self-test
-echo "Build passed. Open Pocketdive.app in $out"
+"$out/Pairhop.app/Contents/MacOS/Pairhop" --self-test
+echo "Build passed. Open Pairhop.app in $out"

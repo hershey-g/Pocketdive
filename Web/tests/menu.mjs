@@ -31,7 +31,7 @@ const args = [
   ...(sync ? ["-sync-voice"] : []),
   ...(local ? ["-local-pair"] : []),
 ]
-const host = spawn(process.env.POCKETDIVE_TEST_HOST || "../.build/pocketdive-host", args)
+const host = spawn(process.env.POCKETDIVE_TEST_HOST || "../.build/pairhop-host", args)
 let invite = "",
   joined = false,
   checks = 0,

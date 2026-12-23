@@ -82,7 +82,7 @@ final class MenuViewer: NSObject, ObservableObject, WKNavigationDelegate {
   /// One background task for the whole pairing (connecting until the Mac approves or it fails).
   private let hold = MenuBackgroundHold(
     begin: { onExpiry in
-      let id = UIApplication.shared.beginBackgroundTask(withName: "PocketdivePairing") { onExpiry() }
+      let id = UIApplication.shared.beginBackgroundTask(withName: "PairhopPairing") { onExpiry() }
       #if DEBUG
         if id != .invalid, UIApplication.shared.applicationState == .background {
           menuTrace("pairing task begun in background, remaining \(UIApplication.shared.backgroundTimeRemaining)s")

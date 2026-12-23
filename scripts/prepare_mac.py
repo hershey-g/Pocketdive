@@ -49,8 +49,8 @@ def check_signature(details, signer):
 
 def verify(app, project, signer):
     contents = app / "Contents"
-    helper = contents / "Helpers/pocketdive-host"
-    run("bash", project / "Mac/verify-target.sh", contents / "MacOS/Pocketdive", helper)
+    helper = contents / "Helpers/pairhop-host"
+    run("bash", project / "Mac/verify-target.sh", contents / "MacOS/Pairhop", helper)
     for binary in (app, helper):
         run("codesign", "--verify", "--strict", "--deep", binary)
         if signer:
@@ -60,7 +60,7 @@ def verify(app, project, signer):
                 text=True,
             )
             check_signature(details, signer)
-    for src, dest in [("LICENSE", "PocketdiveLicense.txt"), ("ThirdParty.txt", "ThirdParty.txt")]:
+    for src, dest in [("LICENSE", "PairhopLicense.txt"), ("ThirdParty.txt", "ThirdParty.txt")]:
         run("cmp", project / src, contents / "Resources" / dest)
     run("cmp", project / "Mac/Info.plist", contents / "Info.plist")
     if any(app.rglob("*.pkg")):
@@ -100,7 +100,7 @@ def stage_signed_web(destination, files, modes, archive):
     # Keep existing /source links working when the Mac download goes live.
     source.stage_web(destination, files, modes)
     web = destination / "Web"
-    if (web / "public/source/Pocketdive-source.zip").read_bytes() != archive.read_bytes():
+    if (web / "public/source/Pairhop-source.zip").read_bytes() != archive.read_bytes():
         raise ValueError("Public source differs from the source used to build the Mac app")
     return web / "downloads"
 
@@ -113,11 +113,11 @@ def prepare(work, output, signed):
     version = plistlib.loads(files["Mac/Info.plist"])["CFBundleShortVersionString"]
     if not re.fullmatch(r"\d+\.\d+\.\d+", version):
         raise ValueError("Invalid Mac version")
-    prefix = "Pocketdive-" + version
+    prefix = "Pairhop-" + version
     archive = work / (prefix + "-source.zip")
     source.write_zip(archive, files, modes)
     run("unzip", "-q", archive, "-d", work)
-    project = work / "Pocketdive"
+    project = work / "Pairhop"
     # Build only what is in the corresponding source ZIP. Force local rehearsal
     # to stay ad hoc even if the caller normally signs development builds.
     subprocess.run(
@@ -126,9 +126,9 @@ def prepare(work, output, signed):
         check=True,
         env={**os.environ, "POCKETDIVE_SIGNER": signer or "-"},
     )
-    (initial,) = (project / "dist").glob("release.*/Pocketdive-Mac.zip")
+    (initial,) = (project / "dist").glob("release.*/Pairhop-Mac.zip")
     run("ditto", "-x", "-k", initial, work / "unpacked")
-    app = work / "unpacked/Pocketdive.app"
+    app = work / "unpacked/Pairhop.app"
     verify(app, project, signer)
     if signed:
         notarize(initial, app, profile)
@@ -144,7 +144,7 @@ def prepare(work, output, signed):
     # and run the final checks on a fresh extraction of the exact download.
     run("ditto", "-c", "-k", "--keepParent", app, package)
     run("ditto", "-x", "-k", package, work / "verify")
-    restored = work / "verify/Pocketdive.app"
+    restored = work / "verify/Pairhop.app"
     verify(restored, project, signer)
     if signed:
         assess(restored)

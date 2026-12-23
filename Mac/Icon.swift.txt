@@ -46,7 +46,7 @@ for size in [16,32,128,256,512] {
         NSBezierPath(roundedRect:NSRect(x:478,y:205,width:68,height:12),xRadius:6,yRadius:6).fill()
         NSGraphicsContext.restoreGraphicsState()
         let suffix=scale==2 ? "@2x":""
-        let name = ios ? "Pocketdive.png" : "icon_\(size)x\(size)\(suffix).png"
+        let name = ios ? "Pairhop.png" : "icon_\(size)x\(size)\(suffix).png"
         let file = URL(fileURLWithPath:dir).appendingPathComponent(name)
         let image = CGImageDestinationCreateWithURL(file as CFURL, "public.png" as CFString, 1, nil)!
         CGImageDestinationAddImage(image, ctx.makeImage()!, nil)

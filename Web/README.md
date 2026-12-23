@@ -19,7 +19,7 @@ Run the following from this folder. Install Playwright’s Chromium and WebKit b
 ```sh
 npm run build
 mkdir -p ../.build
-(cd ../Host && go build -trimpath -o ../.build/pocketdive-host .)
+(cd ../Host && go build -trimpath -o ../.build/pairhop-host .)
 npm run test:menu
 VOICE_STRESS=1 npm run test:menu
 WEBKIT=1 VOICE_STRESS=1 npm run test:menu
@@ -70,7 +70,7 @@ Run `npm run test:download` after installing the Playwright browsers. The test b
 
 The production build includes [Pairhop’s license](public/license.txt) and [third-party notices](public/third-party.txt). Regenerate both from the repository root with `python3 scripts/notices.py` after installing locked dependencies.
 
-The **GitHub** link opens the [Pairhop branch](https://github.com/hershey-g/Pocketdive/tree/rename/pairhop) in a separate tab. The **Source code** link downloads the rename/pairhop branch from GitHub, or the matching source ZIP on a site staged with a Mac download. To update such a site, [stage the web app and source together](../RELEASING.md#stage-a-website-with-public-source). The staging command creates `public/source` outside Git. Do not deploy an ordinary checkout over the source download.
+The **GitHub** link opens the [Pairhop branch](https://github.com/hershey-g/pairhop/tree/rename/pairhop) in a separate tab. The **Source code** link downloads the rename/pairhop branch from GitHub, or the matching source ZIP on a site staged with a Mac download. To update such a site, [stage the web app and source together](../RELEASING.md#stage-a-website-with-public-source). The staging command creates `public/source` outside Git. Do not deploy an ordinary checkout over the source download.
 
 The **Download for Mac** button appears only in a signed staging tree with `Web/downloads`, two matching ZIPs and checksums. Keep that directory outside the Git checkout. The Vite build verifies that the files match the checksum list. It does not verify Apple signatures. Use only the output of the signed packaging command.
 
@@ -81,7 +81,7 @@ The Vercel project root must be **Web**. Deploy only this directory. Exclude nat
 STUN runs by default. The menu app on an enrolled Mac can use Cloudflare TURN when WebRTC cannot connect directly. The optional desktop website and unenrolled installations use direct connections. The optional native iPhone app has its own private network requirements.
 
 1. Create a dedicated [Cloudflare TURN key](https://developers.cloudflare.com/realtime/turn/generate-credentials/). Save the ID and API token in Vercel as sensitive server-side production variables `TURN_KEY_ID` and `TURN_KEY_API_TOKEN`. Never ship them in a client, bundle or QR.
-2. On the Mac to enroll, run `/Applications/Pocketdive.app/Contents/MacOS/Pocketdive --turn-id` as the person who uses Pairhop. This creates a random installation secret in that user’s local application preferences if needed. It prints only the SHA-256 hash of the lowercase hex string. Keep installation details private.
+2. On the Mac to enroll, run `/Applications/Pairhop.app/Contents/MacOS/Pairhop --turn-id` as the person who uses Pairhop. This creates a random installation secret in that user’s local application preferences if needed. It prints only the SHA-256 hash of the lowercase hex string. Keep installation details private.
 3. Add the hash to the sensitive production variable `TURN_HOST_HASHES`. Preserve the existing comma-separated list. Temporary entries can use `hash:unixExpirySeconds`. Redeploy the Web project and reopen the Mac app. To revoke future issuance, remove that entry and redeploy. Already issued credentials can last up to two hours.
 4. Scan the menu QR and keep the same browser tab open while switching networks. Check that the screen reappears in the same tab. Use the test harness below to verify the network route. Reconnection on Mac 0.5 continues while the session remains open. Each new connection can request fresh temporary credentials. After recovery verify the mic and camera are off, then test both again.
 
@@ -99,4 +99,4 @@ Review [Cloudflare usage and pricing](https://developers.cloudflare.com/realtime
 
 Mac 0.5.1 generates `https://pocketdive.ai/` links and trusts only that exact origin for the browser voice bridge. The website builds its QR on the current origin. Vercel redirects www to the apex. The two previous production aliases move new visits to the apex before creating a room. Keep their pairing APIs live for existing installations. A server redirect on those aliases could carry a private fragment to another site and break recovery. Upgrade the Mac app to use the new site’s voice bridge.
 
-For a domain change update Host/webvoice.go, Mac/PocketdiveMac.swift, Web/src/App.tsx, the canonical link and their tests together. Development localhost is permitted only with the synthetic host. Test the QR on the canonical site, www, and the previous aliases with POCKET_URL. Verify a previous menu build can still pair and reconnect on its original site. See [the architecture comparison](../ARCHITECTURE.md).
+For a domain change update Host/webvoice.go, Mac/PairhopMac.swift, Web/src/App.tsx, the canonical link and their tests together. Development localhost is permitted only with the synthetic host. Test the QR on the canonical site, www, and the previous aliases with POCKET_URL. Verify a previous menu build can still pair and reconnect on its original site. See [the architecture comparison](../ARCHITECTURE.md).

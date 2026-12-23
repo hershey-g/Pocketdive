@@ -233,7 +233,7 @@ struct MicIO {
 @MainActor extension Model {
   static let waitingNotice = "Waiting for Skydive to mute before switching back to the Mac mic."
   static let launchWatch = ReleaseWatch()
-  static let restoreFailedNotice = "Couldn’t switch back to the Mac mic yet. Pocketdive will retry."
+  static let restoreFailedNotice = "Couldn’t switch back to the Mac mic yet. Pairhop will retry."
 
   /// Stops any pending hand back. Phone voice coming back on, or quit.
   func cancelRelease() {

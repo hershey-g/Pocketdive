@@ -49,7 +49,7 @@ export default {
     const action = parsed.body.action
     const limit = Object.hasOwn(roomLimit, action) ? roomLimit[action as keyof typeof roomLimit] : null
     const over = limit ? { [limit]: count(limit, ip, 1) > LIMITS[limit] } : {}
-    const room: RoomRequest = { body: parsed.body, host: req.headers.get("x-pocketdive-host"), over }
+    const room: RoomRequest = { body: parsed.body, host: req.headers.get("x-pairhop-host"), over }
     let res: Response
     try {
       // One Durable Object per pairing id: every request for a room is serialized

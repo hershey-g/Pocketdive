@@ -8,7 +8,7 @@ let ocean = Color(red: 0.32, green: 0.68, blue: 1)
 let ink = Color(red: 0.05, green: 0.098, blue: 0.17)
 let panel = Color.white.opacity(0.065)
 let args = CommandLine.arguments
-@main struct Pocketdive: App {
+@main struct Pairhop: App {
   var body: some Scene { WindowGroup { Home().preferredColorScheme(.dark) } }
 }
 // Use the installed icon so the home screen always matches the launcher.

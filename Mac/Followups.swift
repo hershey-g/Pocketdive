@@ -104,10 +104,10 @@ func currentDisplayIDs() -> [UInt32] {
 @MainActor func sealForgetWithHelper(_ trust: String) async -> Bool {
   let p = Process()
   let control = Pipe()
-  p.executableURL = Bundle.main.bundleURL.appendingPathComponent("Contents/Helpers/pocketdive-host")
+  p.executableURL = Bundle.main.bundleURL.appendingPathComponent("Contents/Helpers/pairhop-host")
   p.arguments = ["-forget"]
   var environment = ProcessInfo.processInfo.environment
-  environment["POCKETDIVE_SITE"] = pocketdiveSite.absoluteString
+  environment["POCKETDIVE_SITE"] = pairhopSite.absoluteString
   environment["POCKETDIVE_TURN_ACCESS"] = nil
   p.environment = environment
   p.standardInput = control

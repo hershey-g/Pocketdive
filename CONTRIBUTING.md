@@ -2,9 +2,9 @@
 
 [How it works](ARCHITECTURE.md) · [Privacy](PRIVACY.md) · [Report a vulnerability privately](SECURITY.md)
 
-[Fork Pairhop](https://github.com/hershey-g/Pocketdive/fork), clone your fork and branch from `main`. Open a [pull request](https://github.com/hershey-g/Pocketdive/compare) against `hershey-g/Pocketdive:main` when you’re ready. You can also [try the source ZIP](HANDOFF.md#1-get-a-working-tree) without a GitHub account.
+[Fork Pairhop](https://github.com/hershey-g/pairhop/fork), clone your fork and branch from `main`. Open a [pull request](https://github.com/hershey-g/pairhop/compare) against `hershey-g/pairhop:main` when you’re ready. You can also [try the source ZIP](HANDOFF.md#1-get-a-working-tree) without a GitHub account.
 
-For bugs or feature requests, [open an issue](https://github.com/hershey-g/Pocketdive/issues/new/choose) with a synthetic example. For security concerns, [report privately](SECURITY.md).
+For bugs or feature requests, [open an issue](https://github.com/hershey-g/pairhop/issues/new/choose) with a synthetic example. For security concerns, [report privately](SECURITY.md).
 
 Pick a small change. Explain the problem, what you changed and how you verified it. For a design that changes device access, describe when the user grants and revokes it before writing code.
 
@@ -28,7 +28,7 @@ Use an Apple silicon Mac with macOS 14 or later, the Command Line Tools, Go 1.26
 ```sh
 mkdir -p .build
 (cd Host && go mod download && go mod verify && go test -race ./... && go vet ./...)
-(cd Host && go build -trimpath -o ../.build/pocketdive-host .)
+(cd Host && go build -trimpath -o ../.build/pairhop-host .)
 xcrun swiftc -typecheck -target arm64-apple-macos14 Mac/*.swift
 (cd Web && npx --no-install playwright install chromium webkit)
 (cd Web && node tests/isolation.mjs && REJECT=wrong npm run test:menu)

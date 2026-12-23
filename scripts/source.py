@@ -30,6 +30,8 @@ PRIVATE_NAMES = {
     "playwright-report",
     "xcuserdata",
     "__pycache__",
+    "pairhophost-mac",
+    "pairhop-host",
     "pocketdivehost-mac",
     "pocketdive-host",
 }
@@ -62,7 +64,7 @@ PRIVATE_SUFFIXES = (
     ".zip",
 )
 
-# Cover Pocketdive-specific values alongside the general secret scan. Never
+# Cover Pairhop-specific values alongside the general secret scan. Never
 # echo the matching bytes or the filename, which could itself be an invite.
 SENSITIVE = {
     "pairing link": rb"(?:#|%23)(?:pocket|join)(?:=|%3d)[a-z0-9_-]{40,}",
@@ -144,7 +146,7 @@ def write_zip(path, files, modes):
     # A fixed timestamp and no commit comment keep identities out of the ZIP.
     with zipfile.ZipFile(path, "x") as archive:
         for name, data in sorted(files.items()):
-            info = zipfile.ZipInfo("Pocketdive/" + name)
+            info = zipfile.ZipInfo("Pairhop/" + name)
             info.create_system = 3
             info.external_attr = modes[name] << 16
             archive.writestr(info, data, compress_type=zipfile.ZIP_DEFLATED)
@@ -161,7 +163,7 @@ def stage_web(path, files, modes):
             target.chmod(modes[name] & 0o777)
     public = path / "Web/public/source"
     public.mkdir()
-    archive = public / "Pocketdive-source.zip"
+    archive = public / "Pairhop-source.zip"
     write_zip(archive, files, modes)
     digest = hashlib.sha256(archive.read_bytes()).hexdigest()
     (public / "SHA256SUMS.txt").write_text(f"{digest}  {archive.name}\n", encoding="ascii")

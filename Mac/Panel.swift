@@ -408,7 +408,7 @@ struct Panel: View {
     if !m.browser && !m.connected && !m.running {
       Divider()
       Text("Other ways to connect").font(.headline)
-      Button("Pair from a browser on this Mac") { m.openPocketdive() }
+      Button("Pair from a browser on this Mac") { m.openPairhop() }
       if !m.poppedOut {
         Button("Use Pairhop XR or the iPhone app", action: openPairXR)
         if privatePairingBlocked { detail(pairXRBlockedMessage) }
