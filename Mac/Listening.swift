@@ -94,6 +94,8 @@ import Carbon
       guard !stopping else { return }
       if watch.active || pendingCheck != nil { quiet = true }
     }
+    // An explicit phone restart can overlap the previous Mute acknowledgement.
+    let restarting = remote && stopping
     work?.cancel()
     stopping = false
     listening = false
@@ -108,7 +110,7 @@ import Carbon
       if remote {
         // Observe an existing connection before waiting, so a mute while the
         // route settles cannot turn into a new Start request.
-        if let state = control()?.0 { requested = state != .start }
+        if !restarting, let state = control()?.0 { requested = state != .start }
         // CoreAudio can report the new default before clients finish switching.
         // Wait for five consecutive samples (500 ms), restarting on route churn.
         var selected = 0
@@ -136,11 +138,16 @@ import Carbon
           e?.post(tap: .cghidEventTap)
         }
       }
+      var pressedStart = false
       var stable = 0
       for _ in 0..<40 {
         guard !Task.isCancelled else { return }
         let current = control()
         if remote && !cableCurrent() {
+          // Cancel only a start we just initiated, never an existing local session.
+          if pressedStart, let (state, button) = current, state != .start {
+            _ = press(button)
+          }
           trace?("mic startup route changed")
           report?("Mac input changed. Check the microphone before starting again.")
           return
@@ -148,6 +155,7 @@ import Carbon
         if let (state, b) = current, state == .start, !requested {
           requested = press(b)
           if !requested { break }
+          pressedStart = true
           if remote { trace?("mic startup requested") }
         }
         if let state = current?.0, state != .start {
