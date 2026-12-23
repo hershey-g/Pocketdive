@@ -912,7 +912,7 @@ private final class PrivateAudioTurn: @unchecked Sendable {
     } catch {
       mute()
       alert = requireBluetooth
-        ? "Select the glasses as your Bluetooth input before unmuting."
+        ? "Select the glasses as your Bluetooth input before turning the mic on."
         : "Microphone unavailable."
     }
   }
@@ -931,7 +931,7 @@ private final class PrivateAudioTurn: @unchecked Sendable {
   func routeChanged() {
     guard speaking, AVAudioSession.sharedInstance().currentRoute.inputs.first?.uid != inputUID else { return }
     mute()
-    alert = "Microphone changed. Unmute to use the current input."
+    alert = "Microphone changed. Turn the mic back on to use the current input."
   }
   func mute() {
     micPermission.cancel()

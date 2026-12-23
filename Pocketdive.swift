@@ -11,26 +11,47 @@ let args = CommandLine.arguments
 @main struct Pocketdive: App {
   var body: some Scene { WindowGroup { Home().preferredColorScheme(.dark) } }
 }
-private let sky = Bundle.main.path(forResource: "sky", ofType: "webp")
-  .flatMap { UIImage(contentsOfFile: $0) }
+// Use the installed icon so the home screen always matches the launcher.
+private struct PairhopIcon: View {
+  private static let icon: UIImage? = {
+    let icons = Bundle.main.object(forInfoDictionaryKey: "CFBundleIcons") as? [String: Any]
+    let primary = icons?["CFBundlePrimaryIcon"] as? [String: Any]
+    let files = primary?["CFBundleIconFiles"] as? [String]
+    return files?.last.flatMap { UIImage(named: $0) }
+  }()
 
-struct PocketdiveSky: View {
   var body: some View {
-    GeometryReader { proxy in
-      if let sky {
-        Image(uiImage: sky).resizable().scaledToFill()
-          .frame(width: proxy.size.width, height: proxy.size.height).clipped()
+    Group {
+      if let icon = Self.icon {
+        Image(uiImage: icon).resizable()
       } else {
-        LinearGradient(colors: [.blue, .indigo], startPoint: .top, endPoint: .bottom)
+        Image(systemName: "display").resizable()
       }
-    }
+    }.scaledToFit().accessibilityHidden(true)
   }
 }
+
+struct MicLabel: View {
+  let on: Bool
+  var bluetoothOnly = false
+  var unavailable: String? = nil
+
+  var body: some View {
+    let state = on ? "Mic on" : "Mic off"
+    Label(state, systemImage: on ? "mic.fill" : "mic.slash.fill")
+      .lineLimit(1)
+      .accessibilityLabel(state)
+      .accessibilityHint(unavailable ?? (on ? "Turns the mic off" :
+        bluetoothOnly ? "Turns the Bluetooth mic on" : "Turns the mic on"))
+  }
+}
+
 struct Monitor: View {
   let i: Int
   var body: some View {
     VStack(spacing: 0) {
-      PocketdiveSky().frame(width: 82, height: 51).clipShape(.rect(cornerRadius: 4))
+      PairhopIcon().frame(width: 82, height: 51)
+        .background(Color(red: 18/255, green: 194/255, blue: 176/255)).clipShape(.rect(cornerRadius: 4))
         .padding(3).background(.black, in: .rect(cornerRadius: 6)).overlay(
           RoundedRectangle(cornerRadius: 6).stroke(.gray))
       if i != 0 { Rectangle().fill(.gray).frame(width: 11, height: 7) }
@@ -432,14 +453,13 @@ struct Home: View {
   }
   var devices: some View {
     VStack(alignment: .leading, spacing: 0) {
-      ZStack(alignment: .leading) {
-        PocketdiveSky()
-        LinearGradient(colors: [ink.opacity(0.55), .clear], startPoint: .leading, endPoint: .trailing)
-        VStack(alignment: .leading, spacing: 5) {
+      HStack(spacing: 14) {
+        PairhopIcon().frame(width: 60, height: 60).clipShape(.rect(cornerRadius: 14))
+        VStack(alignment: .leading, spacing: 4) {
           Text("Pairhop").font(.system(size: 27, weight: .bold, design: .rounded))
-          Text("Skydive in your pocket.").font(.footnote.weight(.medium))
-        }.foregroundStyle(.white).padding(18)
-      }.aspectRatio(2, contentMode: .fit).clipShape(.rect(cornerRadius: 22))
+          Text("Pair once. Hop anywhere.").font(.footnote.weight(.medium)).foregroundStyle(.secondary)
+        }
+      }
       HStack {
         Text("Computers").font(.title.bold()).tracking(-1)
         Spacer()
@@ -608,8 +628,7 @@ struct Home: View {
         Button {
           Task { await link.toggle() }
         } label: {
-          Label(link.speaking ? "Mute" : lens.active ? "Use Bluetooth mic" : "Unmute",
-                systemImage: link.speaking ? "mic.fill" : "mic.slash.fill")
+          MicLabel(on: link.speaking, bluetoothOnly: lens.active)
             .foregroundStyle(link.speaking ? .mint : .white)
         }
         .keyboardShortcut(.space, modifiers: [.control, .option])
@@ -626,7 +645,7 @@ struct Home: View {
             Button("Disconnect glasses") { stopLens() }
           }
           if !lens.active && !link.speaking && link.image != nil {
-            Button("Unmute Bluetooth mic") {
+            Button("Turn on Bluetooth mic") {
               Task { await link.toggle(bluetoothOnly: true) }
             }
           }

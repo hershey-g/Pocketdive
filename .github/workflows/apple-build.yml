@@ -76,7 +76,8 @@ jobs:
             -destination 'generic/platform=iOS' -derivedDataPath "$RUNNER_TEMP/iphone" \
             CODE_SIGNING_ALLOWED=NO build
           app="$RUNNER_TEMP/iphone/Build/Products/Debug-iphoneos/Pocketdive.app"
-          test -f "$app/sky.webp"
+          icon=$(plutil -extract CFBundleIcons.CFBundlePrimaryIcon.CFBundleIconFiles.0 raw "$app/Info.plist")
+          test -s "$app/${icon}@2x.png"
           cmp LICENSE "$app/LICENSE"
       - name: Test the Meta lens on a simulator
         run: bash Tests/MetaLensSmoke/run.sh

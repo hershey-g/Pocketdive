@@ -1289,16 +1289,17 @@ struct MenuScreen: View {
     }.padding(.horizontal, 14).padding(.top, 10).padding(.bottom, 12)
   }
 
+  private var micLabel: some View {
+    MicLabel(on: viewer.talking, unavailable: viewer.capabilities.voice ? nil : "Voice isn’t set up on your Mac")
+  }
+
   private var micBar: some View {
     let on = viewer.talking
     let enabled = viewer.capabilities.voice && viewer.talk != .stopping
     return Button {
       Task { await viewer.toggleTalk() }
     } label: {
-      HStack(spacing: 8) {
-        Image(systemName: on ? "mic.fill" : "mic.slash.fill")
-        Text(on ? "Mute" : "Unmute")
-      }
+      micLabel
       .font(.system(size: 18, weight: .semibold))
       .foregroundStyle(on ? Color.black : Color.white)
       .frame(maxWidth: .infinity).frame(height: 56)
@@ -1308,8 +1309,6 @@ struct MenuScreen: View {
         .opacity(on ? 1 : 0).animation(.easeOut(duration: 0.12), value: viewer.level))
     }
     .disabled(!enabled).opacity(enabled ? 1 : 0.4)
-    .accessibilityLabel(on ? "Mute" : "Unmute")
-    .accessibilityHint(viewer.capabilities.voice ? "" : "Voice isn’t set up on your Mac")
     .keyboardShortcut(.space, modifiers: [.control, .option])
   }
 
@@ -1419,18 +1418,17 @@ struct MenuScreen: View {
     return Button {
       Task { await viewer.toggleTalk() }
     } label: {
-      Image(systemName: on ? "mic.fill" : "mic.slash.fill")
-        .font(.system(size: 22, weight: .semibold))
+      micLabel
+        .font(.system(size: 16, weight: .semibold))
         .foregroundStyle(on ? Color.black : Color.white)
-        .frame(width: 56, height: 56)
-        .background(on ? Color.mint : Color.black.opacity(0.72), in: Circle())
-        .overlay(Circle().stroke(on ? Color.mint : .white.opacity(0.42)))
-        .overlay(Circle().stroke(Color.mint.opacity(0.55), lineWidth: 3)
-          .scaleEffect(1 + 0.35 * viewer.level).opacity(on ? 1 : 0)
+        .frame(width: 118, height: 56)
+        .background(on ? Color.mint : Color.black.opacity(0.72), in: Capsule())
+        .overlay(Capsule().stroke(on ? Color.mint : .white.opacity(0.42)))
+        .overlay(Capsule().stroke(Color.mint.opacity(0.55), lineWidth: 2 + 6 * viewer.level)
+          .opacity(on ? 1 : 0)
           .animation(.easeOut(duration: 0.12), value: viewer.level))
     }
     .disabled(!enabled).opacity(enabled ? 1 : 0.4)
-    .accessibilityLabel(on ? "Mute" : "Unmute")
     .keyboardShortcut(.space, modifiers: [.control, .option])
   }
 
@@ -1461,7 +1459,7 @@ struct MenuScreen: View {
   private var helpText: some View {
     VStack(alignment: .leading, spacing: 14) {
       step("1", "Pick a screen.", "Tap Screen 1 or 2 to switch. Pinch to zoom or drag to look around. Your touches stay on your phone.")
-      step("2", "Tap Unmute to talk.", "Wait for Skydive to say Listening. Tap Mute when you’re done.")
+      step("2", "Turn the mic on to talk.", "Wait for Skydive to say Listening. Turn the mic off when you’re done.")
       step("3", "Share your camera.", "A floating window appears on your Mac so Skydive can see what you see. Tap Camera again to close it.")
       step("4", "Fullscreen for reading.", "The expand button turns the screen sideways to fill your phone. Tap the shrink button to come back.")
       Text("Keep your Mac awake and unlocked. If you switch apps or lose service, come back here to reconnect. " + MenuTrust.helpEndNote(canReconnect: viewer.canReconnect))
