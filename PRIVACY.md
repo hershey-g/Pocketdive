@@ -30,7 +30,7 @@ The private iPhone viewer receives the Mac screen over a direct connection on th
 
 **Show on glasses** and **Refresh snapshot** send a single image of the visible area on one display. Pairhop keeps the images in memory. A snapshot clears after 15 seconds, when the display changes, when Pairhop leaves the foreground, or when either connection ends.
 
-**Use Bluetooth mic** and **Unmute Bluetooth mic** send speech through the iPhone to the Mac after iOS confirms a Bluetooth hands-free microphone. The iPhone shows the active input. Pairhop stops sending audio if that route changes and requires another unmute.
+With glasses connected to Pairhop, turning the mic on requires a Bluetooth hands-free microphone. You can also choose **Turn on Bluetooth mic** in **Viewer options**. Speech goes through the iPhone to the Mac only after iOS confirms the input. The iPhone shows the active input. Pairhop stops sending audio if that route changes and waits for you to turn the mic back on.
 
 ## End access
 

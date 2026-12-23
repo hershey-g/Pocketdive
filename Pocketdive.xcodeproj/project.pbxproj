@@ -16,7 +16,6 @@
 		E4159AD144AC2BC522160005 /* MenuCamera.swift in Sources */ = {isa = PBXBuildFile; fileRef = E4159AD144AC2BC521160005 /* MenuCamera.swift */; };
 		E4159AD144AC2BC522160001 /* MenuInvite.swift in Sources */ = {isa = PBXBuildFile; fileRef = E4159AD144AC2BC521160001 /* MenuInvite.swift */; };
 		C527C88296704EE490DB0203 /* LICENSE in Resources */ = {isa = PBXBuildFile; fileRef = 242C86A3E68B40AD92D8E153 /* LICENSE */; };
-		C527C88296704EE490DB0202 /* Web/public/sky.webp in Resources */ = {isa = PBXBuildFile; fileRef = 242C86A3E68B40AD92D8E152 /* Web/public/sky.webp */; };
 		C527C88296704EE490DB0201 /* Assets.xcassets in Resources */ = {isa = PBXBuildFile; fileRef = 242C86A3E68B40AD92D8E151 /* Assets.xcassets */; };
 		5FA2EF8695366855F40CB30A /* Link.swift in Sources */ = {isa = PBXBuildFile; fileRef = D3A4BDA28A58EEBE0847897B /* Link.swift */; };
 		9F93105095D102B1211358FE /* Foundation.framework in Frameworks */ = {isa = PBXBuildFile; fileRef = 8966292989CAE0A7F2FB79E8 /* Foundation.framework */; };
@@ -32,7 +31,6 @@
 		E4159AD144AC2BC521160005 /* MenuCamera.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = MenuCamera.swift; sourceTree = "<group>"; };
 		E4159AD144AC2BC521160001 /* MenuInvite.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = MenuInvite.swift; sourceTree = "<group>"; };
 		242C86A3E68B40AD92D8E153 /* LICENSE */ = {isa = PBXFileReference; lastKnownFileType = text; path = LICENSE; sourceTree = "<group>"; };
-		242C86A3E68B40AD92D8E152 /* Web/public/sky.webp */ = {isa = PBXFileReference; lastKnownFileType = file; path = "Web/public/sky.webp"; sourceTree = "<group>"; };
 		242C86A3E68B40AD92D8E151 /* Assets.xcassets */ = {isa = PBXFileReference; lastKnownFileType = folder.assetcatalog; path = "Assets.xcassets"; sourceTree = "<group>"; };
 		5841FCACEAA054B00C77AC89 /* Pocketdive.swift */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = sourcecode.swift; path = Pocketdive.swift; sourceTree = "<group>"; };
 		8966292989CAE0A7F2FB79E8 /* Foundation.framework */ = {isa = PBXFileReference; lastKnownFileType = wrapper.framework; name = Foundation.framework; path = System/Library/Frameworks/Foundation.framework; sourceTree = SDKROOT; };
@@ -70,7 +68,6 @@
 				E4159AD144AC2BC521160006 /* MetaLens.swift */,
 				90446EA4A802E013A09A30C5 /* Info.plist */,
 				E4159AD144AC2BC521160007 /* Pocketdive.entitlements */,
-				242C86A3E68B40AD92D8E152 /* Web/public/sky.webp */,
 				242C86A3E68B40AD92D8E153 /* LICENSE */,
 				242C86A3E68B40AD92D8E151 /* Assets.xcassets */,
 			);
@@ -161,7 +158,6 @@
 			isa = PBXResourcesBuildPhase;
 			buildActionMask = 2147483647;
 			files = (
-				C527C88296704EE490DB0202 /* Web/public/sky.webp in Resources */,
 				C527C88296704EE490DB0203 /* LICENSE in Resources */,
 				E4159AD144AC2BC522160004 /* MenuTransport.html in Resources */,
 				C527C88296704EE490DB0201 /* Assets.xcassets in Resources */,
