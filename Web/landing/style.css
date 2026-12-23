@@ -217,3 +217,5 @@ p { margin: 0; }
 .doc ul { padding-left: 20px; }
 .doc li { margin-bottom: 10px; }
 .doc strong { color: var(--ink); }
+.xlink{display:inline-flex;align-items:center;gap:.4em;font-weight:700}
+.xlink .xi{width:1em;height:1em}

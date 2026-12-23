@@ -1,8 +1,10 @@
 # Pairhop
 
-**Pair once. Hop anywhere.** Pairhop by Hershey G links your iPhone and your Mac with one QR scan. See your Mac's screens, show your phone camera and talk to Skydive from your phone. Free and open source.
+**Pair once. Hop anywhere.** Pairhop by [Hershey G](https://hersheyg.com) links your iPhone and your Mac with one QR scan. See your Mac's screens, show your phone camera and talk to Skydive from your phone. Free and open source.
 
-Website: [pairhop.app](https://pairhop.app/) · Source: [GitHub](https://github.com/hershey-g/pairhop) · [ZIP](https://github.com/hershey-g/pairhop/archive/refs/heads/site/pairhop-landing.zip)
+Follow [@hershgo on X](https://x.com/hershgo) for updates.
+
+Website: [pairhop.app](https://pairhop.app/) · Source: [GitHub](https://github.com/hershey-g/pairhop) · [ZIP](https://github.com/hershey-g/pairhop/archive/refs/heads/pairhop.zip)
 
 Pairhop is a fork of [Pocketdive](https://github.com/Samraaj/Pocketdive) by [Samraaj Bath](https://x.com/samraaj), licensed GPL-3.0-only. Skydive is a product of OpenAI. Pairhop is an independent project and is not affiliated with or endorsed by OpenAI.
 
@@ -36,7 +38,7 @@ No Skydive? You can still see your screens and share your camera. Only voice nee
 You need an Apple silicon Mac with macOS 14 or later, Apple's Command Line Tools and Go 1.26.12 or newer. From Terminal, clone the project and build it. If you already extracted the source ZIP, open its folder and run just the last command.
 
 ```sh
-git clone -b site/pairhop-landing https://github.com/hershey-g/pairhop.git
+git clone https://github.com/hershey-g/pairhop.git
 cd pairhop
 bash setup-mac.sh
 ```
@@ -49,19 +51,17 @@ After the self-test passes, move **Pocketdive.app** from the printed output fold
 
 ## Connect
 
-Click Pairhop in the Mac menu bar. Scan the QR with your iPhone camera. The link opens your Mac’s pairing site. Check the address before connecting. **Enter the six digits shown on your own phone into the menu**, then click **Connect my phone**. Never use digits someone sent you. A wrong answer, dismissing the menu or waiting a minute cancels the attempt. Older Mac builds through 0.4.4 lack this check. Update before sharing.
+Click Pairhop in the Mac menu bar. Open Pairhop on your iPhone, tap **Pair a computer** and scan the QR on your Mac. Check that the six digits on both screens match, then approve on your Mac. Never approve digits someone sent you. Pair in private, and decline any prompt you didn't expect. [See how pairing and recovery work](PRIVACY.md).
 
-Approving gives that phone access to every connected display and, when enabled, voice commands to Skydive. Pair in private. If an unexpected prompt appears, decline it. [See how pairing and recovery work](PRIVACY.md).
+Approving gives that iPhone access to every shared display and, when enabled, voice to Skydive. Your iPhone remembers the Mac, so next time just tap it on the home screen.
 
-The main display opens automatically. Tap a screen to switch displays. Turn your phone sideways for a wider view with controls on the right. Pinch to zoom, drag to pan or double-tap to fill. For a newly attached display, reconnect. Keep your Mac awake and unlocked.
+The main display opens first. Tap a screen tab to switch displays. Pinch to zoom, drag to pan, or use the expand button for a sideways, full-screen view. Keep your Mac awake and unlocked.
 
-- **Unmute** lets you talk. Allow the phone microphone and wait for Skydive to say Listening. Other Mac apps using the default microphone may hear your voice too.
-- **Mute** immediately cuts phone audio. With mic sync on, Pairhop also asks Skydive to mute. **Stop listening** lets you stop both or retry while the phone is muted. Look for **Skydive mic off**. Your screens and camera stay connected.
-- If the phone says **Check Skydive**, retry **Stop listening**. If it still cannot confirm, check Skydive’s mic on your Mac. Pairhop waits for confirmation before restoring the previous Mac input.
-- **Camera** opens a floating preview on the Mac. Keep it visible to Skydive. Tap again to hide it.
-- **Close** on the phone or **End session** on the Mac stops sharing. Check that Skydive is muted and your original Mac microphone is restored.
+- **Mic on** lets you talk to Skydive. Allow the iPhone microphone and wait for Skydive to say it's listening. **Mic off** cuts your audio right away and asks Skydive to stop listening.
+- **Camera** shows your iPhone camera in a floating preview on the Mac, so Skydive can see it. Tap again to hide it.
+- **End** on the iPhone or **End session** on the Mac stops sharing.
 
-Browser viewers do not send clicks or keystrokes. There is no Mac audio return. If a direct connection fails, [enrolled beta Macs](Web/README.md#cloudflare-turn) can use Cloudflare TURN.
+If a direct connection fails, [enrolled beta Macs](Web/README.md#cloudflare-turn) can use Cloudflare TURN.
 
 ## Use Meta glasses with the iPhone app
 
@@ -101,11 +101,11 @@ Pairhop shows a **Viewing via XREAL glasses** badge on the Mac while an XREAL Au
 
 Skydive needs screen access to read the badge. If the badge is out of view or screen access is unavailable, the current device may be unknown.
 
-## Leave home with an active session
+## Leave home with a paired Mac
 
-Pair before leaving. With Mac 0.5, an approved session has no fixed time limit. Leave the Mac awake, unlocked and physically secure. Keep the same phone tab. If you switch apps, lock your phone or lose service, return to that tab. Pairhop reconnects automatically and returns to the selected display when available. You can refresh the phone page if your browser allows tab storage. Turn the mic or camera back on when you’re ready.
+Pair at home first. Leave the Mac awake, unlocked and physically secure. Away from home, open Pairhop on your iPhone and tap your Mac. If you switch apps, lock your phone or lose service, Pairhop reconnects when you come back. Turn the mic or camera back on when you're ready.
 
-Use **Close** on the phone or **End session** on the Mac when finished. The phone encrypts its rotating reconnect key in tab storage using a key held by the browser profile. If storage is unavailable, keep the tab open without refreshing. If you lose the tab or clear its data, end the session on your Mac and scan again. Locking the Mac, sleeping it or quitting Pairhop ends the menu session. For a connection started from the desktop website, keep the original Mac tab open without refreshing it.
+Tap **End** when you're done. Locking or sleeping the Mac, or quitting Pairhop, ends the session. To remove a pairing, choose **Forget this Mac** on the iPhone or **Forget this iPhone** on the Mac.
 
 [Connection paths and limits](ARCHITECTURE.md) · [Developer handoff](HANDOFF.md) · [Web development and deployment](Web/README.md)
 
