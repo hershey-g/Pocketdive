@@ -1,0 +1,143 @@
+<!doctype html>
+<!-- SPDX-License-Identifier: GPL-3.0-only -->
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover" />
+    <title>Pairhop by Hershey G: your phone and computer, paired</title>
+    <meta name="description" content="Pairhop links your phone and your computer with one QR scan. See your screens, show your camera and talk to Skydive from your phone. Free and open source. Not affiliated with OpenAI." />
+    <link rel="canonical" href="https://pairhop.app/" />
+    <meta name="color-scheme" content="light dark" />
+    <meta name="theme-color" content="#FFFFFF" media="(prefers-color-scheme: light)" />
+    <meta name="theme-color" content="#0E1730" media="(prefers-color-scheme: dark)" />
+    <meta property="og:title" content="Pairhop: pair once, hop anywhere" />
+    <meta property="og:description" content="See your Mac’s screens, show your camera and talk to Skydive from your phone." />
+    <meta property="og:url" content="https://pairhop.app/" />
+    <meta property="og:image" content="https://pairhop.app/icon-512.png" />
+    <link rel="icon" href="/icon.svg" type="image/svg+xml" />
+    <link rel="icon" href="/favicon-32.png" sizes="32x32" type="image/png" />
+    <link rel="apple-touch-icon" href="/apple-touch-icon.png" />
+    <link rel="preconnect" href="https://fonts.googleapis.com" />
+    <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
+    <link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Manrope:wght@500;600;700;800&display=swap" />
+    <link rel="stylesheet" href="/style.css" />
+    <script type="module" src="/main.js"></script>
+  </head>
+  <body>
+    <svg width="0" height="0" style="position:absolute" aria-hidden="true">
+      <symbol id="mark" viewBox="0 0 120 80">
+        <path d="M26 58 C 34 10, 86 10, 94 58" fill="none" class="arc" stroke-width="11" stroke-linecap="round" />
+        <circle cx="26" cy="60" r="13" class="dot-left" />
+        <circle cx="94" cy="60" r="13" fill="#FFC94A" />
+      </symbol>
+    </svg>
+
+    <header class="top wrap">
+      <a class="lockup" href="/" aria-label="Pairhop home">
+        <svg class="mark" aria-hidden="true"><use href="#mark" /></svg>
+        <span class="word">pairhop</span>
+      </a>
+      <span class="by">by Hershey G</span>
+    </header>
+
+    <main>
+      <section class="hero wrap">
+        <div class="hero-copy">
+          <p class="eyebrow">Free and open source beta</p>
+          <h1>Pair once.<br />Hop anywhere.</h1>
+          <p class="lead">Pairhop links your phone and your computer with one QR scan. See your screens, show your camera and talk to Skydive from your phone.</p>
+          <div class="actions">
+            <a class="btn primary" href="#get">Get the app</a>
+            <a class="btn ghost" href="#how">How it works</a>
+          </div>
+          <p class="needs">You need ChatGPT with Skydive on your Mac to talk to Skydive. <a href="#need">What you need</a></p>
+        </div>
+        <div class="hero-art" aria-hidden="true">
+          <div class="device laptop">
+            <div class="screen"><span class="qr"></span></div>
+            <div class="base"></div>
+          </div>
+          <svg class="link-arc" viewBox="0 0 120 80"><use href="#mark" /></svg>
+          <div class="device phone">
+            <div class="notch"></div>
+            <div class="phone-screen"><span class="mini"></span><span class="mini"></span><span class="pill">Connected</span></div>
+          </div>
+        </div>
+      </section>
+
+      <section id="how" class="band">
+        <div class="wrap">
+          <h2>How it works</h2>
+          <ol class="steps">
+            <li><span class="num">1</span><h3>Install on both</h3><p>Get Pairhop on your iPhone and your Mac.</p></li>
+            <li><span class="num">2</span><h3>Scan the QR</h3><p>Click Pairhop in your Mac’s menu bar and scan the code with your phone.</p></li>
+            <li><span class="num">3</span><h3>Approve the six digits</h3><p>Check the code matches on both screens and approve it on your Mac. That’s it.</p></li>
+          </ol>
+        </div>
+      </section>
+
+      <section id="get" class="wrap get">
+        <h2>Get the app</h2>
+        <div class="cards">
+          <article class="card">
+            <h3>iPhone</h3>
+            <p>Your remote. See every Mac screen, share your camera and talk to Skydive.</p>
+            <a id="iphone-cta" class="btn primary pending" aria-disabled="true">Beta invite coming soon</a>
+            <p class="fine">iOS 18 or later.</p>
+          </article>
+          <article class="card">
+            <h3>Mac</h3>
+            <p>Lives in your menu bar and shares your screens with your phone.</p>
+            <a class="btn primary" href="https://github.com/hershey-g/pairhop/tree/site/pairhop-landing#build-the-mac-app" rel="noopener">Build from source</a>
+            <p class="fine">Apple silicon, macOS 14 or later. A one-click download is on the way.</p>
+          </article>
+          <article class="card soon">
+            <h3>Windows</h3>
+            <p>Pairhop for Windows PCs.</p>
+            <span class="tag">Coming soon</span>
+          </article>
+        </div>
+
+        <div id="need" class="need">
+          <h3>What you need</h3>
+          <ul>
+            <li><strong>ChatGPT with Skydive on your Mac.</strong> That’s how you talk to Skydive from your phone. Skydive needs macOS 26 or later and a ChatGPT plan that includes it. <a href="https://help.openai.com/en/articles/20001745-using-skydive-on-your-mac" rel="noopener">Check OpenAI’s Skydive page</a>.</li>
+            <li><strong>An Apple silicon Mac</strong> with macOS 14 or later for the Pairhop menu app.</li>
+            <li><strong>An iPhone</strong> with the Pairhop app.</li>
+          </ul>
+          <p class="fine">No Skydive? You can still see your screens and share your camera. Only voice needs it.</p>
+        </div>
+      </section>
+
+      <section class="wrap soon-list">
+        <h2>Coming soon</h2>
+        <ul class="chips">
+          <li>Android</li>
+          <li>XREAL glasses</li>
+          <li>Meta glasses</li>
+        </ul>
+      </section>
+    </main>
+
+    <footer class="foot">
+      <div class="wrap">
+        <div class="foot-top">
+          <a class="lockup small" href="/" aria-label="Pairhop home">
+            <svg class="mark" aria-hidden="true"><use href="#mark" /></svg>
+            <span class="word">pairhop</span>
+          </a>
+          <p>Pairhop by Hershey G. Free and open source.</p>
+        </div>
+        <p class="links">
+          <a href="https://github.com/hershey-g/pairhop/tree/site/pairhop-landing" rel="noopener">Source on GitHub</a>
+          <a href="https://github.com/hershey-g/pairhop/archive/refs/heads/site/pairhop-landing.zip">Source ZIP</a>
+          <a href="/license.txt">License</a>
+          <a href="/third-party.txt">Third-party notices</a>
+        </p>
+        <p class="fine">A fork of Pocketdive by Samraaj Bath, GPL-3.0-only.</p>
+        <p class="fine">Skydive is a product of OpenAI. Pairhop is an independent project and is not affiliated with or endorsed by OpenAI.</p>
+        <p class="fine">© <span id="year">2026</span> Hershey G</p>
+      </div>
+    </footer>
+  </body>
+</html>

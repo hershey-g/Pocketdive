@@ -1,40 +1,55 @@
 # Pairhop
 
-By Hershey G. Pairhop lets you see your Mac’s screens, show your phone camera and talk to Skydive from your phone.
+**Pair once. Hop anywhere.** Pairhop by Hershey G links your iPhone and your Mac with one QR scan. See your Mac's screens, show your phone camera and talk to Skydive from your phone. Free and open source.
 
-Pairhop is a fork of Pocketdive by Samraaj Bath, licensed GPL-3.0-only.
+Website: [pairhop.app](https://pairhop.app/) · Source: [GitHub](https://github.com/hershey-g/pairhop) · [ZIP](https://github.com/hershey-g/pairhop/archive/refs/heads/site/pairhop-landing.zip)
 
-**Pair once. Hop anywhere.** Scan the Mac menu’s QR code, enter the six digits from your phone on your Mac and see your displays in your phone browser. Talk to Skydive or show it what your phone camera sees. Touch gestures stay on your phone.
-
-Pairhop is free and open source under [GPL-3.0-only](LICENSE). The [GitHub repository](https://github.com/hershey-g/Pocketdive/tree/rename/pairhop) and [source ZIP](https://github.com/hershey-g/Pocketdive/archive/refs/heads/rename/pairhop.zip) include the Mac menu app, phone website, pairing service, Go host and optional native iPhone viewer. [Build from the ZIP](HANDOFF.md#1-get-a-working-tree).
-
-![Sky and parachute](Web/public/sky.webp)
-
-Skydive is a product of OpenAI. Pairhop is an independent project and is not affiliated with or endorsed by OpenAI.
+Pairhop is a fork of Pocketdive by Samraaj Bath, licensed GPL-3.0-only. Skydive is a product of OpenAI. Pairhop is an independent project and is not affiliated with or endorsed by OpenAI.
 
 [Contribute](CONTRIBUTING.md) · [Privacy and permissions](PRIVACY.md) · [Security](SECURITY.md) · [License](LICENSE)
 
-## Set up once
+## Get the app
 
-For screen sharing and camera only, open [pairhop.app](https://pairhop.app/) in Chrome on your Mac. Scan the QR code with your phone and confirm the digits on the Mac. [How to use the browser alone](Web/README.md#optional-desktop-website).
+Pairhop is an app on both ends. You install it on your iPhone and on your Mac.
 
-For voice and automatic sharing of every display, build the Mac menu app. You need an Apple silicon Mac with macOS 14 or later, Apple’s Command Line Tools and Go 1.26.12 or newer. From Terminal, clone the project and build it. If you already extracted the source ZIP, open its folder and run just the last command.
+- **iPhone:** the TestFlight beta invite is coming soon. Needs iOS 18 or later.
+- **Mac:** build it from source for now (below). A signed, one-click download is on the way.
+- **Windows:** coming soon.
+- **Coming soon:** Android, XREAL glasses and Meta glasses.
+
+## What you need
+
+- **ChatGPT with Skydive on your Mac**, to talk to Skydive. Skydive needs macOS 26 or later and a ChatGPT plan that includes it. See [OpenAI's Skydive help page](https://help.openai.com/en/articles/20001745-using-skydive-on-your-mac) for current plans and regions.
+- **An Apple silicon Mac** with macOS 14 or later, for the Pairhop Mac app.
+- **An iPhone** with the Pairhop app.
+
+No Skydive? You can still see your screens and share your camera. Only voice needs it.
+
+## How it works
+
+1. Install Pairhop on your iPhone and your Mac.
+2. Click Pairhop in your Mac menu bar and scan the QR with your iPhone.
+3. Check that the six digits match, approve on your Mac and you're in.
+
+## Build the Mac app
+
+You need an Apple silicon Mac with macOS 14 or later, Apple's Command Line Tools and Go 1.26.12 or newer. From Terminal, clone the project and build it. If you already extracted the source ZIP, open its folder and run just the last command.
 
 ```sh
-git clone -b rename/pairhop https://github.com/hershey-g/Pocketdive.git
-cd Pocketdive
+git clone -b site/pairhop-landing https://github.com/hershey-g/pairhop.git
+cd pairhop
 bash setup-mac.sh
 ```
 
-After the self-test passes, move **Pocketdive.app** from the printed output folder to Applications and open it. A local development build is ad hoc signed. Use your own build or a verified, notarized release. Never disable Gatekeeper to run someone else’s copy.
+After the self-test passes, move **Pocketdive.app** from the printed output folder to Applications and open it. (The internal app name is still Pocketdive while the rename finishes.) A local development build is ad hoc signed. Use your own build or a verified, notarized release. Never disable Gatekeeper to run someone else's copy.
 
 - Open [Skydive](https://help.openai.com/en/articles/20001745-using-skydive-on-your-mac) in ChatGPT if prompted. Allow **Screen Recording** to see your displays.
 - For voice, choose **Agree & Install** only if prompted. Pairhop downloads the pinned BlackHole 2ch driver from its publisher. First install needs administrator approval and a restart. **View license** shows the full terms.
-- Allow **Accessibility** so Pairhop can control Skydive’s mic. You can also **Continue without voice** to use just your screens and camera.
+- Allow **Accessibility** so Pairhop can control Skydive's mic. You can also **Continue without voice** to use just your screens and camera.
 
 ## Connect
 
-Click the parachute in the Mac menu bar. Scan the QR with your iPhone camera. The link opens your Mac’s pairing site. Check the address before connecting. **Enter the six digits shown on your own phone into the menu**, then click **Connect my phone**. Never use digits someone sent you. A wrong answer, dismissing the menu or waiting a minute cancels the attempt. Older Mac builds through 0.4.4 lack this check. Update before sharing.
+Click Pairhop in the Mac menu bar. Scan the QR with your iPhone camera. The link opens your Mac’s pairing site. Check the address before connecting. **Enter the six digits shown on your own phone into the menu**, then click **Connect my phone**. Never use digits someone sent you. A wrong answer, dismissing the menu or waiting a minute cancels the attempt. Older Mac builds through 0.4.4 lack this check. Update before sharing.
 
 Approving gives that phone access to every connected display and, when enabled, voice commands to Skydive. Pair in private. If an unexpected prompt appears, decline it. [See how pairing and recovery work](PRIVACY.md).
 
@@ -74,7 +89,7 @@ The original Pocketdive was built by [@akhchandan](https://github.com/akhchandan
 
 ## Contribute
 
-See [open issues](https://github.com/hershey-g/Pocketdive/issues) or start with the [local browser setup](CONTRIBUTING.md#try-the-browser-on-its-own). You can test the browser and synthetic Mac helper without sharing a real screen or enrolling a Mac in Cloudflare TURN. See the [release checklist](RELEASING.md) for distribution steps.
+See [open issues](https://github.com/hershey-g/pairhop/issues). See the [release checklist](RELEASING.md) for distribution steps.
 
 Please [report security issues privately](SECURITY.md). Never put a pairing link, QR code, verification digits or live screen capture in an issue.
 
