@@ -101,7 +101,7 @@ import Carbon
     work = Task { [weak self] in
       guard let self else { return }
       guard trusted else {
-        report?("Allow Pocketdive in Accessibility to operate Skydive’s microphone button.")
+        report?("Allow Pairhop in Accessibility to operate Skydive’s microphone button.")
         return
       }
       if remote {

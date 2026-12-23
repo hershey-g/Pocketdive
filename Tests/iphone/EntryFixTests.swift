@@ -22,7 +22,7 @@ extension TrustTests {
     for stage in [MenuCodeEntry.Stage.fieldShowing, .codeSent] {
       let said = MenuCodeEntry.timeoutText(stage: stage, fallback: fallback).replacingOccurrences(of: "\u{2019}", with: "'")
       check("deadline: entry stage message \(stage)",
-        said == "Your Mac didn't confirm the code in time. Open the Pocketdive menu for a new code.")
+        said == "Your Mac didn't confirm the code in time. Open the Pairhop menu for a new code.")
       check("deadline: no dashes \(stage)", !said.contains("\u{2014}") && !said.contains("\u{2013}"))
     }
   }

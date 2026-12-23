@@ -48,7 +48,7 @@ struct Panel: View {
         LinearGradient(colors: [ink.opacity(0.54), .clear], startPoint: .leading, endPoint: .trailing)
         VStack(alignment: .leading, spacing: 4) {
           Text("Pairhop").font(.system(size: 25, weight: .bold, design: .rounded))
-          Text("Skydive in your pocket.").font(.callout.weight(.medium))
+          Text("Pair once. Hop anywhere.").font(.callout.weight(.medium))
         }.padding(19)
       }.frame(width: 358, height: 150).clipped()
 
@@ -279,7 +279,7 @@ struct Panel: View {
           }.buttonStyle(.plain).foregroundStyle(blue)
         }
         if m.linkCopied {
-          detail("Away from your Mac? Paste it in the Pocketdive iPhone app. It works for a couple of minutes.")
+          detail("Away from your Mac? Paste it in the Pairhop iPhone app. It works for a couple of minutes.")
         }
       } else if m.showsPairCode {
         pairCodeView
@@ -308,7 +308,7 @@ struct Panel: View {
     VStack(alignment: .leading, spacing: 14) {
       heading(m.recovering ? "Reconnecting…" : m.connected ? "iPhone connected" : "Connecting…", "iphone.gen3")
       if m.recovering {
-        detail(m.trustedListening ? "Sharing is paused. Open Pocketdive on your iPhone and tap Start session." :
+        detail(m.trustedListening ? "Sharing is paused. Open Pairhop on your iPhone and tap Start session." :
           "Sharing is paused. Return to the same tab on your iPhone to reconnect.")
       } else if m.pocket || m.trustedListening {
         detail(m.offeredDisplays == 1 ? "Your Mac display is visible on your phone." :
@@ -373,6 +373,9 @@ struct Panel: View {
         Image(systemName: "chevron.right")
       }.font(.system(size: 13, weight: .medium)).contentShape(Rectangle())
     }.buttonStyle(.plain)
+    Divider()
+    Text("Pairhop by Hershey G").font(.system(size: 13, weight: .semibold))
+    detail("Pairhop lets you see your Mac’s screens, show your phone camera and talk to Skydive from your phone. Skydive is a product of OpenAI. Pairhop is an independent project and is not affiliated with or endorsed by OpenAI.")
   }
 
   private func permission(_ title: String, _ symbol: String, _ granted: Bool,

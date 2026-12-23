@@ -1,14 +1,14 @@
-# Pocketdive in your phone’s browser
+# Pairhop in your phone’s browser
 
-Start in the [Mac menu](../README.md). Open Pocketdive, scan the menu QR with your iPhone camera and tap the link. Enter the six digits from your phone in the Mac menu. New scans require Mac 0.5 or later for this protection. The phone shows the main screen first, offers all displays available at pairing and sends voice or camera only when enabled. Hiding the page stops phone capture. Mac 0.5 keeps the pairing active across network changes, phone suspension and same-tab phone reloads. Keep the Mac awake. There is no Mac audio return.
+Start in the [Mac menu](../README.md). Open Pairhop, scan the menu QR with your iPhone camera and tap the link. Enter the six digits from your phone in the Mac menu. New scans require Mac 0.5 or later for this protection. The phone shows the main screen first, offers all displays available at pairing and sends voice or camera only when enabled. Hiding the page stops phone capture. Mac 0.5 keeps the pairing active across network changes, phone suspension and same-tab phone reloads. Keep the Mac awake. There is no Mac audio return.
 
 The QR opens a standard HTTPS link. The phone browser needs WebRTC and Web Crypto for the connection, media capture for camera and microphone access, and AudioWorklet for voice. Test on physical devices as well as WebKit and Chromium. Rotate the phone while the camera is live. Verify that the display stays selected, the view fits the new orientation and all controls remain reachable.
 
 ## Optional desktop website
 
-For a single window, individual Chrome tabs or a Mac without the app, open [the website](https://pocketdive.ai/) in Chrome on the Mac. Use the browser QR, type the six digits from your phone in the Mac tab and approve. Chrome asks the Mac user to pick each display, tab or window separately. This picker applies only to the desktop website. Keep the Mac tab open without reloading it. If the phone loses service, only previously approved screen tracks that are still live will be reattached. The phone can switch tracks, zoom and pan. For camera use, keep its preview visible to Skydive or float it in picture-in-picture.
+For a single window, individual Chrome tabs or a Mac without the app, open [the website](https://pairhop.app/) in Chrome on the Mac. Use the browser QR, type the six digits from your phone in the Mac tab and approve. Chrome asks the Mac user to pick each display, tab or window separately. This picker applies only to the desktop website. Keep the Mac tab open without reloading it. If the phone loses service, only previously approved screen tracks that are still live will be reattached. The phone can switch tracks, zoom and pan. For camera use, keep its preview visible to Skydive or float it in picture-in-picture.
 
-For voice in the website path, finish setup in the Mac app. Choose **Connect Mac app** in the Mac tab. Allow local network access and the Pocketdive launch. Check the digits again in the Mac app before approving. Unmute on your phone and confirm Listening in Skydive. Mute or disconnect to stop. Check the previous input returns. Other apps using the default Mac microphone can hear you too.
+For voice in the website path, finish setup in the Mac app. Choose **Connect Mac app** in the Mac tab. Allow local network access and the Pairhop launch. Check the digits again in the Mac app before approving. Unmute on your phone and confirm Listening in Skydive. Mute or disconnect to stop. Check the previous input returns. Other apps using the default Mac microphone can hear you too.
 
 ## Develop and verify
 
@@ -68,9 +68,9 @@ Run `npm run test:download` after installing the Playwright browsers. The test b
 
 ## Deploy
 
-The production build includes [Pocketdive’s license](public/license.txt) and [third-party notices](public/third-party.txt). Regenerate both from the repository root with `python3 scripts/notices.py` after installing locked dependencies.
+The production build includes [Pairhop’s license](public/license.txt) and [third-party notices](public/third-party.txt). Regenerate both from the repository root with `python3 scripts/notices.py` after installing locked dependencies.
 
-The **GitHub** link opens [Samraaj/Pocketdive](https://github.com/Samraaj/Pocketdive) in a separate tab. The **Source code** link points to the complete source ZIP on pocketdive.ai. To update that site, [stage the web app and source together](../RELEASING.md#stage-a-website-with-public-source). The staging command creates `public/source` outside Git. Do not deploy an ordinary checkout over the source download.
+The **GitHub** link opens the [Pairhop branch](https://github.com/hershey-g/Pocketdive/tree/rename/pairhop) in a separate tab. The **Source code** link downloads the rename/pairhop branch from GitHub, or the matching source ZIP on a site staged with a Mac download. To update such a site, [stage the web app and source together](../RELEASING.md#stage-a-website-with-public-source). The staging command creates `public/source` outside Git. Do not deploy an ordinary checkout over the source download.
 
 The **Download for Mac** button appears only in a signed staging tree with `Web/downloads`, two matching ZIPs and checksums. Keep that directory outside the Git checkout. The Vite build verifies that the files match the checksum list. It does not verify Apple signatures. Use only the output of the signed packaging command.
 
@@ -81,7 +81,7 @@ The Vercel project root must be **Web**. Deploy only this directory. Exclude nat
 STUN runs by default. The menu app on an enrolled Mac can use Cloudflare TURN when WebRTC cannot connect directly. The optional desktop website and unenrolled installations use direct connections. The optional native iPhone app has its own private network requirements.
 
 1. Create a dedicated [Cloudflare TURN key](https://developers.cloudflare.com/realtime/turn/generate-credentials/). Save the ID and API token in Vercel as sensitive server-side production variables `TURN_KEY_ID` and `TURN_KEY_API_TOKEN`. Never ship them in a client, bundle or QR.
-2. On the Mac to enroll, run `/Applications/Pocketdive.app/Contents/MacOS/Pocketdive --turn-id` as the person who uses Pocketdive. This creates a random installation secret in that user’s local application preferences if needed. It prints only the SHA-256 hash of the lowercase hex string. Keep installation details private.
+2. On the Mac to enroll, run `/Applications/Pocketdive.app/Contents/MacOS/Pocketdive --turn-id` as the person who uses Pairhop. This creates a random installation secret in that user’s local application preferences if needed. It prints only the SHA-256 hash of the lowercase hex string. Keep installation details private.
 3. Add the hash to the sensitive production variable `TURN_HOST_HASHES`. Preserve the existing comma-separated list. Temporary entries can use `hash:unixExpirySeconds`. Redeploy the Web project and reopen the Mac app. To revoke future issuance, remove that entry and redeploy. Already issued credentials can last up to two hours.
 4. Scan the menu QR and keep the same browser tab open while switching networks. Check that the screen reappears in the same tab. Use the test harness below to verify the network route. Reconnection on Mac 0.5 continues while the session remains open. Each new connection can request fresh temporary credentials. After recovery verify the mic and camera are off, then test both again.
 

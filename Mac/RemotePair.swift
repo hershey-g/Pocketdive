@@ -132,7 +132,7 @@ enum RemotePair {
           if !shown.isEmpty { print("Code for your iPhone: " + shown) }
         }
       } else {
-        FileHandle.standardError.write(Data("No link yet. Is Pocketdive running with its permissions granted?\n".utf8))
+        FileHandle.standardError.write(Data("No link yet. Is Pairhop running with its permissions granted?\n".utf8))
       }
       return true
     }

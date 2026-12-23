@@ -4,7 +4,7 @@ body:
   - type: markdown
     attributes:
       value: |
-        For unexpected access, leaked credentials or other security concerns, follow the [private reporting instructions](https://github.com/Samraaj/Pocketdive/blob/main/SECURITY.md).
+        For unexpected access, leaked credentials or other security concerns, follow the [private reporting instructions](https://github.com/hershey-g/Pocketdive/blob/main/SECURITY.md).
         Leave out QR codes, links to sessions, verification digits, device names, IP addresses, raw logs and recordings of real screens, cameras or voices.
   - type: dropdown
     id: path
@@ -20,7 +20,7 @@ body:
   - type: input
     id: versions
     attributes:
-      label: Pocketdive version or commit, OS and browser versions
+      label: Pairhop version or commit, OS and browser versions
     validations:
       required: true
   - type: textarea

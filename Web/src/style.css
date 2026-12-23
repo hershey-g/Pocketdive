@@ -118,6 +118,28 @@ header {
   gap: 9px;
   line-height: 1;
 }
+.brand .by {
+  font-size: 14px;
+  font-weight: 550;
+  letter-spacing: -0.01em;
+  opacity: 0.8;
+  white-space: nowrap;
+  align-self: flex-end;
+  margin-bottom: 2px;
+}
+.credit {
+  margin-top: auto;
+  padding: 18px var(--edge, 4vw) 22px;
+  font-size: 13px;
+  line-height: 1.45;
+  color: white;
+  font-weight: 500;
+  text-shadow: 0 1px 2px #001a45, 0 0 12px #00255fc0;
+  max-width: 60em;
+}
+.credit p {
+  margin: 0 0 4px;
+}
 .brand svg {
   width: 35px;
   height: 35px;
@@ -607,6 +629,20 @@ small {
   .brand {
     font-size: 22px;
     gap: 6px;
+  }
+  .brand .by {
+    font-size: 12px;
+  }
+}
+@media (max-width: 440px) {
+  .home header .brand {
+    position: relative;
+  }
+  .home header .brand .by {
+    position: absolute;
+    left: 36px;
+    top: 100%;
+    margin: 4px 0 0;
   }
   .brand svg {
     width: 30px;

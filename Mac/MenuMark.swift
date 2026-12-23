@@ -44,7 +44,7 @@ import AppKit
       return true
     }
     image.isTemplate = true
-    image.accessibilityDescription = "Pocketdive"
+    image.accessibilityDescription = "Pairhop"
     return image
   }
 }

@@ -12,7 +12,7 @@ final class MenuCamera: NSObject, AVCaptureVideoDataOutputSampleBufferDelegate {
 
     var message: String {
       switch self {
-      case .denied: "Allow camera access for Pocketdive in iPhone Settings."
+      case .denied: "Allow camera access for Pairhop in iPhone Settings."
       case .unavailable: "No camera here. Try this on your iPhone."
       }
     }

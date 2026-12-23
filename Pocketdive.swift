@@ -534,6 +534,7 @@ struct Home: View {
         VStack(alignment: .leading, spacing: 4) {
           Text("Pairhop").font(.system(size: 27, weight: .bold, design: .rounded))
           Text("Pair once. Hop anywhere.").font(.footnote.weight(.medium)).foregroundStyle(.secondary)
+          Text("by Hershey G").font(.caption2.weight(.medium)).foregroundStyle(.secondary)
         }
       }
       HStack {

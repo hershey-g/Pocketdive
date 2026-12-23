@@ -205,7 +205,7 @@ extension TrustTests {
     // S2: a deadline that fires after the app was away says the app left.
     let lost = MenuPairingLifecycle.lostWhileAwayMessage
     let slow = "The code wasn’t entered on your Mac in time. Scan the new QR."
-    let silent = "Your Mac didn’t answer. Open the Pocketdive menu, keep it open and scan the new QR."
+    let silent = "Your Mac didn’t answer. Open the Pairhop menu, keep it open and scan the new QR."
     for phase in [MenuPairingPhase.connecting, .verifying] {
       for fallback in [slow, silent] {
         check("deadline \(phase): away says the app left",

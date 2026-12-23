@@ -10,7 +10,7 @@
 //       true on a first join from a QR or link, nil on a resume (exactly like nativeFlag).
 //
 //   enum MenuCodeEntry {
-//     static let prompt: String            // "Enter the code shown in the Pocketdive menu on your Mac."
+//     static let prompt: String            // "Enter the code shown in the Pairhop menu on your Mac."
 //     static let checking: String          // starts with "Checking" (shown until approved or failed)
 //     static func digits(_ raw: String) -> String        // ASCII 0-9 only, first six kept
 //     static func field(_ raw: String) -> String         // "123-456": hyphen after the 3rd digit, only once a 4th exists
@@ -19,7 +19,7 @@
 //     static func canSubmit(_ raw: String, alreadySent: Bool) -> Bool   // complete and nothing sent yet (one attempt)
 //     static func message(_ typed: String) -> String?    // exactly {"type":"code","code":"NNNNNN"}; nil unless complete
 //     static func onVerify(declaredEntry: Bool) -> MenuVerifyHandling
-//     static let wrongCode: String         // "That code didn't match. Open the Pocketdive menu for a new code."
+//     static let wrongCode: String         // "That code didn't match. Open the Pairhop menu for a new code."
 //     static func endedMessage(codeSent: Bool, approved: Bool) -> String?
 //         wrongCode when the session ended after a code was sent and before approval; nil otherwise.
 //   }
@@ -130,14 +130,14 @@ extension TrustTests {
 
   private static func copy() {
     let wrong = MenuCodeEntry.wrongCode.replacingOccurrences(of: "\u{2019}", with: "'")
-    check("copy: wrong code", wrong == "That code didn't match. Open the Pocketdive menu for a new code.")
+    check("copy: wrong code", wrong == "That code didn't match. Open the Pairhop menu for a new code.")
     check("copy: wrong code has no dashes", !wrong.contains("\u{2014}") && !wrong.contains("\u{2013}"))
     check("wrong code: shown when the session ends after a code was sent, before approval",
       MenuCodeEntry.endedMessage(codeSent: true, approved: false) == MenuCodeEntry.wrongCode)
     check("wrong code: not once approved", MenuCodeEntry.endedMessage(codeSent: true, approved: true) == nil)
     check("wrong code: not when no code was sent", MenuCodeEntry.endedMessage(codeSent: false, approved: false) == nil)
     check("wrong code: not on an approved session with no code", MenuCodeEntry.endedMessage(codeSent: false, approved: true) == nil)
-    check("copy: prompt", MenuCodeEntry.prompt == "Enter the code shown in the Pocketdive menu on your Mac.")
+    check("copy: prompt", MenuCodeEntry.prompt == "Enter the code shown in the Pairhop menu on your Mac.")
     check("copy: checking", MenuCodeEntry.checking.hasPrefix("Checking") && MenuCodeEntry.checking.count < 20)
     for (name, text) in [("prompt", MenuCodeEntry.prompt), ("checking", MenuCodeEntry.checking)] {
       check("copy: no dashes in \(name)", !text.contains("\u{2014}") && !text.contains("\u{2013}") && !text.isEmpty)

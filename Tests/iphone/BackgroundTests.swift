@@ -200,9 +200,9 @@ extension TrustTests {
   }
 
   private static func messages() {
-    let lost = "Pocketdive closed before the code was entered. Paste the link or scan the QR again."
+    let lost = "Pairhop closed before the code was entered. Paste the link or scan the QR again."
     let expired = MenuPairError.expired.errorDescription ?? ""
-    check("copy: expired message is the existing one", expired == "This code expired. Open the Pocketdive menu and scan a fresh QR.")
+    check("copy: expired message is the existing one", expired == "This code expired. Open the Pairhop menu and scan a fresh QR.")
     check("copy: lost while away, exact text", MenuPairingLifecycle.lostWhileAwayMessage == lost)
     check("copy: lost message is not the expired message", MenuPairingLifecycle.lostWhileAwayMessage != expired)
     check("copy: lost message never says expired", !MenuPairingLifecycle.lostWhileAwayMessage.lowercased().contains("expired"))

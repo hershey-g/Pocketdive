@@ -50,7 +50,7 @@ type pocketRoom struct {
 	code string
 }
 
-// The phone's sealed answer. "native" is the Pocketdive iPhone app declaring
+// The phone's sealed answer. "native" is the Pairhop iPhone app declaring
 // itself. "repeats" is sent with it by builds that tolerate a repeated welcome.
 // Older helpers and the browser client ignore or never send either.
 type pocketAnswer struct {

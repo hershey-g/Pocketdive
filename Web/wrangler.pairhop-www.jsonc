@@ -1,0 +1,12 @@
+// SPDX-License-Identifier: GPL-3.0-only
+// Redirects www.pairhop.app to https://pairhop.app.
+// Deploy: npx wrangler deploy -c wrangler.pairhop-www.jsonc
+{
+  "$schema": "node_modules/wrangler/config-schema.json",
+  "name": "pairhop-www",
+  "main": "worker/www.ts",
+  "compatibility_date": "2026-12-16",
+  "account_id": "a1cd4814422f946af90342374d43e808",
+  "routes": [{ "pattern": "www.pairhop.app", "custom_domain": true }],
+  "observability": { "enabled": false },
+}

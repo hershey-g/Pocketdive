@@ -3,7 +3,7 @@ import AppKit
 import SwiftUI
 
 /// A small floating card next to System Settings with this app's icon, so the
-/// person can drag Pocketdive straight into the privacy list instead of
+/// person can drag Pairhop straight into the privacy list instead of
 /// hunting for it in Applications with the + button.
 @MainActor enum DragHint {
   private static var panel: NSPanel?
@@ -80,7 +80,7 @@ import SwiftUI
       HStack(spacing: 12) {
         AppTile().frame(width: 56, height: 56)
         VStack(alignment: .leading, spacing: 3) {
-          Text("Drag Pocketdive into the list").font(.system(size: 13, weight: .semibold))
+          Text("Drag Pairhop into the list").font(.system(size: 13, weight: .semibold))
           Text("Drop it on \(pane) in Settings, then turn it on.")
             .font(.system(size: 11)).foregroundStyle(.secondary)
             .fixedSize(horizontal: false, vertical: true)
@@ -103,7 +103,7 @@ import SwiftUI
         super.init(frame: frame)
         image = NSWorkspace.shared.icon(forFile: Bundle.main.bundlePath)
         imageScaling = .scaleProportionallyUpOrDown
-        setAccessibilityLabel("Pocketdive app. Drag into System Settings.")
+        setAccessibilityLabel("Pairhop app. Drag into System Settings.")
       }
       required init?(coder: NSCoder) { nil }
       override func resetCursorRects() { addCursorRect(bounds, cursor: .openHand) }

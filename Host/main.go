@@ -216,7 +216,7 @@ func main() {
 			fmt.Println(invite)
 		}
 	}
-	log.Println("Pocketdive on", addr, "· Ctrl+C to stop")
+	log.Println("Pairhop on", addr, "· Ctrl+C to stop")
 	srv := http.Server{Handler: &Host{token: id.Token, demo: *demo, secondDisplay: *secondDisplay}, ReadHeaderTimeout: 5 * time.Second, IdleTimeout: 10 * time.Second, MaxHeaderBytes: 8192}
 	check(srv.Serve(ln))
 }

@@ -80,7 +80,7 @@ enum MicrophoneSetup {
       set packagePath to quoted form of (item 1 of argv)
       set commandText to "set -- " & packagePath & "; \(literal)"
       try
-        do shell script commandText with administrator privileges with prompt "Pocketdive needs permission to install the phone microphone."
+        do shell script commandText with administrator privileges with prompt "Pairhop needs permission to install the phone microphone."
         return "installed"
       on error number -128
         return "cancelled"

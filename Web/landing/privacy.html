@@ -1,0 +1,74 @@
+<!doctype html>
+<!-- SPDX-License-Identifier: GPL-3.0-only -->
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover" />
+    <title>Privacy: Pairhop by Hershey G</title>
+    <meta name="description" content="What Pairhop shares, where it goes and how to end access." />
+    <link rel="canonical" href="https://pairhop.app/privacy" />
+    <meta name="color-scheme" content="light dark" />
+    <meta name="theme-color" content="#14213D" />
+    <link rel="icon" href="/icon.svg" type="image/svg+xml" />
+    <link rel="apple-touch-icon" href="/apple-touch-icon.png" />
+    <link rel="preconnect" href="https://fonts.googleapis.com" />
+    <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
+    <link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Manrope:wght@500;600;700;800&display=swap" />
+    <link rel="stylesheet" href="/style.css" />
+  </head>
+  <body>
+    <div class="hero-band">
+      <header class="top wrap">
+        <a class="lockup" href="/" aria-label="Pairhop home">
+          <svg class="mark" viewBox="0 0 120 80" aria-hidden="true"><path d="M26 58 C 34 10, 86 10, 94 58" fill="none" stroke="#12C2B0" stroke-width="11" stroke-linecap="round" /><circle cx="26" cy="60" r="13" fill="#FFFFFF" /><circle cx="94" cy="60" r="13" fill="#FFC94A" /></svg>
+          <span class="word">pairhop</span>
+        </a>
+        <a class="by" href="https://hersheyg.com" rel="noopener">by Hershey G</a>
+      </header>
+      <section class="wrap doc-head">
+        <h1>Privacy</h1>
+        <p class="lead">Short version: Pairhop has no accounts, no ads and no tracking. Your screens, camera and voice go between your own devices.</p>
+      </section>
+    </div>
+    <main class="sec plain">
+      <article class="wrap doc">
+        <p class="fine">Updated December 23, 2026.</p>
+
+        <h2>What Pairhop is</h2>
+        <p>Pairhop links your iPhone to the Pairhop menu app on your own Mac so you can see your Mac’s screens, show your phone camera and talk to Skydive. It’s free and open source. Pairhop by Hershey G runs it.</p>
+
+        <h2>What we collect</h2>
+        <p>Nothing about you. There are no accounts, no sign-in, no ads, no analytics and no selling of data. This website sets no cookies.</p>
+
+        <h2>What moves during a session</h2>
+        <ul>
+          <li><strong>Pairing messages.</strong> To connect, both apps pass short encrypted setup messages through a small pairing service on Cloudflare. It sees random room IDs, not your screens. Entries expire within minutes.</li>
+          <li><strong>Screens, camera and voice.</strong> These travel encrypted between your iPhone and your Mac using WebRTC. Pairhop doesn’t record them. If a direct link can’t be made, an encrypted relay may forward the packets.</li>
+          <li><strong>Network info.</strong> Like any internet connection, hosting and connection providers (Cloudflare, and STUN servers run by Google and Cloudflare) can see IP addresses and keep their own logs.</li>
+          <li><strong>On your devices.</strong> Your iPhone keeps the pairing in Keychain. Your Mac keeps its settings locally.</li>
+        </ul>
+
+        <h2>Permissions</h2>
+        <p>The iPhone app asks for the camera (to scan the QR and, if you choose, to share your camera) and the microphone (only when you unmute) and local network access (to reach your Mac). The Mac app asks for Screen Recording and, for voice, Accessibility so it can control Skydive’s mic. Mic and camera start off.</p>
+
+        <h2>Skydive and ChatGPT</h2>
+        <p>Voice goes to Skydive in ChatGPT on your Mac. OpenAI handles that under its own terms and settings. Pairhop is not affiliated with OpenAI.</p>
+
+        <h2>Ending access</h2>
+        <p>Tap Close on your phone or choose End session on the Mac. Locking, sleeping or quitting the Mac app also ends it. You can remove a paired computer in the iPhone app at any time.</p>
+
+        <h2>Kids</h2>
+        <p>Pairhop isn’t made for children under 13 and doesn’t knowingly collect anything from them.</p>
+
+        <h2>Questions</h2>
+        <p>Email <a href="mailto:hello@hersheyg.com">hello@hersheyg.com</a>. The full technical notes are in <a href="https://github.com/hershey-g/pairhop/blob/site/pairhop-landing/PRIVACY.md" rel="noopener">PRIVACY.md</a>.</p>
+      </article>
+    </main>
+    <footer class="foot">
+      <div class="wrap">
+        <p class="links"><a href="/">Home</a><a href="https://github.com/hershey-g/pairhop/tree/site/pairhop-landing" rel="noopener">Source on GitHub</a><a href="/license.txt">License</a></p>
+        <p class="fine">© 2026 <a href="https://hersheyg.com" rel="noopener">Hershey G</a>. Skydive is a product of OpenAI. Pairhop is not affiliated with or endorsed by OpenAI.</p>
+      </div>
+    </footer>
+  </body>
+</html>

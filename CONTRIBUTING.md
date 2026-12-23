@@ -1,10 +1,10 @@
-# Contributing to Pocketdive
+# Contributing to Pairhop
 
 [How it works](ARCHITECTURE.md) · [Privacy](PRIVACY.md) · [Report a vulnerability privately](SECURITY.md)
 
-[Fork Pocketdive](https://github.com/Samraaj/Pocketdive/fork), clone your fork and branch from `main`. Open a [pull request](https://github.com/Samraaj/Pocketdive/compare) against `Samraaj/Pocketdive:main` when you’re ready. You can also [try the source ZIP](HANDOFF.md#1-get-a-working-tree) without a GitHub account.
+[Fork Pairhop](https://github.com/hershey-g/Pocketdive/fork), clone your fork and branch from `main`. Open a [pull request](https://github.com/hershey-g/Pocketdive/compare) against `hershey-g/Pocketdive:main` when you’re ready. You can also [try the source ZIP](HANDOFF.md#1-get-a-working-tree) without a GitHub account.
 
-For bugs or feature requests, [open an issue](https://github.com/Samraaj/Pocketdive/issues/new/choose) with a synthetic example. For security concerns, [report privately](SECURITY.md).
+For bugs or feature requests, [open an issue](https://github.com/hershey-g/Pocketdive/issues/new/choose) with a synthetic example. For security concerns, [report privately](SECURITY.md).
 
 Pick a small change. Explain the problem, what you changed and how you verified it. For a design that changes device access, describe when the user grants and revokes it before writing code.
 

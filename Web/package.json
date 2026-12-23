@@ -3,10 +3,10 @@
   "version": "0.1.0",
   "license": "GPL-3.0-only",
   "private": true,
-  "homepage": "https://pocketdive.ai/",
+  "homepage": "https://pairhop.app/",
   "repository": {
     "type": "git",
-    "url": "git+https://github.com/Samraaj/Pocketdive.git",
+    "url": "git+https://github.com/hershey-g/Pocketdive.git",
     "directory": "Web"
   },
   "type": "module",
