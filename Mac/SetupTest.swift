@@ -2878,6 +2878,7 @@ private func b64(_ text: String) -> String { Data(text.utf8).base64EncodedString
     m.listening.captureReader = { sky.capture }
     m.listening.buttonReader = { sky.button.map { ($0, AXUIElementCreateSystemWide()) } }
     m.listening.cableReader = { mic.cableCurrent }
+    m.listening.startStep = .milliseconds(2)
     m.listening.finishStep = .milliseconds(2)
     var tick = 0.0
     m.listening.clock = { tick += 0.125; return tick }
@@ -2894,6 +2895,68 @@ private func b64(_ text: String) -> String { Data(text.utf8).base64EncodedString
     let site = pairhopSite.absoluteString
     let key = String(repeating: "B", count: 43)
 
+    // A short opening pulse is not a successful start. Never reopen a muted mic.
+    run {
+      let (m, _, sky, _) = micHarness()
+      m.startTrustedListener()
+      var ready = 0
+      m.listening.ready = { ready += 1 }
+      var samples = 0
+      m.listening.buttonReader = {
+        samples += 1
+        let action: Listening.Action = samples == 3 ? .stop : .start
+        return (action, AXUIElementCreateSystemWide())
+      }
+      sky.capture = .capturing
+      m.event("voice 1")
+      pump(0.35)
+      guard samples >= 4, ready == 0, m.listening.presses == 1 else { return bad("brief startup or muted again") }
+      m.stop()
+      return true
+    }
+    run {
+      let (m, _, sky, _) = micHarness()
+      m.startTrustedListener()
+      var ready = 0
+      m.listening.ready = { ready += 1 }
+      sky.button = .stop
+      sky.capture = .capturing
+      m.event("voice 1")
+      pump(0.25)
+      guard ready == 1, m.listening.presses == 0 else { return bad("stable capture acknowledged once") }
+      m.stop()
+      return true
+    }
+    run {
+      let (m, _, sky, _) = micHarness()
+      m.startTrustedListener()
+      sky.button = .start
+      m.event("voice 1")
+      m.event("voice 0")
+      pump(0.25)
+      guard m.listening.presses == 0 else { return bad("mute during startup must cancel start") }
+      m.stop()
+      return true
+    }
+    if #available(macOS 14.2, *) {
+      run {
+        let (m, _, sky, _) = micHarness()
+        m.startTrustedListener()
+        var ready = 0
+        var reads = 0
+        m.listening.ready = { ready += 1 }
+        sky.button = .stop
+        m.listening.captureReader = {
+          reads += 1
+          return reads == 1 ? .capturing : .idle
+        }
+        m.event("voice 1")
+        pump(0.35)
+        guard reads >= 4, ready == 0, m.listening.presses == 0 else { return bad("stale Mute label with idle audio") }
+        m.stop()
+        return true
+      }
+    }
     // Item 8 glue: End -> finishListening -> watchRelease -> releaseInput.
     run {
       let (m, mic, sky, _) = micHarness()
