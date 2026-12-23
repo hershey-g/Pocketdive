@@ -8,6 +8,17 @@ import Foundation
     frameRevisions()
     touchGrant()
     trackpad()
+    var mic = SessionMicStart()
+    precondition(!mic.take())
+    mic.arm(true)
+    // A retry before a frame must not consume the request.
+    precondition(mic.take())
+    precondition(!mic.take())
+    mic.arm(true)
+    mic.cancel()
+    precondition(!mic.take())
+    mic.arm(false)
+    precondition(!mic.take())
     microphonePermission()
     visibleCrop()
     lensSize()
@@ -21,6 +32,18 @@ import Foundation
     precondition(start == CGPoint(x: 250, y: 100))
     let moved = TrackpadPosition.moved(start, by: CGPoint(x: -30, y: 15), viewport: crop, image: image)
     precondition(moved == CGPoint(x: 220, y: 115))
+    let smaller = CGRect(x: 0, y: 0, width: 320, height: 160)
+    let scaled = TrackpadPosition.resized(moved, from: image, to: smaller)
+    precondition(scaled == CGPoint(x: 176, y: 92))
+    precondition(TrackpadPosition.resized(scaled, from: smaller, to: image) == moved)
+    precondition(TrackpadPosition.resized(start, from: .zero, to: image) == nil)
+    let original = TouchPoint(moved!, within: image)!
+    let afterResize = TouchPoint(scaled!, within: smaller)!
+    precondition(TouchAction.tap(original).command(display: 1) == "tap 1 5500 5750")
+    precondition(TouchAction.tap(afterResize).command(display: 1) == "tap 1 5500 5750")
+    let origin = TouchPoint(start!, within: image)!
+    precondition(TouchAction.drag(origin, afterResize).command(display: 1) == "drag 1 6250 5000 5500 5750")
+    precondition(TouchAction.scroll(afterResize, -3).command(display: 1) == "scroll 1 5500 5750 -3")
     let edge = TrackpadPosition.moved(moved, by: CGPoint(x: 900, y: -900), viewport: crop, image: image)!
     precondition(crop.contains(edge) && edge.y == 50 && edge.x > 299)
     precondition(TrackpadPosition.moved(edge, by: .zero, viewport: .zero, image: image) == nil)

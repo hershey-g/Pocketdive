@@ -10,6 +10,8 @@ trap 'rm "$scratch/PrivateProtocol.swift" "$scratch/private-viewer-tests" 2>/dev
   printf '%s\n' 'import Foundation' '#if canImport(CoreGraphics)' 'import CoreGraphics' '#endif'
   sed -n '/^enum PrivateDisplay:/,/^\/\/ Serialize audio submission/{ /^\/\/ Serialize audio submission/!p; }' \
     "$root/Link.swift"
+  sed -n '/^struct TouchPoint {/,/^\/\/ Local navigation/{ /^\/\/ Local navigation/!p; }' \
+    "$root/Pairhop.swift"
 } > "$scratch/PrivateProtocol.swift"
 swiftc "$scratch/PrivateProtocol.swift" "$root/Tests/iphone/PrivateViewerTests.swift" \
   -o "$scratch/private-viewer-tests"

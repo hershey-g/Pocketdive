@@ -104,7 +104,8 @@ struct Home: View {
   @State private var trustedName = MenuNames.fallbackMac
   @State private var trustedDetail: String?
   @AppStorage("startWithMic") private var startWithMic = true
-  @State private var connecting = false
+  @State private var trustedStart: UUID?
+  private var connecting: Bool { trustedStart != nil }
   @State private var forgetMac = false
   @State private var trustNotice = ""
   @Environment(\.scenePhase) var phase
@@ -232,6 +233,7 @@ struct Home: View {
       }
   }
   private func sceneChanged() {
+    if phase == .background { trustedStart = nil }
     #if DEBUG
       print("[menu] scene", phase)
     #endif
@@ -339,11 +341,13 @@ struct Home: View {
   /// One tap: Face ID unlocks the trusted invite, then it reconnects like a restored session.
   private func connectTrusted() {
     guard !connecting else { return }
-    connecting = true
+    let attempt = UUID()
+    trustedStart = attempt
     let enableMic = startWithMic
     Task {
       let result = await Task.detached { Vault.readTrusted() }.value
-      connecting = false
+      guard trustedStart == attempt else { return }
+      trustedStart = nil
       switch result {
       case .found(let invite):
         stopLens()
@@ -526,6 +530,7 @@ struct Home: View {
       }.padding(22)
     }
     .background(ink.ignoresSafeArea())
+    .onDisappear { trustedStart = nil }
     .navigationTitle("Computer").navigationBarTitleDisplayMode(.inline).toolbar(.visible, for: .navigationBar)
   }
 
@@ -890,6 +895,7 @@ struct RemoteCanvas: View {
       }
       DesktopSurface(frame: frame, zoomTick: zoomTick, screen: screen, onDetail: onDetail,
         controlled: onTouch != nil, trackpad: trackpad, framing: framing, framingKey: framingKey)
+        .accessibilityLabel("Shared computer screen")
     }
   }
 }
@@ -1043,14 +1049,15 @@ final class DesktopScroll: UIScrollView, UIScrollViewDelegate {
   }
 
   @objc private func moveCursor(_ gesture: UIPanGestureRecognizer) {
-    guard controlled, gesture.numberOfTouches == 1, !isZooming, !isDragging,
-      gesture.state == .began || gesture.state == .changed else { return }
     let delta = gesture.translation(in: picture)
     gesture.setTranslation(.zero, in: picture)
+    guard controlled, gesture.numberOfTouches == 1, !isZooming, !isDragging,
+      gesture.state == .began || gesture.state == .changed else { return }
     updateCursor(delta)
   }
 
   private func updateCursor(_ delta: CGPoint = .zero) {
+    guard !restoringFraming else { return }
     guard controlled, picture.image != nil,
       let next = TrackpadPosition.moved(cursor, by: delta, viewport: convert(bounds, to: picture),
         image: picture.bounds) else {
@@ -1081,6 +1088,7 @@ final class DesktopScroll: UIScrollView, UIScrollViewDelegate {
       viewport != bounds.size
     else { return }
     let previous = framingKey.flatMap { framing?.positions[$0] }
+    let oldBounds = picture.bounds
     restoringFraming = true
     viewport = bounds.size
     setZoomScale(1, animated: false)
@@ -1099,6 +1107,7 @@ final class DesktopScroll: UIScrollView, UIScrollViewDelegate {
         x: min(max(center.x - bounds.width / 2, -contentInset.left), contentSize.width - bounds.width + contentInset.right),
         y: min(max(center.y - bounds.height / 2, -contentInset.top), contentSize.height - bounds.height + contentInset.bottom))
     }
+    cursor = TrackpadPosition.resized(cursor, from: oldBounds, to: picture.bounds)
     restoringFraming = false
     updateCursor()
     reportDetail()
@@ -1145,7 +1154,8 @@ final class DesktopScroll: UIScrollView, UIScrollViewDelegate {
     }
     let w = bounds.width / 2.5
     let h = bounds.height / 2.5
-    let c = CGPoint(x: picture.bounds.midX, y: picture.bounds.midY)
+    let center = CGPoint(x: picture.bounds.midX, y: picture.bounds.midY)
+    let c = controlled ? (cursor ?? center) : center
     zoom(to: CGRect(x: c.x - w / 2, y: c.y - h / 2, width: w, height: h), animated: true)
   }
   @objc func fitOrFill(_ tap: UITapGestureRecognizer) {

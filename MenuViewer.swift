@@ -39,7 +39,7 @@ final class MenuViewer: NSObject, ObservableObject, WKNavigationDelegate {
   @Published private(set) var touchControl = TouchControlMode.viewOnly
   @Published private(set) var talking = false
   @Published private(set) var startingMic = false
-  private var micOnFirstFrame = false
+  private var micOnFirstFrame = SessionMicStart()
   private var micPermission = PrivateMicPermission()
   private var micStart: UUID?
   @Published private(set) var talk = TalkState.off {
@@ -170,7 +170,7 @@ final class MenuViewer: NSObject, ObservableObject, WKNavigationDelegate {
     self.invite = restoring ? nil : invite
     recovery = restoring ? invite : nil
     beganTrusted = restoring && trusted
-    micOnFirstFrame = beganTrusted && startWithMic
+    micOnFirstFrame.arm(beganTrusted && startWithMic)
     trustedLink = beganTrusted ? invite.link : nil
     super.init()
     micPermission.move(to: .active)
@@ -393,7 +393,7 @@ final class MenuViewer: NSObject, ObservableObject, WKNavigationDelegate {
       menuTrace("suspend")
     #endif
     active = false
-    micOnFirstFrame = false
+    micOnFirstFrame.cancel()
     cancelWinddown()
     stopAttempt()
     if recovery != nil { phase = .reconnecting }
@@ -772,8 +772,7 @@ final class MenuViewer: NSObject, ObservableObject, WKNavigationDelegate {
       #endif
       image = frame
       webView?.evaluateJavaScript("frameDisplayed()", completionHandler: nil)
-      if micOnFirstFrame {
-        micOnFirstFrame = false
+      if micOnFirstFrame.take() {
         if capabilities.voice { requestMic() }
       }
     case ("ended", _):
@@ -1012,7 +1011,7 @@ final class MenuViewer: NSObject, ObservableObject, WKNavigationDelegate {
   /// Turns the phone microphone off. `verify` also asks the Mac to confirm
   /// that Skydive stopped listening, when the Mac supports it.
   func stopTalking(verify: Bool = false, notice: String? = nil) {
-    micOnFirstFrame = false
+    micOnFirstFrame.cancel()
     let wasTalking = talking || micStart != nil
     endVoice()
     guard case .approved = phase, webView != nil else { return }
@@ -1267,7 +1266,6 @@ struct MenuScreen: View {
     }
     return RemoteCanvas(frame: frame, zoomTick: zoom, screen: viewer.display,
       onDetail: viewer.setScreenDetail, onTouch: touch)
-      .accessibilityLabel("Shared Mac screen")
   }
 
   private func upright(_ frame: UIImage) -> some View {

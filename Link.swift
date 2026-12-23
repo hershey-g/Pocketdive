@@ -363,6 +363,12 @@ struct PrivateFrameGate {
 
 // All geometry is in unscaled picture coordinates. No gesture emits a host event.
 enum TrackpadPosition {
+  static func resized(_ point: CGPoint?, from old: CGRect, to new: CGRect) -> CGPoint? {
+    guard let point, !old.isEmpty, !new.isEmpty else { return nil }
+    return CGPoint(x: new.minX + (point.x - old.minX) * new.width / old.width,
+      y: new.minY + (point.y - old.minY) * new.height / old.height)
+  }
+
   static func moved(_ current: CGPoint?, by delta: CGPoint, viewport: CGRect, image: CGRect) -> CGPoint? {
     let visible = viewport.intersection(image)
     guard !visible.isEmpty, delta.x.isFinite, delta.y.isFinite else { return nil }
@@ -370,6 +376,16 @@ enum TrackpadPosition {
     return CGPoint(x: min(visible.maxX.nextDown, max(visible.minX, p.x + delta.x)),
       y: min(visible.maxY.nextDown, max(visible.minY, p.y + delta.y)))
   }
+}
+
+struct SessionMicStart {
+  private var pending = false
+  mutating func arm(_ enabled: Bool) { pending = enabled }
+  mutating func take() -> Bool {
+    defer { pending = false }
+    return pending
+  }
+  mutating func cancel() { pending = false }
 }
 
 enum TouchControlMode: Equatable {
@@ -635,11 +651,11 @@ private final class PrivateAudioTurn: @unchecked Sendable {
     }
     save(list.filter { $0.id != p.id } + [p])
   }
-  private var micOnFirstFrame = false
+  private var micOnFirstFrame = SessionMicStart()
 
   func connect(_ p: Peer, startWithMic: Bool = false) {
     close()
-    micOnFirstFrame = startWithMic
+    micOnFirstFrame.arm(startWithMic)
     selected = p
     status = "Connecting"
     open(p)
@@ -699,8 +715,7 @@ private final class PrivateAudioTurn: @unchecked Sendable {
             }
             if receivedDisplay == display {
               image = img
-              if micOnFirstFrame {
-                micOnFirstFrame = false
+              if micOnFirstFrame.take() {
                 requestMicrophone(bluetoothOnly: metaActive)
               }
             }
@@ -858,7 +873,9 @@ private final class PrivateAudioTurn: @unchecked Sendable {
   }
   private func releaseSocket() {
     stopTouchControl()
-    mute()
+    // Retrying a socket before the first frame keeps the original start choice.
+    micPermission.cancel()
+    stopMicrophone()
     timeout?.cancel()
     timeout = nil
     task?.cancel(with: .goingAway, reason: nil)
@@ -874,6 +891,7 @@ private final class PrivateAudioTurn: @unchecked Sendable {
     retry?.cancel()
     retry = nil
     if selected != nil { onConnectionLoss?() }
+    micOnFirstFrame.cancel()
     releaseSocket()
     selected = nil
     shownFrame = false
@@ -906,7 +924,7 @@ private final class PrivateAudioTurn: @unchecked Sendable {
   }
 
   func micSceneChanged(_ scene: PrivateMicPermission.Scene) {
-    if scene == .background { micOnFirstFrame = false }
+    if scene == .background { micOnFirstFrame.cancel() }
     micPermission.move(to: scene)
     if scene == .active {
       startApprovedMicrophone()
@@ -964,7 +982,7 @@ private final class PrivateAudioTurn: @unchecked Sendable {
     alert = "Microphone changed. Turn the mic back on to use the current input."
   }
   func mute() {
-    micOnFirstFrame = false
+    micOnFirstFrame.cancel()
     micPermission.cancel()
     stopMicrophone()
   }
