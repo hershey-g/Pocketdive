@@ -41,7 +41,7 @@ async function check(browserType, hasDownload) {
       assert.match(await project.innerText(), /Free and open source\./)
       const github = project.getByRole("link", { name: "GitHub", exact: true })
       assert(await github.isVisible())
-      assert.equal(await github.getAttribute("href"), "https://github.com/hershey-g/pairhop/tree/rename/pairhop")
+      assert.equal(await github.getAttribute("href"), "https://github.com/hershey-g/pairhop/tree/pairhop")
       assert.equal(await github.getAttribute("target"), "_blank")
       assert.equal(await github.getAttribute("rel"), "noopener noreferrer")
       const source = project.getByRole("link", { name: "Source code" })
@@ -49,7 +49,7 @@ async function check(browserType, hasDownload) {
       assert(await source.evaluate((link) => link.hasAttribute("download")))
       const href = await source.getAttribute("href")
       if (hasDownload) assert.match(href, /^\/downloads\/Pairhop-\d+\.\d+\.\d+-source\.zip$/)
-      else assert.equal(href, "https://github.com/hershey-g/pairhop/archive/refs/heads/rename/pairhop.zip")
+      else assert.equal(href, "https://github.com/hershey-g/pairhop/archive/refs/heads/pairhop.zip")
     }
     await checkSource(page)
     const shot = async (view, name) => {
@@ -85,7 +85,7 @@ async function check(browserType, hasDownload) {
       const voiceSource = page.getByRole("dialog").getByRole("link", { name: "download the source code" })
       assert.equal(
         await voiceSource.getAttribute("href"),
-        "https://github.com/hershey-g/pairhop/archive/refs/heads/rename/pairhop.zip",
+        "https://github.com/hershey-g/pairhop/archive/refs/heads/pairhop.zip",
       )
       return
     }

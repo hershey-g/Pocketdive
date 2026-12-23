@@ -66,13 +66,13 @@ export function Brand() {
     </div>
   )
 }
-const sourceURL = macVersion ? archive("source") : "https://github.com/hershey-g/pairhop/archive/refs/heads/rename/pairhop.zip"
+const sourceURL = macVersion ? archive("source") : "https://github.com/hershey-g/pairhop/archive/refs/heads/pairhop.zip"
 
 function ProjectLink() {
   return (
     <div className="project">
       <span>Free and open source.</span>
-      <a href="https://github.com/hershey-g/pairhop/tree/rename/pairhop" target="_blank" rel="noopener noreferrer">
+      <a href="https://github.com/hershey-g/pairhop/tree/pairhop" target="_blank" rel="noopener noreferrer">
         GitHub <ArrowUpRight size={15} />
       </a>
       <a href={sourceURL} download>
