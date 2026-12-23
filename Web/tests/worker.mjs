@@ -161,7 +161,7 @@ try {
     assert.equal((await call({ id, action: "read", slot: "offer" })).body.box, offer)
   })
   await check("turn is 403 when the room has no TURN", async () => {
-    assert.equal((await call({ id, action: "turn", owner }, { "x-pairhop-host": hostToken })).status, 403)
+    assert.equal((await call({ id, action: "turn", owner }, { "x-pocketdive-host": hostToken })).status, 403)
   })
   await check("bad slot is 400", async () => {
     assert.equal((await call({ id, action: "read", slot: "room" })).status, 400)
@@ -188,12 +188,12 @@ try {
   await check("create with a registered host token gets turn:true", async () => {
     const res = await call(
       { id: token(), action: "create", owner: token() },
-      { "x-pairhop-host": hostToken },
+      { "x-pocketdive-host": hostToken },
     )
     assert.deepEqual(res.body, { ok: true, turn: true })
     const other = await call(
       { id: token(), action: "create", owner: token() },
-      { "x-pairhop-host": token() },
+      { "x-pocketdive-host": token() },
     )
     assert.deepEqual(other.body, { ok: true, turn: false })
   })
@@ -202,7 +202,7 @@ try {
   const pairFast = async (ip) => {
     const tid = token(),
       towner = token(),
-      auth = { "x-pairhop-host": hostToken, ...(ip ? { "cf-connecting-ip": ip } : {}) }
+      auth = { "x-pocketdive-host": hostToken, ...(ip ? { "cf-connecting-ip": ip } : {}) }
     const created = await post({ id: tid, action: "create", owner: towner }, auth)
     const sent = await post({ id: tid, action: "send", slot: "hello", box: box() }, auth)
     const turn = await post({ id: tid, action: "turn", owner: towner }, auth)
@@ -220,7 +220,7 @@ try {
   await check("turn needs the host token and a hello", async () => {
     const tid = token(),
       towner = token(),
-      auth = { "x-pairhop-host": hostToken }
+      auth = { "x-pocketdive-host": hostToken }
     assert.equal((await call({ id: tid, action: "create", owner: towner }, auth)).status, 200)
     assert.equal((await call({ id: tid, action: "turn", owner: towner })).status, 403)
     assert.equal((await call({ id: tid, action: "turn", owner: token() }, auth)).status, 403)

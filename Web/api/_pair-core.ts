@@ -63,7 +63,7 @@ export async function readBody(req: Request, limited: Limiter): Promise<Response
   return { body }
 }
 
-// Room logic. `host` is the x-pairhop-host header. Must run against a store
+// Room logic. `host` is the x-pocketdive-host header. Must run against a store
 // that is consistent for this room id.
 export async function handleBody(body: any, host: string | null, deps: PairDeps): Promise<Response> {
   const { store: db, limited, env } = deps
@@ -164,5 +164,5 @@ export async function handleBody(body: any, host: string | null, deps: PairDeps)
 export async function handlePair(req: Request, deps: PairDeps): Promise<Response> {
   const parsed = await readBody(req, deps.limited)
   if (parsed instanceof Response) return parsed
-  return handleBody(parsed.body, req.headers.get("x-pairhop-host"), deps)
+  return handleBody(parsed.body, req.headers.get("x-pocketdive-host"), deps)
 }
