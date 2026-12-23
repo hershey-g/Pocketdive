@@ -1,4 +1,6 @@
 // SPDX-License-Identifier: GPL-3.0-only
-// The public TestFlight invite for the iPhone app. Leave empty until Apple
-// approves the external beta; the page then shows "Beta invite coming soon".
+// The public TestFlight invite for the iPhone app. Leave empty and the page
+// shows "Beta invite coming soon". While Apple is still reviewing the beta,
+// keep TESTFLIGHT_PENDING_REVIEW true so the page says so under the button.
 export const TESTFLIGHT_URL = ""
+export const TESTFLIGHT_PENDING_REVIEW = true
