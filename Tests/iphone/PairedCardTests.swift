@@ -128,8 +128,8 @@ extension TrustTests {
     check("home: trusted subtitle is not No paired computers",
       !MenuTrust.homeSubtitle(trusted: true, savedCount: 0).contains("No paired computers"))
     check("home: empty subtitle", MenuTrust.homeSubtitle(trusted: false, savedCount: 0) == "No paired computers")
-    check("home: saved subtitle", MenuTrust.homeSubtitle(trusted: false, savedCount: 2) == "2 paired \u{00b7} Tap to connect")
-    check("home: trusted counts the Mac", MenuTrust.homeSubtitle(trusted: true, savedCount: 2) == "3 paired \u{00b7} Tap to connect")
+    check("home: saved subtitle", MenuTrust.homeSubtitle(trusted: false, savedCount: 2) == "2 paired \u{00b7} Choose a computer")
+    check("home: trusted counts the Mac", MenuTrust.homeSubtitle(trusted: true, savedCount: 2) == "3 paired \u{00b7} Choose a computer")
 
     // The answer: `device` on every join, the three flags on the first join only.
     let sdp = MenuDescription(type: "answer", sdp: "x")

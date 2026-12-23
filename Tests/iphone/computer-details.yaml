@@ -1,0 +1,15 @@
+# Launch a fresh Debug simulator with -pdshot home-trusted.
+appId: local.pocketdive.client
+---
+- assertVisible: ".*Studio Mac.*"
+- assertNotVisible: "Start session"
+- tapOn: ".*Studio Mac.*"
+- assertVisible: "Start session"
+- assertVisible: "Pair again"
+- tapOn: "Pair again"
+- assertVisible: "Pair a computer"
+- tapOn: "Close"
+- assertVisible: "Start session"
+- back
+- assertNotVisible: "Start session"
+- assertVisible: ".*Studio Mac.*"

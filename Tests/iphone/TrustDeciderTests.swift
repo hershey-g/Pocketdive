@@ -46,7 +46,7 @@ extension TrustTests {
     // copy, exactly as the spec words it, with no em or en dashes.
     check("copy: unreachable",
       MenuTrust.unreachableMessage
-        == "Your Mac isn't reachable. Make sure Pocketdive is running and the Mac is awake and unlocked.")
+        == "Wake and unlock your Mac, then open Pairhop. If it shows a QR code, pair again.")
     check("copy: forgotten",
       MenuTrust.forgottenMessage == "This Mac forgot your iPhone. Scan a fresh QR to pair again.")
     check("copy: connect label", MenuTrust.connectLabel == "Start session")

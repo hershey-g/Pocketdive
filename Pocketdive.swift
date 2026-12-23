@@ -46,21 +46,45 @@ struct MicLabel: View {
   }
 }
 
-struct Monitor: View {
-  let i: Int
+private struct ComputerIcon: View {
+  let mac: Bool
+  private let silver = LinearGradient(colors: [.gray, .white, .gray], startPoint: .leading, endPoint: .trailing)
+
   var body: some View {
     VStack(spacing: 0) {
-      PairhopIcon().frame(width: 82, height: 51)
-        .background(Color(red: 18/255, green: 194/255, blue: 176/255)).clipShape(.rect(cornerRadius: 4))
-        .padding(3).background(.black, in: .rect(cornerRadius: 6)).overlay(
-          RoundedRectangle(cornerRadius: 6).stroke(.gray))
-      if i != 0 { Rectangle().fill(.gray).frame(width: 11, height: 7) }
-      Capsule().fill(
-        .linearGradient(colors: [.gray, .white, .gray], startPoint: .leading, endPoint: .trailing)
-      ).frame(width: i == 0 ? 99 : 38, height: 4)
-    }.frame(width: 100).saturation(i == 2 ? 0 : 1).opacity(i == 2 ? 0.45 : 1)
+      ZStack {
+        if mac {
+          LinearGradient(colors: [.indigo, .pink, .orange], startPoint: .topLeading, endPoint: .bottomTrailing)
+          Image(systemName: "apple.logo").font(.system(size: 23)).foregroundStyle(.white)
+          Capsule().fill(.black).frame(width: 13, height: 5).frame(maxHeight: .infinity, alignment: .top)
+        } else {
+          LinearGradient(colors: [Color.blue, .indigo, .black], startPoint: .topLeading, endPoint: .bottomTrailing)
+          Grid(horizontalSpacing: 1.5, verticalSpacing: 1.5) {
+            ForEach(0..<2) { _ in
+              GridRow {
+                Rectangle()
+                Rectangle()
+              }
+            }
+          }.frame(width: 21, height: 21).foregroundStyle(.white)
+        }
+      }
+      .frame(width: mac ? 76 : 84, height: 49)
+      .clipShape(.rect(cornerRadius: 3)).padding(3)
+      .background(.black, in: .rect(cornerRadius: 6))
+      .overlay(RoundedRectangle(cornerRadius: 6).stroke(.gray))
+      if mac {
+        UnevenRoundedRectangle(bottomLeadingRadius: 6, bottomTrailingRadius: 6)
+          .fill(silver).frame(width: 100, height: 5)
+          .overlay(alignment: .top) { Capsule().fill(.gray).frame(width: 18, height: 2) }
+      } else {
+        Rectangle().fill(silver).frame(width: 12, height: 9)
+        Capsule().fill(silver).frame(width: 40, height: 4)
+      }
+    }.frame(width: 100, height: 74).accessibilityHidden(true)
   }
 }
+
 struct Home: View {
   @StateObject var link = Link()
   @StateObject private var lens = MetaLens()
@@ -86,11 +110,14 @@ struct Home: View {
     ZStack {
       ink.ignoresSafeArea()
       if let menu {
-        MenuScreen(viewer: menu, close: closeMenu)
+        MenuScreen(viewer: menu, close: closeMenu) {
+          closeMenu()
+          pair = true
+        }
       } else if let p = link.selected {
         session(p)
       } else {
-        devices
+        NavigationStack { devices.background(ink.ignoresSafeArea()) }
       }
       if privacy { ink.ignoresSafeArea() }
     }.buttonStyle(.plain).tint(ocean)
@@ -414,43 +441,58 @@ struct Home: View {
       }
     }.padding(24).padding(.top, 12).presentationDragIndicator(.visible)
   }
-  /// The paired Mac: its name, where it was last reached, a big Start session (Face ID, no QR) and a way to forget it.
-  var pairedCard: some View {
-    VStack(alignment: .leading, spacing: 16) {
-      HStack(alignment: .top, spacing: 12) {
-        Image(systemName: "laptopcomputer").font(.system(size: 20, weight: .semibold)).foregroundStyle(ocean)
-          .frame(width: 44, height: 44).background(panel, in: .circle).accessibilityHidden(true)
-        VStack(alignment: .leading, spacing: 3) {
-          Text(MenuTrust.pairedTitle).font(.caption.weight(.semibold)).textCase(.uppercase)
-            .foregroundStyle(.secondary)
-          Text(trustedName).font(.title3.bold()).lineLimit(2).truncationMode(.tail)
-            .fixedSize(horizontal: false, vertical: true)
+  // A nil peer is the Face ID Mac. Private peers keep their own transport and credentials.
+  private func computerRow(_ peer: Peer?) -> some View {
+    let mac = peer == nil || peer?.os == "darwin"
+    let name = peer?.name ?? trustedName
+    let detail = peer == nil ? trustedDetail : peer?.ip
+    return NavigationLink {
+      ScrollView {
+        VStack(spacing: 18) {
+          ComputerIcon(mac: mac).scaleEffect(1.6).frame(height: 135)
+          Text(name).font(.title.bold()).multilineTextAlignment(.center)
+          Text(mac ? "macOS" : "Windows").foregroundStyle(.secondary)
+          if let detail { Text(detail).font(.subheadline).foregroundStyle(ocean) }
+          Button {
+            if let peer { link.connect(peer) } else { connectTrusted() }
+          } label: {
+            HStack {
+              if connecting { ProgressView().tint(ink) }
+              else { Image(systemName: peer == nil ? "faceid" : "play.fill") }
+              Text(MenuTrust.connectLabel)
+            }.font(.title3.bold()).frame(maxWidth: .infinity).padding()
+              .foregroundStyle(ink).background(ocean, in: .capsule)
+          }.disabled(connecting)
+          if peer == nil {
+            Button("Pair again") { pair = true }.foregroundStyle(ocean).frame(minHeight: 44)
+          }
+          forgetButton(peer).foregroundStyle(.red).frame(minHeight: 44)
+        }.padding(22)
+      }
+      .background(ink.ignoresSafeArea())
+      .navigationTitle("Computer").navigationBarTitleDisplayMode(.inline).toolbar(.visible, for: .navigationBar)
+    } label: {
+      HStack(spacing: 14) {
+        ComputerIcon(mac: mac)
+        VStack(alignment: .leading, spacing: 6) {
+          Text(name).font(.headline).lineLimit(2)
+          Text(mac ? "macOS" : "Windows").font(.subheadline).foregroundStyle(.secondary)
+          if let detail {
+            Text(detail).font(.caption).foregroundStyle(ocean).lineLimit(2)
+          }
         }
         Spacer(minLength: 0)
-        Menu {
-          Button(MenuTrust.forgetLabel, role: .destructive) { forgetMac = true }
-        } label: {
-          Image(systemName: "ellipsis").font(.system(size: 18, weight: .semibold)).foregroundStyle(.secondary)
-            .frame(width: 44, height: 44).contentShape(.rect)
-        }.accessibilityLabel("More options")
-      }
-      if let trustedDetail {
-        // Full width, under the header, so it does not wrap around the menu button.
-        Text(trustedDetail).font(.footnote).foregroundStyle(.secondary).lineLimit(2)
-          .frame(maxWidth: .infinity, alignment: .leading).padding(.top, -6)
-      }
-      Button { connectTrusted() } label: {
-        HStack(spacing: 10) {
-          if connecting { ProgressView().tint(ink) } else { Image(systemName: "faceid") }
-          Text(MenuTrust.connectLabel)
-        }.font(.title3.weight(.semibold)).frame(maxWidth: .infinity).padding(.vertical, 18)
-          .foregroundStyle(ink).background(ocean, in: .capsule)
-      }.disabled(connecting)
-    }
-    .padding(18).background(panel, in: .rect(cornerRadius: 22))
-    .contextMenu { Button(MenuTrust.forgetLabel, role: .destructive) { forgetMac = true } }
-    .accessibilityElement(children: .contain)
+        Image(systemName: "chevron.right").foregroundStyle(.secondary).font(.footnote.bold())
+      }.padding(16).frame(minHeight: 116).background(panel, in: .rect(cornerRadius: 22))
+    }.contextMenu { forgetButton(peer) }
   }
+
+  private func forgetButton(_ peer: Peer?) -> some View {
+    Button(peer == nil ? MenuTrust.forgetLabel : "Forget computer", role: .destructive) {
+      if let peer { remove = peer } else { forgetMac = true }
+    }
+  }
+
   var devices: some View {
     VStack(alignment: .leading, spacing: 0) {
       HStack(spacing: 14) {
@@ -472,13 +514,13 @@ struct Home: View {
       ScrollView {
         VStack(spacing: 14) {
           if MenuTrust.home(hasTrusted: trusted, hasSession: menu != nil || link.selected != nil) == .connect {
-            pairedCard
+            computerRow(nil)
           }
           if link.list.isEmpty && trusted == false {
             VStack(spacing: 20) {
               HStack(spacing: 6) {
-                Monitor(i: 0)
-                Monitor(i: 1)
+                ComputerIcon(mac: true)
+                ComputerIcon(mac: false)
               }.padding(.top, 8)
               Text("Connect your first computer").font(.title3.bold())
               Text("Connect over Wi-Fi or a private VPN to see your computer and talk to it.")
@@ -486,30 +528,11 @@ struct Home: View {
                   .horizontal, 14)
             }.padding(.bottom, 20)
           }
-          ForEach(link.list) { p in
-            Button {
-              link.connect(p)
-            } label: {
-              HStack(spacing: 14) {
-                Monitor(i: p.os == "darwin" ? 0 : 1)
-                VStack(alignment: .leading, spacing: 6) {
-                  Text(p.name).font(.headline).lineLimit(2)
-                  Text(p.os == "darwin" ? "macOS" : "Windows").font(.subheadline).foregroundStyle(
-                    .secondary)
-                  Text(p.ip).font(.caption.monospacedDigit()).foregroundStyle(ocean)
-                }
-                Spacer(minLength: 0)
-                Image(systemName: "chevron.right").foregroundStyle(.secondary).font(
-                  .footnote.bold())
-              }.padding(.horizontal, 16).frame(minHeight: 119).background(
-                panel, in: .rect(cornerRadius: 22))
-            }.contextMenu { Button("Forget computer", role: .destructive) { remove = p } }
-          }
+          ForEach(link.list) { peer in computerRow(peer) }
           Button {
             pair = true
           } label: {
-            if trusted {
-              // Start session is the one prominent button, so pairing another computer is quieter.
+            if trusted || !link.list.isEmpty {
               Label("Pair a computer", systemImage: "plus.circle").font(.subheadline.weight(.semibold)).frame(
                 maxWidth: .infinity
               ).padding(.vertical, 12).foregroundStyle(ocean).background(panel, in: .capsule)
@@ -535,6 +558,7 @@ struct Home: View {
         .secondary
       ).frame(maxWidth: .infinity).padding()
     }.padding(.horizontal, 20).padding(.top, 10)
+      .navigationTitle("Computers").toolbar(.hidden, for: .navigationBar)
   }
   private func clearLensContent() {
     snapshotAt = nil
