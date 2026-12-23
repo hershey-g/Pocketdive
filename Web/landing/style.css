@@ -141,3 +141,5 @@ h3 { font-weight: 700; font-size: 20px; letter-spacing: -0.01em; }
   .by { font-size: 13px; }
   .actions .btn { flex: 1 1 auto; }
 }
+
+.sprite{position:absolute;width:0;height:0;overflow:hidden}
