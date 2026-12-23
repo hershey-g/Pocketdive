@@ -127,7 +127,7 @@ export async function handleBody(body: any, host: string | null, deps: PairDeps)
           method: "POST",
           headers: {
             Authorization: "Bearer " + secret,
-            "User-Agent": "Pocketdive/0.4",
+            "User-Agent": "Pairhop/0.4",
             "Content-Type": "application/json",
           },
           body: JSON.stringify({ ttl: 7200 }),

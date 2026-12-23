@@ -43,7 +43,7 @@ cd pairhop
 bash setup-mac.sh
 ```
 
-After the self-test passes, move **Pocketdive.app** from the printed output folder to Applications and open it. (The internal app name is still Pocketdive while the rename finishes.) A local development build is ad hoc signed. Use your own build or a verified, notarized release. Never disable Gatekeeper to run someone else's copy.
+After the self-test passes, move **Pairhop.app** from the printed output folder to Applications and open it. A local development build is ad hoc signed. Use your own build or a verified, notarized release. Never disable Gatekeeper to run someone else's copy.
 
 - Open [Skydive](https://help.openai.com/en/articles/20001745-using-skydive-on-your-mac) in ChatGPT if prompted. Allow **Screen Recording** to see your displays.
 - For voice, choose **Agree & Install** only if prompted. Pairhop downloads the pinned BlackHole 2ch driver from its publisher. First install needs administrator approval and a restart. **View license** shows the full terms.

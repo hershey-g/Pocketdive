@@ -15,9 +15,9 @@
             <BuildableReference
                BuildableIdentifier = "primary"
                BlueprintIdentifier = "51ECC80AF4EDB509B0084F47"
-               BuildableName = "Pocketdive.app"
-               BlueprintName = "Pocketdive"
-               ReferencedContainer = "container:Pocketdive.xcodeproj">
+               BuildableName = "Pairhop.app"
+               BlueprintName = "Pairhop"
+               ReferencedContainer = "container:Pairhop.xcodeproj">
             </BuildableReference>
          </BuildActionEntry>
       </BuildActionEntries>
@@ -31,9 +31,9 @@
          <BuildableReference
             BuildableIdentifier = "primary"
             BlueprintIdentifier = "51ECC80AF4EDB509B0084F47"
-            BuildableName = "Pocketdive.app"
-            BlueprintName = "Pocketdive"
-            ReferencedContainer = "container:Pocketdive.xcodeproj">
+            BuildableName = "Pairhop.app"
+            BlueprintName = "Pairhop"
+            ReferencedContainer = "container:Pairhop.xcodeproj">
          </BuildableReference>
       </MacroExpansion>
       <Testables>
@@ -54,9 +54,9 @@
          <BuildableReference
             BuildableIdentifier = "primary"
             BlueprintIdentifier = "51ECC80AF4EDB509B0084F47"
-            BuildableName = "Pocketdive.app"
-            BlueprintName = "Pocketdive"
-            ReferencedContainer = "container:Pocketdive.xcodeproj">
+            BuildableName = "Pairhop.app"
+            BlueprintName = "Pairhop"
+            ReferencedContainer = "container:Pairhop.xcodeproj">
          </BuildableReference>
       </BuildableProductRunnable>
    </LaunchAction>
@@ -71,9 +71,9 @@
          <BuildableReference
             BuildableIdentifier = "primary"
             BlueprintIdentifier = "51ECC80AF4EDB509B0084F47"
-            BuildableName = "Pocketdive.app"
-            BlueprintName = "Pocketdive"
-            ReferencedContainer = "container:Pocketdive.xcodeproj">
+            BuildableName = "Pairhop.app"
+            BlueprintName = "Pairhop"
+            ReferencedContainer = "container:Pairhop.xcodeproj">
          </BuildableReference>
       </BuildableProductRunnable>
    </ProfileAction>

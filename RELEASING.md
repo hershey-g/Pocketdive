@@ -12,10 +12,10 @@ Pairhop uses [GPL-3.0-only](LICENSE). Keep the version and SPDX identifier consi
 ```sh
 gitleaks git . --log-opts='--all --full-history' --redact=100
 review=$(mktemp -d)
-python3 scripts/source.py --output "$review/Pocketdive-source.zip"
-(cd "$review" && shasum -a 256 Pocketdive-source.zip > SHA256SUMS.txt)
-unzip -q "$review/Pocketdive-source.zip" -d "$review"
-gitleaks dir "$review/Pocketdive" --redact=100
+python3 scripts/source.py --output "$review/Pairhop-source.zip"
+(cd "$review" && shasum -a 256 Pairhop-source.zip > SHA256SUMS.txt)
+unzip -q "$review/Pairhop-source.zip" -d "$review"
+gitleaks dir "$review/Pairhop" --redact=100
 ```
 
 3. Inspect the extracted files and images for real invitations, screenshots and personal data. Build from the extracted folder. The exporter reads committed Git objects, checks Pairhop pairing formats and license metadata, and omits history. Automated scans cannot establish that all content is safe to publish.
@@ -35,7 +35,7 @@ Before deploying, complete the source review above and compare its ZIP with the 
 
 ## Check the public repository
 
-- Confirm that [GitHub](https://github.com/hershey-g/Pocketdive), the link on [pairhop.app](https://pairhop.app/) and the installation instructions point to the same project. Verify an anonymous clone and compare its license with the source ZIP.
+- Confirm that [GitHub](https://github.com/hershey-g/pairhop), the link on [pairhop.app](https://pairhop.app/) and the installation instructions point to the same project. Verify an anonymous clone and compare its license with the source ZIP.
 - Check [private reporting](SECURITY.md), secret scanning and branch protections. Keep fork workflows read-only and keep deployment credentials and metered TURN access out of preview builds.
 - Verify a change to the public website against a clean checkout. Publish the reviewed ZIP with that site so visitors can get the matching source even while development continues.
 
@@ -76,4 +76,4 @@ The script builds from the source archive, verifies both signatures, the team, t
 
 ## Hosting
 
-Deploy only the Web tree. Review origin checks in Host/webvoice.go and Mac/PocketdiveMac.swift before changing domains. Keep the previous origin serving compatible clients. Do not forward private QR fragments between websites. Use independent keys and a separate TURN budget for your own deployment. The [Web guide](Web/README.md) covers enrollment and direct-only operation.
+Deploy only the Web tree. Review origin checks in Host/webvoice.go and Mac/PairhopMac.swift before changing domains. Keep the previous origin serving compatible clients. Do not forward private QR fragments between websites. Use independent keys and a separate TURN budget for your own deployment. The [Web guide](Web/README.md) covers enrollment and direct-only operation.

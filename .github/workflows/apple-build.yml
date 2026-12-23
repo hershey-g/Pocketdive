@@ -9,10 +9,10 @@ on:
     paths:
       - '*.swift'
       - 'Info.plist'
-      - 'Pocketdive.entitlements'
+      - 'Pairhop.entitlements'
       - 'Tests/**'
       - 'Assets.xcassets/**'
-      - 'Pocketdive.xcodeproj/**'
+      - 'Pairhop.xcodeproj/**'
       - 'Mac/**'
       - 'setup-mac.sh'
       - '*.command'
@@ -55,7 +55,7 @@ jobs:
       - name: Verify the source archive without publishing it
         run: |
           python3 -m unittest discover -s scripts
-          python3 scripts/source.py --output "$RUNNER_TEMP/Pocketdive-source.zip"
+          python3 scripts/source.py --output "$RUNNER_TEMP/Pairhop-source.zip"
 
   compile:
     runs-on: xcode-27
@@ -66,16 +66,16 @@ jobs:
           persist-credentials: false
       - name: Type-check menu app
         run: |
-          plutil -lint Info.plist Pocketdive.entitlements Mac/Info.plist
+          plutil -lint Info.plist Pairhop.entitlements Mac/Info.plist
           xcrun swiftc -typecheck -target arm64-apple-macos14 Mac/*.swift
       - name: Test private iPhone viewer
         run: bash scripts/test_private_viewer.sh
       - name: Compile iPhone app without signing
         run: |
-          xcodebuild -quiet -project Pocketdive.xcodeproj -scheme Pocketdive -configuration Debug \
+          xcodebuild -quiet -project Pairhop.xcodeproj -scheme Pairhop -configuration Debug \
             -destination 'generic/platform=iOS' -derivedDataPath "$RUNNER_TEMP/iphone" \
             CODE_SIGNING_ALLOWED=NO build
-          app="$RUNNER_TEMP/iphone/Build/Products/Debug-iphoneos/Pocketdive.app"
+          app="$RUNNER_TEMP/iphone/Build/Products/Debug-iphoneos/Pairhop.app"
           icon=$(plutil -extract CFBundleIcons.CFBundlePrimaryIcon.CFBundleIconFiles.0 raw "$app/Info.plist")
           test -s "$app/${icon}@2x.png"
           cmp LICENSE "$app/LICENSE"
@@ -99,9 +99,9 @@ jobs:
           go vet ./...
       - name: Check the Mac app and helper deployment targets
         run: |
-          bash Mac/build-host.sh "$RUNNER_TEMP/pocketdive-host"
-          xcrun swiftc -target arm64-apple-macos14 Mac/*.swift -o "$RUNNER_TEMP/Pocketdive"
-          bash Mac/verify-target.sh "$RUNNER_TEMP/Pocketdive" "$RUNNER_TEMP/pocketdive-host"
+          bash Mac/build-host.sh "$RUNNER_TEMP/pairhop-host"
+          xcrun swiftc -target arm64-apple-macos14 Mac/*.swift -o "$RUNNER_TEMP/Pairhop"
+          bash Mac/verify-target.sh "$RUNNER_TEMP/Pairhop" "$RUNNER_TEMP/pairhop-host"
       - name: Check browser production build and notices
         run: |
           (cd Web && npm ci --ignore-scripts && npm run build)

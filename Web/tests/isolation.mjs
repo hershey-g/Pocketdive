@@ -15,7 +15,7 @@ async function pair() {
     isMobile: true,
     hasTouch: true,
   })
-  const host = spawn("../.build/pocketdive-host", [
+  const host = spawn("../.build/pairhop-host", [
     "-panel",
     "-pocket",
     "-demo",

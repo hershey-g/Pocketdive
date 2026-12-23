@@ -40,7 +40,7 @@ const smallDevice =
 
 declare const __MAC_VERSION__: string | null
 const macVersion = __MAC_VERSION__
-const archive = (kind: "Mac" | "source") => `/downloads/Pocketdive-${macVersion}-${kind}.zip`
+const archive = (kind: "Mac" | "source") => `/downloads/Pairhop-${macVersion}-${kind}.zip`
 
 export type Panel = "guide" | "audio" | "privacy" | "install"
 export type LiveProps = { s: State; link: Session; show: (which: Panel) => void }
@@ -66,13 +66,13 @@ export function Brand() {
     </div>
   )
 }
-const sourceURL = macVersion ? archive("source") : "https://github.com/hershey-g/Pocketdive/archive/refs/heads/rename/pairhop.zip"
+const sourceURL = macVersion ? archive("source") : "https://github.com/hershey-g/pairhop/archive/refs/heads/pairhop.zip"
 
 function ProjectLink() {
   return (
     <div className="project">
       <span>Free and open source.</span>
-      <a href="https://github.com/hershey-g/Pocketdive/tree/rename/pairhop" target="_blank" rel="noopener noreferrer">
+      <a href="https://github.com/hershey-g/pairhop/tree/pairhop" target="_blank" rel="noopener noreferrer">
         GitHub <ArrowUpRight size={15} />
       </a>
       <a href={sourceURL} download>
@@ -118,7 +118,7 @@ function Sheet({ panel, show, close }: { panel: Panel; show: (p: Panel) => void;
         {panel === "install" && macVersion && (
           <>
             <p>
-              Open the ZIP, move <strong>Pocketdive.app</strong> to Applications and open it. Scan the code from
+              Open the ZIP, move <strong>Pairhop.app</strong> to Applications and open it. Scan the code from
               the parachute in your Mac’s menu bar.
             </p>
             <p className="tip">
@@ -224,7 +224,7 @@ function Sheet({ panel, show, close }: { panel: Panel; show: (p: Panel) => void;
             ) : (
               <p>
                 {macVersion ? (
-                  "Open github.com/hershey-g/Pocketdive on your Mac to download Pairhop."
+                  "Open github.com/hershey-g/pairhop on your Mac to download Pairhop."
                 ) : (
                   <>
                     For voice,{" "}
@@ -460,7 +460,7 @@ export default function App() {
                 <h2>Start on your Mac</h2>
                 <p>
                   {macVersion
-                    ? "Visit github.com/hershey-g/Pocketdive on your Mac to download Pairhop. Scan the code in the Mac menu bar with your phone’s camera."
+                    ? "Visit github.com/hershey-g/pairhop on your Mac to download Pairhop. Scan the code in the Mac menu bar with your phone’s camera."
                     : "Open pairhop.app on your Mac, or click Pairhop in the menu bar. Scan the code with your phone’s camera."}
                 </p>
                 <ProjectLink />

@@ -5,7 +5,7 @@ body:
     attributes:
       value: |
         Use a fictional example. Omit live pairing data, device identifiers, logs and personal media.
-        Please [report security issues privately](https://github.com/hershey-g/Pocketdive/blob/main/SECURITY.md).
+        Please [report security issues privately](https://github.com/hershey-g/pairhop/blob/main/SECURITY.md).
   - type: textarea
     id: problem
     attributes:

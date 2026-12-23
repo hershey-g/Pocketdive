@@ -18,7 +18,7 @@ class SourceTests(unittest.TestCase):
             "Web/.vercel/project.json",
             "App.xcodeproj/xcuserdata/user",
             "driver.PKG",
-            "Pocketdive.app/Info.plist",
+            "Pairhop.app/Info.plist",
             "Host/host",
             "dist/output",
             "tests/session.har",
@@ -82,13 +82,13 @@ class SourceTests(unittest.TestCase):
             self.assertEqual((stage / "Web/index.html").read_bytes(), b"app")
             public = stage / "Web/public/source"
             self.assertEqual((public / "security.txt").read_bytes(), b"contact")
-            archive = public / "Pocketdive-source.zip"
+            archive = public / "Pairhop-source.zip"
             digest = hashlib.sha256(archive.read_bytes()).hexdigest()
             self.assertEqual((public / "SHA256SUMS.txt").read_text(), f"{digest}  {archive.name}\n")
             with zipfile.ZipFile(archive) as zipped:
-                self.assertEqual(sorted(zipped.namelist()), sorted("Pocketdive/" + n for n in files))
+                self.assertEqual(sorted(zipped.namelist()), sorted("Pairhop/" + n for n in files))
                 for name, data in files.items():
-                    self.assertEqual(zipped.read("Pocketdive/" + name), data)
+                    self.assertEqual(zipped.read("Pairhop/" + name), data)
             with self.assertRaises(FileExistsError):
                 source.stage_web(stage, files, modes)
 
@@ -116,6 +116,6 @@ class SourceTests(unittest.TestCase):
                 source.write_zip(one, files, modes)
             with zipfile.ZipFile(one) as archive:
                 self.assertEqual(archive.comment, b"")
-                self.assertEqual(archive.namelist(), ["Pocketdive/run.sh"])
-                self.assertEqual(archive.read("Pocketdive/run.sh"), b"original")
+                self.assertEqual(archive.namelist(), ["Pairhop/run.sh"])
+                self.assertEqual(archive.read("Pairhop/run.sh"), b"original")
                 self.assertEqual(archive.infolist()[0].external_attr >> 16, 0o100755)

@@ -109,7 +109,7 @@
 		AB0000000000000000000002 /* Debug */ = {
 			isa = XCBuildConfiguration;
 			buildSettings = {
-				CODE_SIGN_ENTITLEMENTS = ../../Pocketdive.entitlements;
+				CODE_SIGN_ENTITLEMENTS = ../../Pairhop.entitlements;
 				CODE_SIGN_STYLE = Automatic;
 				CURRENT_PROJECT_VERSION = 1;
 				DEVELOPMENT_TEAM = "";

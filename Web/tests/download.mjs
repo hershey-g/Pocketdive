@@ -10,7 +10,7 @@ import { join, resolve } from "node:path"
 import { chromium, webkit } from "playwright"
 import { preview } from "vite"
 
-const work = mkdtempSync(join(tmpdir(), "pocketdive-download-"))
+const work = mkdtempSync(join(tmpdir(), "pairhop-download-"))
 const target = join(work, "Web")
 const staged = process.argv[2]
 const bytes = (file) => readFileSync(join(target, "downloads", file))
@@ -41,15 +41,15 @@ async function check(browserType, hasDownload) {
       assert.match(await project.innerText(), /Free and open source\./)
       const github = project.getByRole("link", { name: "GitHub", exact: true })
       assert(await github.isVisible())
-      assert.equal(await github.getAttribute("href"), "https://github.com/hershey-g/Pocketdive/tree/rename/pairhop")
+      assert.equal(await github.getAttribute("href"), "https://github.com/hershey-g/pairhop/tree/pairhop")
       assert.equal(await github.getAttribute("target"), "_blank")
       assert.equal(await github.getAttribute("rel"), "noopener noreferrer")
       const source = project.getByRole("link", { name: "Source code" })
       assert(await source.isVisible())
       assert(await source.evaluate((link) => link.hasAttribute("download")))
       const href = await source.getAttribute("href")
-      if (hasDownload) assert.match(href, /^\/downloads\/Pocketdive-\d+\.\d+\.\d+-source\.zip$/)
-      else assert.equal(href, "https://github.com/hershey-g/Pocketdive/archive/refs/heads/rename/pairhop.zip")
+      if (hasDownload) assert.match(href, /^\/downloads\/Pairhop-\d+\.\d+\.\d+-source\.zip$/)
+      else assert.equal(href, "https://github.com/hershey-g/pairhop/archive/refs/heads/pairhop.zip")
     }
     await checkSource(page)
     const shot = async (view, name) => {
@@ -85,7 +85,7 @@ async function check(browserType, hasDownload) {
       const voiceSource = page.getByRole("dialog").getByRole("link", { name: "download the source code" })
       assert.equal(
         await voiceSource.getAttribute("href"),
-        "https://github.com/hershey-g/Pocketdive/archive/refs/heads/rename/pairhop.zip",
+        "https://github.com/hershey-g/pairhop/archive/refs/heads/pairhop.zip",
       )
       return
     }
@@ -109,9 +109,9 @@ async function check(browserType, hasDownload) {
         assert.equal(response.status(), 200)
         return response.body()
       }
-      assert((await published("Pocketdive-source.zip")).equals(bytes(source)))
+      assert((await published("Pairhop-source.zip")).equals(bytes(source)))
       const hash = createHash("sha256").update(bytes(source)).digest("hex")
-      assert.equal((await published("SHA256SUMS.txt")).toString(), hash + "  Pocketdive-source.zip\n")
+      assert.equal((await published("SHA256SUMS.txt")).toString(), hash + "  Pairhop-source.zip\n")
       assert.match((await published("security.txt")).toString(), /Report privately/)
     }
     if (process.env.SHOTS) {
@@ -170,7 +170,7 @@ try {
   } else {
     mkdirSync(dir)
     const sums = ["Mac", "source"].map((name) => {
-      const file = `Pocketdive-0.0.0-${name}.zip`
+      const file = `Pairhop-0.0.0-${name}.zip`
       const sample = join(work, name + ".txt")
       writeFileSync(sample, "Inert local download test only.")
       execFileSync("python3", ["-m", "zipfile", "-c", join(dir, file), sample])

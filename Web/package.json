@@ -1,12 +1,12 @@
 {
-  "name": "pocketdive",
+  "name": "pairhop",
   "version": "0.1.0",
   "license": "GPL-3.0-only",
   "private": true,
   "homepage": "https://pairhop.app/",
   "repository": {
     "type": "git",
-    "url": "git+https://github.com/hershey-g/Pocketdive.git",
+    "url": "git+https://github.com/hershey-g/pairhop.git",
     "directory": "Web"
   },
   "type": "module",

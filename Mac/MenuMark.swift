@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: GPL-3.0-only
 import AppKit
 
-// The parachute and phone from the Pocketdive icon, cut for a 1× or 2×
+// The parachute and phone from the Pairhop icon, cut for a 1× or 2×
 // menu bar. AppKit supplies the right contrast for the current wallpaper.
 @MainActor enum MenuMark {
   static func image(status: String? = nil) -> NSImage {

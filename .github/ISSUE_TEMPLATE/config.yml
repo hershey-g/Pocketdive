@@ -1,5 +1,5 @@
 blank_issues_enabled: false
 contact_links:
   - name: Report a security or privacy issue privately
-    url: https://github.com/hershey-g/Pocketdive/security/advisories/new
+    url: https://github.com/hershey-g/pairhop/security/advisories/new
     about: Use the private reporting instructions before sharing sensitive details.

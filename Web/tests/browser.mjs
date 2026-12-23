@@ -32,7 +32,7 @@ if (process.env.POCKETDIVE_TEST_TURN) {
 const browser = await chromium.launch({
   channel: liveTab ? "chrome" : undefined,
   args: liveTab
-    ? ["--auto-select-tab-capture-source-by-title=Pocketdive Sample Tab", "--no-proxy-server"]
+    ? ["--auto-select-tab-capture-source-by-title=Pairhop Sample Tab", "--no-proxy-server"]
     : ["--use-fake-ui-for-media-stream", "--use-fake-device-for-media-stream", "--no-proxy-server"],
 })
 const mobile = web ? await webkit.launch() : browser
@@ -215,7 +215,7 @@ try {
   if (liveTab) {
     const sample = await mac.context().newPage()
     await sample.setContent(
-      '<title>Pocketdive Sample Tab</title><body style="font: 80px sans-serif;color:white;background:#1054cb;padding:60px">Pocketdive<br/>Browser tab test</body>',
+      '<title>Pairhop Sample Tab</title><body style="font: 80px sans-serif;color:white;background:#1054cb;padding:60px">Pairhop<br/>Browser tab test</body>',
     )
     await mac.bringToFront()
   }
@@ -224,12 +224,12 @@ try {
   const project = mac.locator(".project")
   assert.match(await project.innerText(), /Free and open source\./)
   const gitHub = project.getByRole("link", { name: "GitHub", exact: true })
-  assert.equal(await gitHub.getAttribute("href"), "https://github.com/hershey-g/Pocketdive/tree/rename/pairhop")
+  assert.equal(await gitHub.getAttribute("href"), "https://github.com/hershey-g/pairhop/tree/pairhop")
   const source = project.getByRole("link", { name: "Source code", exact: true })
   if (await mac.getByRole("link", { name: "Download for Mac" }).count()) {
-    assert.match(await source.getAttribute("href"), /^\/downloads\/Pocketdive-\d+\.\d+\.\d+-source\.zip$/)
+    assert.match(await source.getAttribute("href"), /^\/downloads\/Pairhop-\d+\.\d+\.\d+-source\.zip$/)
   } else {
-    assert.equal(await source.getAttribute("href"), "https://github.com/hershey-g/Pocketdive/archive/refs/heads/rename/pairhop.zip")
+    assert.equal(await source.getAttribute("href"), "https://github.com/hershey-g/pairhop/archive/refs/heads/pairhop.zip")
   }
   await mac.evaluate(() => document.fonts.ready)
   const png = PNG.sync.read(

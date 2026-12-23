@@ -29,7 +29,7 @@ const box = (n = 44) => randomBytes(n).toString("base64").slice(0, n)
 // Fake TURN settings only. The upstream call fails, which is the point.
 const hostToken = token()
 const hostHash = createHash("sha256").update(hostToken).digest("hex")
-const state = mkdtempSync(join(tmpdir(), "pocketdive-worker-"))
+const state = mkdtempSync(join(tmpdir(), "pairhop-worker-"))
 const wrangler = spawn(
   "npx",
   [

@@ -60,7 +60,7 @@ enum MicrophoneSetup {
   static let stage = [
     "set -eu",
     "umask 077",
-    "dir=$(/usr/bin/mktemp -d /private/tmp/pocketdive.XXXXXXXX)",
+    "dir=$(/usr/bin/mktemp -d /private/tmp/pairhop.XXXXXXXX)",
     "pkg=$dir/voice.pkg",
     "trap '/bin/rm -f \"$pkg\"; /bin/rmdir \"$dir\"' EXIT",
     "/bin/cat < \"$1\" > \"$pkg\"",

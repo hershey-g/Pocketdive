@@ -4,23 +4,23 @@ Start with the [Mac menu](README.md). The phone browser handles viewing, the cam
 
 ## 1. Get a working tree
 
-Clone [Pairhop](https://github.com/hershey-g/Pocketdive) or your fork. The repository still has its original name.
+Clone [Pairhop](https://github.com/hershey-g/pairhop) or your fork.
 
 ```sh
-git clone https://github.com/hershey-g/Pocketdive.git
-cd Pocketdive
+git clone https://github.com/hershey-g/pairhop.git
+cd pairhop
 ```
 
-If you prefer to build without Git, download the [source ZIP](https://github.com/hershey-g/Pocketdive/archive/refs/heads/main.zip) from GitHub into an empty folder. In Terminal, run these commands from that folder.
+If you prefer to build without Git, download the [source ZIP](https://github.com/hershey-g/pairhop/archive/refs/heads/main.zip) from GitHub into an empty folder. In Terminal, run these commands from that folder.
 
 ```sh
-unzip Pocketdive-main.zip
-cd Pocketdive-main
+unzip pairhop-main.zip
+cd pairhop-main
 ```
 
 The archive has no Git metadata. You can build and test it directly. For a Git checkout, branch from main with `git switch -c feature/my-change`. See the [contribution guide](CONTRIBUTING.md) before sharing changes.
 
-The app IDs, Keychain services, signing identifiers and defaults now use Pocketdive. Previous native clients may need new device pairing, login preferences and privacy approvals. Keep the old Keychain entries private. No automatic credential migration runs.
+The app IDs, Keychain services, signing identifiers, URL scheme and stored defaults keep their Pocketdive names, so installs keep working after the Pairhop rename. Clients from before the Pocketdive IDs may need new device pairing, login preferences and privacy approvals. Keep the old Keychain entries private. No automatic credential migration runs.
 
 ## 2. Build without sharing the Mac
 
@@ -32,24 +32,24 @@ go version
 bash setup-mac.sh
 ```
 
-Both executables target Apple silicon and macOS 14. The build checks the architecture and deployment target in each Mach-O file to catch linker defaults from newer SDKs. The script verifies Go modules, tests and vets the host and builds **Pocketdive.app** and **Pocketdive-Mac.zip** in `dist/release.*/`. It verifies the extracted app signature and checks that the original microphone terms are present and no installer is packaged. Look for **PASS**. The self-test checks the simulated QR permission gate, menu sizing, icon, license, native pairing and the browser voice bridge on loopback ports 49721 and 49877. It leaves the Mac’s software, permissions, audio routing and login settings alone. A driver detection result of false is expected on a fresh Mac.
+Both executables target Apple silicon and macOS 14. The build checks the architecture and deployment target in each Mach-O file to catch linker defaults from newer SDKs. The script verifies Go modules, tests and vets the host and builds **Pairhop.app** and **Pairhop-Mac.zip** in `dist/release.*/`. It verifies the extracted app signature and checks that the original microphone terms are present and no installer is packaged. Look for **PASS**. The self-test checks the simulated QR permission gate, menu sizing, icon, license, native pairing and the browser voice bridge on loopback ports 49721 and 49877. It leaves the Mac’s software, permissions, audio routing and login settings alone. A driver detection result of false is expected on a fresh Mac.
 
 The build fetches [BlackHole 2ch 0.7.1](https://existential.audio/downloads/BlackHole2ch-0.7.1.pkg) over HTTPS and verifies the pinned SHA-256 and upstream Apple installer signature. For offline builds set `BLACKHOLE_PKG` to the absolute path of that original package. If upstream changes, verify its signature and review the terms before updating the package and license pins. Keep the binary out of Git. The user’s Mac independently downloads the pinned original only if voice setup is requested. Check the [release checklist](RELEASING.md) before distributing anything.
 
 The default development signature is ad hoc. An updated binary can lose access even if an older copy appears enabled in System Settings. Use a consistent Apple signing identity across builds with `POCKETDIVE_SIGNER="Apple Development: …" bash setup-mac.sh` and the exact identity from `security find-identity -v -p codesigning`. See [Apple’s explanation of code identity](https://developer.apple.com/documentation/technotes/tn3127-inside-code-signing-requirements/). For a public release the app still needs Developer ID signing and notarization. Do not disable Gatekeeper. If a synced folder adds Finder metadata to a loose copy, extract the ZIP directly into Applications.
 
-**Optional simulator demo** — From the source root run `bash Demo.command`. The script builds the standalone helper on first use and launches a synthetic desktop. Press Return in that terminal to end the demo. Its localhost invitation is temporary. Use it to test layout and gestures without granting desktop permissions. Stop it before running another self-test. After Go changes, rebuild the helper with `(cd Host && go build -trimpath -o ../PocketdiveHost-Mac .)`.
+**Optional simulator demo** — From the source root run `bash Demo.command`. The script builds the standalone helper on first use and launches a synthetic desktop. Press Return in that terminal to end the demo. Its localhost invitation is temporary. Use it to test layout and gestures without granting desktop permissions. Stop it before running another self-test. After Go changes, rebuild the helper with `(cd Host && go build -trimpath -o ../PairhopHost-Mac .)`.
 
 ## 3. Run the Mac menu app
 
-1. Quit older copies, move Pocketdive.app to Applications and open it. Click the parachute if needed. **Open ChatGPT** points to Skydive when it isn’t running. Start with Skydive muted, a physical microphone as Mac input and your usual speakers as output.
+1. Quit older copies, move Pairhop.app to Applications and open it. Click the parachute if needed. **Open ChatGPT** points to Skydive when it isn’t running. Start with Skydive muted, a physical microphone as Mac input and your usual speakers as output.
 2. Allow **Screen Recording**. Reopen Pairhop if macOS asks. On a Mac missing the virtual microphone, **View license** expands the original text. **Agree & Install** downloads the signed driver directly from the publisher and requests administrator approval for just that signed component. Save work before restarting. **Continue without voice** keeps viewing and the camera available.
 3. Allow **Accessibility** to sync Skydive’s microphone. This grants broad access. If the menu stalls on either grant, verify the corresponding Privacy & Security pane. For a stale beta entry, remove only Pairhop from that pane with **−**, use **+** to select the current copy in Applications and turn it on. The two switches under **Settings → Advanced** default to on. One changes the Mac input while unmuted, the other syncs Skydive’s mic using English button labels and may press Control–Space to reveal Skydive. Leave **Open at login** off during development.
 4. With setup complete, click the menu icon, scan the code with the iPhone camera and tap the link. Enter the phone’s six digits in the Mac menu and click **Connect my phone**. First test a wrong answer and dismissing the menu. Both must require a new scan. Verify that the menu closes before capture, the main display appears and every connected display can be viewed. Verify a switch both ways. Test pinch, pan and double-tap without moving the Mac pointer.
 5. Check **Camera**, flip, hide, **Unmute**, **Mute** and **Close**. Check the Mac input, wait for Skydive to show Listening, then speak. On Mac 0.5.3 and later the phone meter follows audio the Mac submits to BlackHole. On older Macs it shows the phone’s outgoing audio. The Skydive indicator is separate. Verify it follows a full sentence after a pause, including with the camera on. Tap **Stop listening** while speaking, then repeat while muted. Confirm that the microphone stays off and the camera and display stay connected. Test a stop during startup. Verify input restoration after confirmed mute, disconnect, screen lock and sleep. Check Skydive manually if its button cannot be found.
 6. For the alternate desktop website or private viewer, end the current connection and use **Settings → Advanced**. Only one helper can run at a time. The [web guide](Web/README.md) explains browser approval. For a private viewer, choose **Use Pairhop XR or the iPhone app**, turn on **Sharing**, then choose **Pair a device**. To allow any device with an R1 invitation to request the main display and the first extended display together, turn on **Share a second display** before turning on **Sharing**. The option starts off each time you open the Mac app.
 
-   Choose **Pairhop XR** from the main Pocketdive menu, including when an iPhone is paired and idle. Confirm a live iPhone session or an in-progress reconnect takes priority. Turn on **Sharing** to open the QR. Use **Copy R1 invitation** only for local paste. Close the menu and verify local paste still works. Reopen **Pair a device** to see the QR again. The copy expires after one minute, when sharing stops, or when you choose **Clear clipboard copy**. Verify that a newer clipboard item stays in place. Turn off **Sharing** or choose **Back to paired iPhone** to resume the iPhone listener without a new pairing. Confirm that closing the menu before starting Sharing also resumes the listener.
+   Choose **Pairhop XR** from the main Pairhop menu, including when an iPhone is paired and idle. Confirm a live iPhone session or an in-progress reconnect takes priority. Turn on **Sharing** to open the QR. Use **Copy R1 invitation** only for local paste. Close the menu and verify local paste still works. Reopen **Pair a device** to see the QR again. The copy expires after one minute, when sharing stops, or when you choose **Clear clipboard copy**. Verify that a newer clipboard item stays in place. Turn off **Sharing** or choose **Back to paired iPhone** to resume the iPhone listener without a new pairing. Confirm that closing the menu before starting Sharing also resumes the listener.
 
 ### Test cellular on an enrolled Mac
 
@@ -57,7 +57,7 @@ Follow [the Cloudflare setup](Web/README.md#cloudflare-turn) once per beta Mac. 
 
 ## 4. Optional native iPhone app
 
-Open `Pocketdive.xcodeproj` in Xcode. Add your Apple Account under Xcode Settings → Apple Accounts. In the Pocketdive target’s Signing & Capabilities panel choose your team, keep automatic signing on and replace the placeholder bundle identifier with a unique identifier you control. Keep that identifier stable for subsequent updates. No original developer profile or signing key is needed.
+Open `Pairhop.xcodeproj` in Xcode. Add your Apple Account under Xcode Settings → Apple Accounts. In the Pairhop target’s Signing & Capabilities panel choose your team, keep automatic signing on and replace the placeholder bundle identifier with a unique identifier you control. Keep that identifier stable for subsequent updates. No original developer profile or signing key is needed.
 
 Pair the iPhone in Xcode Device Hub. On iOS 27 with Xcode 27, try Pair Nearby Device on the same Wi-Fi. A cable also works. Enable Developer Mode, confirm trust on the phone, select the physical phone as the run destination, and press Command-R. If iOS requests developer trust, verify the identity under Settings → General → VPN & Device Management. Personal-team installs may need periodic re-signing.
 
@@ -116,10 +116,10 @@ The native iPhone and XR apps start in view-only mode. Only the Mac menu can aut
 
 | Files | Responsibility |
 | --- | --- |
-| `Pocketdive.swift`, `Link.swift` | SwiftUI device list, rotated scroll view, local gestures, QR scan, Keychain, pinned WebSocket and microphone conversion. |
+| `Pairhop.swift`, `Link.swift` | SwiftUI device list, rotated scroll view, local gestures, QR scan, Keychain, pinned WebSocket and microphone conversion. |
 | `MetaLens.swift` | Meta authorization, foreground lens session, temporary snapshots and Live desktop frames. |
-| `Pocketdive.xcodeproj`, `Info.plist` | iOS target, signing, camera, microphone and network descriptions. The macOS app builds separately. |
-| `Mac/PocketdiveMac.swift`, `Mac/Panel.swift` | SwiftUI menu bar, helper lifetime, QR rendering, status events, login and permissions. |
+| `Pairhop.xcodeproj`, `Info.plist` | iOS target, signing, camera, microphone and network descriptions. The macOS app builds separately. |
+| `Mac/PairhopMac.swift`, `Mac/Panel.swift` | SwiftUI menu bar, helper lifetime, QR rendering, status events, login and permissions. |
 | `Mac/MenuMark.swift`, `Mac/MenuPlacement.swift`, `Mac/SetupTest.swift` | Menu icon, screen bounds and simulated setup checks. |
 | `Mac/MicrophoneSetup.swift` | Optional local microphone consent, package and license integrity, system authorization and installation. |
 | `Host/pocket_voice.go`, `Host/pocket_voice_test.go` | Matches Mac audio levels and stop acknowledgments to the current request. |
@@ -137,13 +137,13 @@ Private viewers open a pinned TLS WebSocket at `/session` and send JSON operatio
 
 ```sh
 (cd Host && go test -race ./... && go vet ./...)
-xcodebuild -quiet -project Pocketdive.xcodeproj -scheme Pocketdive -configuration Debug \
+xcodebuild -quiet -project Pairhop.xcodeproj -scheme Pairhop -configuration Debug \
   -destination 'generic/platform=iOS' -derivedDataPath "$PWD/.build/ios" \
   CODE_SIGNING_ALLOWED=NO build
 bash setup-mac.sh
 ```
 
-A generic iOS build checks compilation only. Use the simulator for gesture layout, then a real phone for voice and camera. Rebuild the Mac app after any helper change. Keep Pocketdive identifiers stable for subsequent updates. If a shortcut does nothing, check for a global hotkey conflict and verify the current English labels in Listening.swift. If BlackHole is installed but absent from Core Audio, restart first. If the app is installed but unreachable, check the selected address, the Private sharing switch, local network permission, and whether another phone owns the session.
+A generic iOS build checks compilation only. Use the simulator for gesture layout, then a real phone for voice and camera. Rebuild the Mac app after any helper change. Keep the app identifiers stable for subsequent updates. If a shortcut does nothing, check for a global hotkey conflict and verify the current English labels in Listening.swift. If BlackHole is installed but absent from Core Audio, restart first. If the app is installed but unreachable, check the selected address, the Private sharing switch, local network permission, and whether another phone owns the session.
 
 ### Windows
 
@@ -151,10 +151,10 @@ On Windows x64 with Go installed, run from the source root in PowerShell.
 
 ```powershell
 Set-Location Host
-go build -trimpath -o ..\PocketdiveHost-Windows.exe .
+go build -trimpath -o ..\PairhopHost-Windows.exe .
 Set-Location ..
-.\PocketdiveHost-Windows.exe
-.\PocketdiveHost-Windows.exe -ip YOUR_PRIVATE_IP -pair
+.\PairhopHost-Windows.exe
+.\PairhopHost-Windows.exe -ip YOUR_PRIVATE_IP -pair
 ```
 
 Replace the placeholder with a listed private address. Windows voice requires VB-CABLE separately with CABLE Output selected as the recording input. This host does not implement the Mac Skydive integration. The Windows target has been cross-compiled only.
@@ -168,8 +168,8 @@ The original devices ran the v0.3 iPhone and Mac apps. A silent authenticated te
 Local builds use `local.pocketdive.client`. For TestFlight, use the Apple Developer team and bundle identifier for your own App Store Connect app. Set `POCKETDIVE_RELEASE_TEAM` and `POCKETDIVE_RELEASE_BUNDLE_ID` in your release environment. Keep signing credentials and provisioning files out of the repository.
 
 ```sh
-xcodebuild -project Pocketdive.xcodeproj -scheme Pocketdive -configuration Release -destination generic/platform=iOS \
-  -archivePath "${TMPDIR:-/tmp}/Pocketdive.xcarchive" archive \
+xcodebuild -project Pairhop.xcodeproj -scheme Pairhop -configuration Release -destination generic/platform=iOS \
+  -archivePath "${TMPDIR:-/tmp}/Pairhop.xcarchive" archive \
   DEVELOPMENT_TEAM="$POCKETDIVE_RELEASE_TEAM" PRODUCT_BUNDLE_IDENTIFIER="$POCKETDIVE_RELEASE_BUNDLE_ID" \
   -allowProvisioningUpdates
 ```

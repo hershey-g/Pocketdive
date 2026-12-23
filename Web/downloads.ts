@@ -20,11 +20,11 @@ export function macDownload(dir: string, build: boolean): Plugin {
       return data
     }
     const sums = read("SHA256SUMS.txt").toString("utf8")
-    const match = /^[a-f0-9]{64}  Pocketdive-(\d+\.\d+\.\d+)-Mac\.zip\n/.exec(sums)
+    const match = /^[a-f0-9]{64}  Pairhop-(\d+\.\d+\.\d+)-Mac\.zip\n/.exec(sums)
     if (!match) throw fail()
     version = match[1]
     const expected = ["Mac", "source"].map((kind) => {
-      const name = `Pocketdive-${version}-${kind}.zip`
+      const name = `Pairhop-${version}-${kind}.zip`
       const data = read(name)
       if (data.readUInt32LE(0) !== 0x04034b50) throw fail()
       return `${createHash("sha256").update(data).digest("hex")}  ${name}\n`
@@ -32,7 +32,7 @@ export function macDownload(dir: string, build: boolean): Plugin {
     if (sums !== expected.join("")) throw fail()
   }
   return {
-    name: "pocketdive-downloads",
+    name: "pairhop-downloads",
     config: () => ({ define: { __MAC_VERSION__: JSON.stringify(version) } }),
     generateBundle() {
       for (const [name, source] of files) {

@@ -6,9 +6,9 @@ import AppKit
 /// session; the pairing link is written to a file only this user can read,
 /// and the six digits from the phone are entered with a second command:
 ///
-///   Pocketdive --remote-pair            start, then print the link file path and the code to enter on the iPhone
-///   Pocketdive --remote-approve 123456  enter the phone's six digits
-///   Pocketdive --remote-stop            end a session that hasn't connected
+///   Pairhop --remote-pair            start, then print the link file path and the code to enter on the iPhone
+///   Pairhop --remote-approve 123456  enter the phone's six digits
+///   Pairhop --remote-stop            end a session that hasn't connected
 ///
 /// The link is a bearer credential for about two minutes. The digits still
 /// come only from the phone that opened it.

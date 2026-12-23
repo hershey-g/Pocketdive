@@ -87,7 +87,7 @@ private func isClosed(_ pipe: Pipe) -> Bool {
     sample.event("pocket https://example.org/#pocket=" + testKey)
     guard sample.qr == nil, !sample.pocket else { return false }
     sample.pocket = true
-    let site = pocketdiveSite.absoluteString
+    let site = pairhopSite.absoluteString
     sample.event("pocket " + site + "/#pocket=" + testKey)
     guard sample.qr != nil, sample.pocketLink == site + "/#pocket=" + testKey else { return false }
     // A visible code means closing the menu pops it out instead of dropping the phone.
@@ -173,7 +173,7 @@ private func isClosed(_ pipe: Pipe) -> Bool {
     let first = String(repeating: "A", count: 43)
     let second = String(repeating: "B", count: 43)
     let old = String(repeating: "C", count: 43)
-    let site = pocketdiveSite.absoluteString
+    let site = pairhopSite.absoluteString
     let sample = Model(defaults: testDefaults())
     sample.testMode = true
     let store = MemoryTrustStore()
@@ -426,7 +426,7 @@ private func isClosed(_ pipe: Pipe) -> Bool {
   //   privateSharing(false), dismissed() (menu closed without a pairing) and helperExited relaunch it too.
   private func testTrustLifecycle() -> Bool {
     let old = String(repeating: "C", count: 43)
-    let site = pocketdiveSite.absoluteString
+    let site = pairhopSite.absoluteString
     let hex1 = String(repeating: "ab", count: 32)
     let hex2 = String(repeating: "0f", count: 32)
     func bad(_ label: String) -> Bool { print("FAIL trust lifecycle: " + label); return false }
@@ -844,7 +844,7 @@ private let followupOld = String(repeating: "C", count: 43)
     var passed = true
     func run(_ block: @MainActor () -> Bool) { if !block() { passed = false } }
     let old = followupOld
-    let site = pocketdiveSite.absoluteString
+    let site = pairhopSite.absoluteString
     let forgetFailed = "Couldn't forget this iPhone. Try again."
 
     // Item 1: the Keychain delete result is honest.
@@ -1559,7 +1559,7 @@ private let followupOld = String(repeating: "C", count: 43)
     func bad(_ label: String) -> Bool { print("FAIL pair code: " + label); return false }
     var passed = true
     func run(_ block: @MainActor () -> Bool) { if !block() { passed = false } }
-    let site = pocketdiveSite.absoluteString
+    let site = pairhopSite.absoluteString
     let link = site + "/#pocket=" + String(repeating: "D", count: 43)
 
     // Formatting: what the menu shows and what the legacy field accepts.
@@ -1808,7 +1808,7 @@ private let followupOld = String(repeating: "C", count: 43)
   /// and is removed when the session starts, on stop, on a new QR, and when the phone is an old one.
   fileprivate func testRemoteCode() -> Bool {
     func bad(_ label: String) -> Bool { print("FAIL remote code: " + label); return false }
-    let dir = FileManager.default.temporaryDirectory.appendingPathComponent("pocketdive-remote-" + UUID().uuidString)
+    let dir = FileManager.default.temporaryDirectory.appendingPathComponent("pairhop-remote-" + UUID().uuidString)
     RemotePair.directoryOverride = dir
     defer { RemotePair.directoryOverride = nil; try? FileManager.default.removeItem(at: dir) }
     func mode(_ url: URL) -> Int? {
@@ -1816,7 +1816,7 @@ private let followupOld = String(repeating: "C", count: 43)
     }
     func exists(_ url: URL) -> Bool { FileManager.default.fileExists(atPath: url.path) }
     func contents(_ url: URL) -> String? { try? String(contentsOf: url, encoding: .utf8) }
-    let link = pocketdiveSite.absoluteString + "/#pocket=" + String(repeating: "E", count: 43)
+    let link = pairhopSite.absoluteString + "/#pocket=" + String(repeating: "E", count: 43)
     var lines: [String] = []
     func fresh(remote: Bool) -> (Model, Process)? {
       let (m, _, _) = followupHarness()
@@ -1944,7 +1944,7 @@ private func b64(_ text: String) -> String { Data(text.utf8).base64EncodedString
     m.privateSharing(false)
     guard m.mainScreen == .pairing, let pairingHelper = m.child, log.args.count == 1, m.canPairXR
     else { return bad("back resumes unpaired iPhone pairing") }
-    m.event("pocket " + pocketdiveSite.absoluteString + "/#pocket=" + String(repeating: "A", count: 43))
+    m.event("pocket " + pairhopSite.absoluteString + "/#pocket=" + String(repeating: "A", count: 43))
     guard m.qr != nil, m.showsPairXRShortcut, renderPanel(m, name: "xr-home-pairing")
     else { return bad("pairing menu layout with a QR") }
 
@@ -2231,7 +2231,7 @@ private func b64(_ text: String) -> String { Data(text.utf8).base64EncodedString
     func bad(_ label: String) -> Bool { print("FAIL paired card: " + label); return false }
     var passed = true
     func run(_ block: @MainActor () -> Bool) { if !block() { passed = false } }
-    let site = pocketdiveSite.absoluteString
+    let site = pairhopSite.absoluteString
     let old = followupOld
     let key = String(repeating: "B", count: 43)
     let forgetFailed = "Couldn't forget this iPhone. Try again."
@@ -2891,7 +2891,7 @@ private func b64(_ text: String) -> String { Data(text.utf8).base64EncodedString
     func bad(_ label: String) -> Bool { print("FAIL qa fixes: " + label); return false }
     var passed = true
     func run(_ block: @MainActor () -> Bool) { if !block() { passed = false } }
-    let site = pocketdiveSite.absoluteString
+    let site = pairhopSite.absoluteString
     let key = String(repeating: "B", count: 43)
 
     // Item 8 glue: End -> finishListening -> watchRelease -> releaseInput.

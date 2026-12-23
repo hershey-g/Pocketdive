@@ -19,11 +19,11 @@
 		C527C88296704EE490DB0201 /* Assets.xcassets in Resources */ = {isa = PBXBuildFile; fileRef = 242C86A3E68B40AD92D8E151 /* Assets.xcassets */; };
 		5FA2EF8695366855F40CB30A /* Link.swift in Sources */ = {isa = PBXBuildFile; fileRef = D3A4BDA28A58EEBE0847897B /* Link.swift */; };
 		9F93105095D102B1211358FE /* Foundation.framework in Frameworks */ = {isa = PBXBuildFile; fileRef = 8966292989CAE0A7F2FB79E8 /* Foundation.framework */; };
-		CAE9BB6256887CF588BAD3D3 /* Pocketdive.swift in Sources */ = {isa = PBXBuildFile; fileRef = 5841FCACEAA054B00C77AC89 /* Pocketdive.swift */; };
+		CAE9BB6256887CF588BAD3D3 /* Pairhop.swift in Sources */ = {isa = PBXBuildFile; fileRef = 5841FCACEAA054B00C77AC89 /* Pairhop.swift */; };
 /* End PBXBuildFile section */
 
 /* Begin PBXFileReference section */
-		E4159AD144AC2BC521160007 /* Pocketdive.entitlements */ = {isa = PBXFileReference; lastKnownFileType = text.plist.entitlements; path = Pocketdive.entitlements; sourceTree = "<group>"; };
+		E4159AD144AC2BC521160007 /* Pairhop.entitlements */ = {isa = PBXFileReference; lastKnownFileType = text.plist.entitlements; path = Pairhop.entitlements; sourceTree = "<group>"; };
 		E4159AD144AC2BC521160006 /* MetaLens.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = MetaLens.swift; sourceTree = "<group>"; };
 		E4159AD144AC2BC521160004 /* MenuTransport.html */ = {isa = PBXFileReference; lastKnownFileType = text.html; path = MenuTransport.html; sourceTree = "<group>"; };
 		E4159AD144AC2BC521160003 /* MenuViewer.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = MenuViewer.swift; sourceTree = "<group>"; };
@@ -32,11 +32,11 @@
 		E4159AD144AC2BC521160001 /* MenuInvite.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = MenuInvite.swift; sourceTree = "<group>"; };
 		242C86A3E68B40AD92D8E153 /* LICENSE */ = {isa = PBXFileReference; lastKnownFileType = text; path = LICENSE; sourceTree = "<group>"; };
 		242C86A3E68B40AD92D8E151 /* Assets.xcassets */ = {isa = PBXFileReference; lastKnownFileType = folder.assetcatalog; path = "Assets.xcassets"; sourceTree = "<group>"; };
-		5841FCACEAA054B00C77AC89 /* Pocketdive.swift */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = sourcecode.swift; path = Pocketdive.swift; sourceTree = "<group>"; };
+		5841FCACEAA054B00C77AC89 /* Pairhop.swift */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = sourcecode.swift; path = Pairhop.swift; sourceTree = "<group>"; };
 		8966292989CAE0A7F2FB79E8 /* Foundation.framework */ = {isa = PBXFileReference; lastKnownFileType = wrapper.framework; name = Foundation.framework; path = System/Library/Frameworks/Foundation.framework; sourceTree = SDKROOT; };
 		90446EA4A802E013A09A30C5 /* Info.plist */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = text.plist.xml; path = Info.plist; sourceTree = "<group>"; };
 		D3A4BDA28A58EEBE0847897B /* Link.swift */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = sourcecode.swift; path = Link.swift; sourceTree = "<group>"; };
-		DCDF047F64873A12316DF602 /* Pocketdive.app */ = {isa = PBXFileReference; explicitFileType = wrapper.application; includeInIndex = 0; path = Pocketdive.app; sourceTree = BUILT_PRODUCTS_DIR; };
+		DCDF047F64873A12316DF602 /* Pairhop.app */ = {isa = PBXFileReference; explicitFileType = wrapper.application; includeInIndex = 0; path = Pairhop.app; sourceTree = BUILT_PRODUCTS_DIR; };
 /* End PBXFileReference section */
 
 /* Begin PBXFrameworksBuildPhase section */
@@ -58,7 +58,7 @@
 			children = (
 				5A11C5AA7FBC8335E949D92A /* Products */,
 				E00304AF3984BC2F21D53C87 /* Frameworks */,
-				5841FCACEAA054B00C77AC89 /* Pocketdive.swift */,
+				5841FCACEAA054B00C77AC89 /* Pairhop.swift */,
 				D3A4BDA28A58EEBE0847897B /* Link.swift */,
 				E4159AD144AC2BC521160004 /* MenuTransport.html */,
 				E4159AD144AC2BC521160003 /* MenuViewer.swift */,
@@ -67,7 +67,7 @@
 				E4159AD144AC2BC521160001 /* MenuInvite.swift */,
 				E4159AD144AC2BC521160006 /* MetaLens.swift */,
 				90446EA4A802E013A09A30C5 /* Info.plist */,
-				E4159AD144AC2BC521160007 /* Pocketdive.entitlements */,
+				E4159AD144AC2BC521160007 /* Pairhop.entitlements */,
 				242C86A3E68B40AD92D8E153 /* LICENSE */,
 				242C86A3E68B40AD92D8E151 /* Assets.xcassets */,
 			);
@@ -76,7 +76,7 @@
 		5A11C5AA7FBC8335E949D92A /* Products */ = {
 			isa = PBXGroup;
 			children = (
-				DCDF047F64873A12316DF602 /* Pocketdive.app */,
+				DCDF047F64873A12316DF602 /* Pairhop.app */,
 			);
 			name = Products;
 			sourceTree = "<group>";
@@ -100,9 +100,9 @@
 /* End PBXGroup section */
 
 /* Begin PBXNativeTarget section */
-		51ECC80AF4EDB509B0084F47 /* Pocketdive */ = {
+		51ECC80AF4EDB509B0084F47 /* Pairhop */ = {
 			isa = PBXNativeTarget;
-			buildConfigurationList = BAD988BB160FD7B99AE64171 /* Build configuration list for PBXNativeTarget "Pocketdive" */;
+			buildConfigurationList = BAD988BB160FD7B99AE64171 /* Build configuration list for PBXNativeTarget "Pairhop" */;
 			buildPhases = (
 				B7DE43F801354D26375445D6 /* Sources */,
 				8619BBFED9F7F38A900A552D /* Frameworks */,
@@ -112,13 +112,13 @@
 			);
 			dependencies = (
 			);
-			name = Pocketdive;
+			name = Pairhop;
 			packageProductDependencies = (
 				E4159AD144AC2BC523160002 /* MWDATCore */,
 				E4159AD144AC2BC523160003 /* MWDATDisplay */,
 			);
-			productName = Pocketdive;
-			productReference = DCDF047F64873A12316DF602 /* Pocketdive.app */;
+			productName = Pairhop;
+			productReference = DCDF047F64873A12316DF602 /* Pairhop.app */;
 			productType = "com.apple.product-type.application";
 		};
 /* End PBXNativeTarget section */
@@ -130,7 +130,7 @@
 				LastSwiftUpdateCheck = 1600;
 				LastUpgradeCheck = 1600;
 			};
-			buildConfigurationList = B40A28DD3BE4463800216522 /* Build configuration list for PBXProject "Pocketdive" */;
+			buildConfigurationList = B40A28DD3BE4463800216522 /* Build configuration list for PBXProject "Pairhop" */;
 			compatibilityVersion = "Xcode 3.2";
 			developmentRegion = en;
 			hasScannedForEncodings = 0;
@@ -148,7 +148,7 @@
 			projectDirPath = "";
 			projectRoot = "";
 			targets = (
-				51ECC80AF4EDB509B0084F47 /* Pocketdive */,
+				51ECC80AF4EDB509B0084F47 /* Pairhop */,
 			);
 		};
 /* End PBXProject section */
@@ -171,7 +171,7 @@
 			isa = PBXSourcesBuildPhase;
 			buildActionMask = 2147483647;
 			files = (
-				CAE9BB6256887CF588BAD3D3 /* Pocketdive.swift in Sources */,
+				CAE9BB6256887CF588BAD3D3 /* Pairhop.swift in Sources */,
 				5FA2EF8695366855F40CB30A /* Link.swift in Sources */,
 				E4159AD144AC2BC522160006 /* MetaLens.swift in Sources */,
 				E4159AD144AC2BC522160003 /* MenuViewer.swift in Sources */,
@@ -305,7 +305,7 @@
 				ASSETCATALOG_COMPILER_APPICON_NAME = AppIcon;
 				ASSETCATALOG_COMPILER_GLOBAL_ACCENT_COLOR_NAME = AccentColor;
 				CLANG_ENABLE_OBJC_WEAK = NO;
-				CODE_SIGN_ENTITLEMENTS = Pocketdive.entitlements;
+				CODE_SIGN_ENTITLEMENTS = Pairhop.entitlements;
 				CODE_SIGN_STYLE = Automatic;
 				CURRENT_PROJECT_VERSION = 19;
 				GENERATE_INFOPLIST_FILE = NO;
@@ -330,7 +330,7 @@
 				ASSETCATALOG_COMPILER_APPICON_NAME = AppIcon;
 				ASSETCATALOG_COMPILER_GLOBAL_ACCENT_COLOR_NAME = AccentColor;
 				CLANG_ENABLE_OBJC_WEAK = NO;
-				CODE_SIGN_ENTITLEMENTS = Pocketdive.entitlements;
+				CODE_SIGN_ENTITLEMENTS = Pairhop.entitlements;
 				CODE_SIGN_STYLE = Automatic;
 				CURRENT_PROJECT_VERSION = 19;
 				GENERATE_INFOPLIST_FILE = NO;
@@ -351,7 +351,7 @@
 /* End XCBuildConfiguration section */
 
 /* Begin XCConfigurationList section */
-		B40A28DD3BE4463800216522 /* Build configuration list for PBXProject "Pocketdive" */ = {
+		B40A28DD3BE4463800216522 /* Build configuration list for PBXProject "Pairhop" */ = {
 			isa = XCConfigurationList;
 			buildConfigurations = (
 				44C93938B837359C257AC321 /* Debug */,
@@ -360,7 +360,7 @@
 			defaultConfigurationIsVisible = 0;
 			defaultConfigurationName = Release;
 		};
-		BAD988BB160FD7B99AE64171 /* Build configuration list for PBXNativeTarget "Pocketdive" */ = {
+		BAD988BB160FD7B99AE64171 /* Build configuration list for PBXNativeTarget "Pairhop" */ = {
 			isa = XCConfigurationList;
 			buildConfigurations = (
 				B4F219B24F46787766B533EC /* Release */,

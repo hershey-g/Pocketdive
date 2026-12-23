@@ -9,7 +9,7 @@ import os
 
 /// The pairing site. A fork that runs its own copy of Web/ sets PocketdiveSite
 /// in Info.plist. Anything but a bare https origin falls back to pocketdive.ai.
-let pocketdiveSite = configuredSite(Bundle.main.object(forInfoDictionaryKey: "PocketdiveSite") as? String)
+let pairhopSite = configuredSite(Bundle.main.object(forInfoDictionaryKey: "PocketdiveSite") as? String)
 
 func configuredSite(_ value: String?) -> URL {
   let fallback = URL(string: "https://pocketdive.ai")!
@@ -873,8 +873,8 @@ func makeCode(_ invitation: String) -> NSImage? {
       startTrustedListener()
     }
   }
-  func openPocketdive() {
-    NSWorkspace.shared.open(pocketdiveSite)
+  func openPairhop() {
+    NSWorkspace.shared.open(pairhopSite)
   }
   func connectBrowser(_ url: URL) {
     guard let u = URLComponents(url: url, resolvingAgainstBaseURL: false),
@@ -1161,10 +1161,10 @@ func makeCode(_ invitation: String) -> NSImage? {
     let p = Process()
     let pipe = Pipe()
     let control = Pipe()
-    p.executableURL = Bundle.main.bundleURL.appendingPathComponent("Contents/Helpers/pocketdive-host")
+    p.executableURL = Bundle.main.bundleURL.appendingPathComponent("Contents/Helpers/pairhop-host")
     p.arguments = arguments
     var environment = ProcessInfo.processInfo.environment
-    environment["POCKETDIVE_SITE"] = pocketdiveSite.absoluteString
+    environment["POCKETDIVE_SITE"] = pairhopSite.absoluteString
     environment["POCKETDIVE_TURN_ACCESS"] = nil
     // This Mac's name, for the welcome. Display only; never argv.
     environment["POCKETDIVE_NAME"] = Model.macName
@@ -1406,7 +1406,7 @@ func makeCode(_ invitation: String) -> NSImage? {
     case "pocket":
       guard pocket else { return }
       // A mismatched helper must never send the phone to a different website.
-      guard value.hasPrefix(pocketdiveSite.absoluteString + "/#pocket="), let code = makeCode(value) else {
+      guard value.hasPrefix(pairhopSite.absoluteString + "/#pocket="), let code = makeCode(value) else {
         stop("bad-link")
         notice = "Couldn’t create a Pairhop code. Reopen the app and try again."
         return
