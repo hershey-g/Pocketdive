@@ -54,7 +54,7 @@ For a single image of **Main** or **Second**, tap **Show on glasses**. Tap **Ref
 
 Live view sends successive images over Bluetooth. Updates can lag behind the iPhone, especially with two displays or a slow connection. After about two seconds without a fresh frame, the lens clears and waits for the next frame. After about eight seconds without one, live view ends. If the glasses stop responding to sends, reconnect them before starting live again. The rate shown on iPhone counts completed sends. Check update speed and readability on the physical glasses.
 
-With the lens connected, tap **Use Bluetooth mic** to talk. On glasses without a display, keep the desktop on your iPhone and choose **Unmute Bluetooth mic** in **Viewer options**. Check **Mic** for the input iOS selected. Pairhop mutes if the route changes.
+With the lens connected, tap **Mic off** to turn on the Bluetooth mic. On glasses without a display, keep the desktop on your iPhone and choose **Turn on Bluetooth mic** in **Viewer options**. Check **Mic** for the input iOS selected. Pairhop mutes if the route changes.
 
 ## Control the Mac from a native viewer
 

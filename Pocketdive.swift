@@ -17,7 +17,7 @@ private struct PairhopIcon: View {
     let icons = Bundle.main.object(forInfoDictionaryKey: "CFBundleIcons") as? [String: Any]
     let primary = icons?["CFBundlePrimaryIcon"] as? [String: Any]
     let files = primary?["CFBundleIconFiles"] as? [String]
-    return files?.last.flatMap { UIImage(named: $0) }
+    return files?.first.flatMap { UIImage(named: $0) }
   }()
 
   var body: some View {
@@ -666,7 +666,9 @@ struct Home: View {
       if link.touchControl != .viewOnly {
         TouchControlButton(mode: link.touchControl, toggle: link.toggleTouchControl)
       }
-      if !link.inputRoute.isEmpty {
+      if lens.active && !link.speaking {
+        Text("Bluetooth mic required").font(.footnote).foregroundStyle(.secondary)
+      } else if !link.inputRoute.isEmpty {
         Text("Mic: " + link.inputRoute).font(.footnote).foregroundStyle(.secondary)
       }
       if !link.displayRequests.notice.isEmpty {

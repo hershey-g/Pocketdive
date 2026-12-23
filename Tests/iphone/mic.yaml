@@ -1,0 +1,10 @@
+# Run in a connected synthetic private session with microphone permission granted.
+appId: local.pocketdive.client
+---
+- extendedWaitUntil:
+    visible: "Mic off"
+    timeout: 15000
+- tapOn: "Mic off"
+- assertVisible: "Mic on"
+- tapOn: "Mic on"
+- assertVisible: "Mic off"
