@@ -38,6 +38,10 @@ final class MenuViewer: NSObject, ObservableObject, WKNavigationDelegate {
   @Published private(set) var touchControlAvailable = false
   @Published private(set) var touchControl = TouchControlMode.viewOnly
   @Published private(set) var talking = false
+  @Published private(set) var startingMic = false
+  private var micOnFirstFrame = false
+  private var micPermission = PrivateMicPermission()
+  private var micStart: UUID?
   @Published private(set) var talk = TalkState.off {
     didSet {
       // A notice explains the last problem, then clears itself.
@@ -97,7 +101,13 @@ final class MenuViewer: NSObject, ObservableObject, WKNavigationDelegate {
   /// The app's scene, told by the home screen. A pairing that finishes while this is `.background`
   /// suspends the viewer (see syncHold).
   var scene = MenuScene.active {
-    didSet { if scene == .active { cancelWinddown() } }
+    didSet {
+      micPermission.move(to: scene == .active ? .active : scene == .background ? .background : .inactive)
+      if scene == .active {
+        cancelWinddown()
+        startApprovedMic()
+      }
+    }
   }
   private var lastPairing = MenuPairingPhase.idle
   /// An approval in the background keeps the connection until the trust ack is out (see MenuApprovalWinddown).
@@ -156,12 +166,14 @@ final class MenuViewer: NSObject, ObservableObject, WKNavigationDelegate {
     }
   }
 
-  init(_ invite: MenuInvite, restoring: Bool = false, trusted: Bool = false) {
+  init(_ invite: MenuInvite, restoring: Bool = false, trusted: Bool = false, startWithMic: Bool = false) {
     self.invite = restoring ? nil : invite
     recovery = restoring ? invite : nil
     beganTrusted = restoring && trusted
+    micOnFirstFrame = beganTrusted && startWithMic
     trustedLink = beganTrusted ? invite.link : nil
     super.init()
+    micPermission.move(to: .active)
     // Every session, restored or from a fresh QR, can come back with Start session whenever a trusted Mac is saved.
     refreshReconnect()
     // Only a restored, approved session can stay paused across launches.
@@ -381,6 +393,7 @@ final class MenuViewer: NSObject, ObservableObject, WKNavigationDelegate {
       menuTrace("suspend")
     #endif
     active = false
+    micOnFirstFrame = false
     cancelWinddown()
     stopAttempt()
     if recovery != nil { phase = .reconnecting }
@@ -408,7 +421,7 @@ final class MenuViewer: NSObject, ObservableObject, WKNavigationDelegate {
     view.isUserInteractionEnabled = false
     webView = view
     let stage = resuming ? MenuCodeEntry.Stage.connecting : .fieldShowing
-    let base = attemptSeconds(resuming ? 35 : 45)
+    let base = attemptSeconds(awaitingSavedMac ? 25 : resuming ? 35 : 45)
     arm(MenuCodeEntry.deadlineSeconds(stage: stage, base: base), MenuCodeEntry.timeoutText(
       stage: stage,
       fallback: "Your Mac didn’t answer. Open the Pairhop menu, keep it open and scan the new QR."))
@@ -732,7 +745,7 @@ final class MenuViewer: NSObject, ObservableObject, WKNavigationDelegate {
       default: break
       }
     case ("muted", .approved):
-      if talking { stopTalking(verify: false, notice: nil) }
+      if talking || startingMic { stopTalking(verify: false, notice: nil) }
     case ("level", .approved):
       guard talking, let value, let peak = Int(value) else { return }
       lastLevel = .now
@@ -759,6 +772,10 @@ final class MenuViewer: NSObject, ObservableObject, WKNavigationDelegate {
       #endif
       image = frame
       webView?.evaluateJavaScript("frameDisplayed()", completionHandler: nil)
+      if micOnFirstFrame {
+        micOnFirstFrame = false
+        if capabilities.voice { requestMic() }
+      }
     case ("ended", _):
       switch value {
       case "screen":
@@ -893,20 +910,59 @@ final class MenuViewer: NSObject, ObservableObject, WKNavigationDelegate {
 
   // MARK: Talk to Skydive
 
-  func toggleTalk() async {
-    if talking { return stopTalking(verify: true, notice: nil) }
-    guard case .approved = phase, image != nil, capabilities.voice, voice == nil else { return }
-    let allowed = await AVAudioApplication.requestRecordPermission()
-    guard case .approved = phase, active, !talking, voice == nil, let view = webView else { return }
-    guard allowed else {
-      talk = .notice("Allow microphone access for Pairhop in iPhone Settings.")
-      return
+  func toggleTalk() {
+    if talking { return stopTalking(verify: true) }
+    requestMic()
+  }
+
+  // The permission dialog can briefly make the scene inactive. Preserve only
+  // that request. Live capture and any in-flight JS turn stop immediately.
+  func stopForSceneChange() {
+    if scene == .inactive && startingMic && micStart == nil { return }
+    stopTalking()
+  }
+
+  private func requestMic() {
+    guard !startingMic, !talking, talk != .stopping, scene == .active, active,
+      case .approved = phase, image != nil, capabilities.voice,
+      let token = micPermission.request(bluetoothOnly: false) else { return }
+    startingMic = true
+    Task {
+      let allowed = await AVAudioApplication.requestRecordPermission()
+      switch micPermission.resolve(token, allowed: allowed) {
+      case .ignored: break
+      case .denied:
+        startingMic = false
+        talk = .notice("Allow microphone access for Pairhop in iPhone Settings.")
+      case .granted: startApprovedMic()
+      }
+    }
+  }
+
+  private func startApprovedMic() {
+    guard startingMic, micStart == nil, scene == .active, active, case .approved = phase,
+      let view = webView, micPermission.takeApprovedInput() != nil else { return }
+    let token = UUID()
+    micStart = token
+    Task { await beginAudio(view, token: token) }
+  }
+
+  private func beginAudio(_ view: WKWebView, token: UUID) async {
+    guard micStart == token else { return }
+    defer {
+      if micStart == token { micStart = nil; startingMic = false }
     }
     turn = capabilities.meter ? String(UInt32.random(in: 1...UInt32.max)) : ""
     pendingStop = ""
     let started = try? await view.callAsyncJavaScript(
       "return startMic(id)", arguments: ["id": turn], in: nil, contentWorld: .page)
-    guard (started as? Bool) == true, view === webView, case .approved = phase else { return }
+    guard micStart == token, view === webView, active, scene == .active, case .approved = phase else { return }
+    guard (started as? Bool) == true else {
+      view.evaluateJavaScript("stopMic(null)", completionHandler: nil)
+      talk = .notice("The mic couldn’t start. Tap the mic to try again.")
+      return
+    }
+    let audioTurn = turn
     let v = Voice()
     voice = v
     do {
@@ -915,16 +971,17 @@ final class MenuViewer: NSObject, ObservableObject, WKNavigationDelegate {
         Task { @MainActor in
           guard let self, self.voice === v, let view = self.webView else { return done() }
           view.callAsyncJavaScript(
-            "return sendAudio(packet)", arguments: ["packet": packet], in: nil, in: .page
+            "return sendAudio(packet, id)", arguments: ["packet": packet, "id": audioTurn], in: nil, in: .page
           ) { result in
             done()
-            if case .success(let sent) = result, (sent as? Bool) == true {
+            if self.voice === v, case .success(let sent) = result, (sent as? Bool) == true {
               self.lastAudio = .now
             }
           }
         }
       }
     } catch {
+      v.stop()
       voice = nil
       webView?.evaluateJavaScript("stopMic(null)", completionHandler: nil)
       talk = .notice("Microphone unavailable.")
@@ -955,7 +1012,8 @@ final class MenuViewer: NSObject, ObservableObject, WKNavigationDelegate {
   /// Turns the phone microphone off. `verify` also asks the Mac to confirm
   /// that Skydive stopped listening, when the Mac supports it.
   func stopTalking(verify: Bool = false, notice: String? = nil) {
-    let wasTalking = talking
+    micOnFirstFrame = false
+    let wasTalking = talking || micStart != nil
     endVoice()
     guard case .approved = phase, webView != nil else { return }
     if verify, capabilities.sync {
@@ -970,6 +1028,9 @@ final class MenuViewer: NSObject, ObservableObject, WKNavigationDelegate {
   }
 
   private func endVoice() {
+    micPermission.cancel()
+    micStart = nil
+    startingMic = false
     watchdog?.cancel()
     watchdog = nil
     voice?.stop()
@@ -1299,9 +1360,9 @@ struct MenuScreen: View {
 
   private var micBar: some View {
     let on = viewer.talking
-    let enabled = viewer.capabilities.voice && viewer.talk != .stopping
+    let enabled = viewer.capabilities.voice && !viewer.startingMic && viewer.talk != .stopping
     return Button {
-      Task { await viewer.toggleTalk() }
+      viewer.toggleTalk()
     } label: {
       micLabel
       .font(.system(size: 18, weight: .semibold))
@@ -1418,9 +1479,9 @@ struct MenuScreen: View {
 
   private var micButton: some View {
     let on = viewer.talking
-    let enabled = viewer.capabilities.voice && viewer.talk != .stopping
+    let enabled = viewer.capabilities.voice && !viewer.startingMic && viewer.talk != .stopping
     return Button {
-      Task { await viewer.toggleTalk() }
+      viewer.toggleTalk()
     } label: {
       micLabel
         .font(.system(size: 16, weight: .semibold))
@@ -1437,6 +1498,7 @@ struct MenuScreen: View {
   }
 
   private var statusText: String? {
+    if viewer.startingMic { return "Starting mic…" }
     switch viewer.talk {
     case .off:
       if viewer.talking { return "Mic on" }
@@ -1462,8 +1524,8 @@ struct MenuScreen: View {
 
   private var helpText: some View {
     VStack(alignment: .leading, spacing: 14) {
-      step("1", "Pick a screen.", "Tap Screen 1 or 2 to switch. Pinch to zoom or drag to look around. Your touches stay on your phone.")
-      step("2", "Turn the mic on to talk.", "Wait for Skydive to say Listening. Turn the mic off when you’re done.")
+      step("1", "Pick a screen.", "Pinch to zoom. With Control approved, slide to move the cursor, tap Click to select, and pan with two fingers.")
+      step("2", "Check the mic.", "If the mic is off, tap it to talk. Wait for Skydive to say Listening. Turn it off when you’re done.")
       step("3", "Share your camera.", "A floating window appears on your Mac so Skydive can see what you see. Tap Camera again to close it.")
       step("4", "Fullscreen for reading.", "The expand button turns the screen sideways to fill your phone. Tap the shrink button to come back.")
       Text("Keep your Mac awake and unlocked. If you switch apps or lose service, come back here to reconnect. " + MenuTrust.helpEndNote(canReconnect: viewer.canReconnect))

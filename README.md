@@ -53,7 +53,7 @@ After the self-test passes, move **Pairhop.app** from the printed output folder 
 
 Click Pairhop in the Mac menu bar. Open Pairhop on your iPhone, tap **Pair a computer** and scan the QR on your Mac. Check that the six digits on both screens match, then approve on your Mac. Never approve digits someone sent you. Pair in private, and decline any prompt you didn't expect. [See how pairing and recovery work](PRIVACY.md).
 
-Approving gives that iPhone access to every shared display and, when enabled, voice to Skydive. Your iPhone remembers the Mac, so next time just tap it on the home screen.
+Approving gives that iPhone access to every shared display and, when enabled, voice to Skydive. Your iPhone remembers the Mac. Next time, choose it from Computers and tap **Start session**. **Start with mic on** is enabled by default. Switch it off before starting for a silent session. Pairhop remembers that choice.
 
 The main display opens first. Tap a screen tab to switch displays. Pinch to zoom, drag to pan, or use the expand button for a sideways, full-screen view. Keep your Mac awake and unlocked.
 
@@ -81,7 +81,7 @@ With the lens connected, tap **Mic off** to turn on the Bluetooth mic. On glasse
 
 Start in view-only mode. In Pairhop XR, choose **Main** or **Second** to focus one display. On iPhone, select the display you want. Request control from the viewer and approve the request on your Mac. Only approve a device you trust. The Mac needs Accessibility permission for this feature.
 
-With control active, tap to click, drag to move items and scroll to navigate. Stop control to use local gestures again. A new connection starts in view-only mode. This works independently of voice assistants. A spoken request does not approve control.
+On iPhone, slide one finger to position the cursor, then press **Click**. To move an item, press **Drag**, move the cursor and press **Drop**. Use the arrows to scroll. Pinch to zoom or pan with two fingers. On XR, tap to click, drag to move items and scroll to navigate. A new connection starts in view-only mode. This works independently of voice assistants. A spoken request does not approve control.
 
 ### Add a screen from Pairhop XR
 

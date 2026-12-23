@@ -145,7 +145,11 @@ function controlMessage({ data }) {
     return
   }
   if (approved && voice) {
-    if (data === "muted") return report("muted", null)
+    if (data === "muted") {
+      micOn = false
+      turn = ""
+      return report("muted", null)
+    }
     if (data === "audio-error") return stop("audio")
     if (typeof data === "string" && data.startsWith("level ")) {
       const match = /^level ([1-9][0-9]{0,9}) ([0-9]{1,5})$/.exec(data)
@@ -179,7 +183,6 @@ function controlMessage({ data }) {
       sync: voice && message.sync === true,
     }))
     report("approved", typeof message.resume === "string" ? message.resume : null)
-    if (pairhopOffered) send("ph1 hello")
     // The Mac's name, for display only. Swift cleans it. Anything but a string is ignored, never fatal.
     if (typeof message.name === "string") report("name", message.name)
     // Only the first, code-approved connection carries a trust key. Swift validates it.
@@ -293,6 +296,7 @@ function setScreenDetail(enabled) {
 function beginViewing() {
   if (closed || !approved || heartbeat) return
   send("ping")
+  if (pairhopOffered) send("ph1 hello")
   requestFrame()
   if (closed) return
   routeFirst = setTimeout(checkRoute, 1000)
@@ -376,17 +380,18 @@ function touchCommand(command) {
 
 // The phone app captures the microphone and hands over 20 ms PCM packets.
 function startMic(id) {
-  if (!approved || closed || !voice) return false
+  if (!approved || closed || !voice || micOn) return false
   micOn = true
   turn = typeof id === "string" && /^[1-9][0-9]{0,9}$/.test(id) ? id : ""
   if (turn) send("mic " + turn)
   return !closed
 }
 
-function sendAudio(base64) {
+function sendAudio(base64, id) {
+  if (!micOn || id !== turn) return false
   const control = channels.pocketdive
   if (!approved || closed || !voice || control?.readyState !== "open") return false
-  if (control.bufferedAmount >= 10000) return true
+  if (control.bufferedAmount >= 10000) return false
   const raw = atob(base64)
   if (raw.length !== 960) return false
   const bytes = new Uint8Array(960)
