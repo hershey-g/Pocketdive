@@ -1,0 +1,18 @@
+# Disposable simulator only. Save a synthetic Windows peer named Studio PC before running.
+appId: local.pocketdive.client
+---
+- assertVisible: ".*Studio PC.*"
+- assertNotVisible: "Start session"
+- tapOn: ".*Studio PC.*"
+- assertVisible: "Start session"
+- assertNotVisible: "Pair again"
+- tapOn: "Forget computer"
+# iOS can present a popover with no Cancel button. Tap the empty background.
+- tapOn:
+    point: "50%,80%"
+- assertVisible: "Start session"
+- tapOn: "Forget computer"
+- tapOn: "Forget Studio PC"
+- assertNotVisible: "Start session"
+- assertNotVisible: ".*Studio PC.*"
+- assertVisible: "Computers"

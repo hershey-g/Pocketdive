@@ -108,6 +108,9 @@ final class MenuViewer: NSObject, ObservableObject, WKNavigationDelegate {
   /// The trusted invite's link, in memory only while this session needs it. Never logged.
   private var trustedLink: String?
   private var everApproved = false
+  var awaitingSavedMac: Bool {
+    MenuTrust.awaitingSavedMac(beganTrusted: beganTrusted, everApproved: everApproved)
+  }
   /// The trust key this session already holds (saved, or the same Mac's saved one). Nil if none or the save failed.
   private var savedTrustKey: String?
   /// The key whose Replace question was answered Keep on this session.
@@ -196,7 +199,7 @@ final class MenuViewer: NSObject, ObservableObject, WKNavigationDelegate {
 
   /// How long a reconnect keeps trying. A trusted wake that never gets an answer gives up sooner
   /// and says the Mac isn't reachable.
-  private var reconnectWindow: Int { beganTrusted && !everApproved ? 40 : 120 }
+  private var reconnectWindow: Int { awaitingSavedMac ? 40 : 120 }
 
   /// Where the pairing stands, for the scene handler and the background task. Only a first
   /// pairing counts (connecting, digits on screen); a resume or an approved session is idle or approved.
@@ -435,7 +438,7 @@ final class MenuViewer: NSObject, ObservableObject, WKNavigationDelegate {
     guard active, !closed, let recovery else { return }
     stopAttempt()
     guard let until = reconnectUntil, .now < until else {
-      if beganTrusted && !everApproved { return fail(MenuTrust.unreachableMessage) }
+      if awaitingSavedMac { return fail(MenuTrust.unreachableMessage) }
       phase = .waiting
       return
     }
@@ -1092,6 +1095,7 @@ struct MenuEngine: UIViewRepresentable {
 struct MenuScreen: View {
   @ObservedObject var viewer: MenuViewer
   let close: () -> Void
+  let pairAgain: () -> Void
   @State private var fullscreen = false
   @State private var zoomTick = 0
   @State private var sheet: Sheet?
@@ -1532,12 +1536,20 @@ struct MenuScreen: View {
         ProgressView("Waiting for the first screen…")
       case .reconnecting:
         ProgressView("Reconnecting to your Mac…")
+        if viewer.awaitingSavedMac {
+          Text("Open Pairhop on your Mac. If it shows a QR code, pair again.")
+            .font(.subheadline).foregroundStyle(.secondary).padding(.horizontal)
+          Button("Pair again", action: pairAgain).foregroundStyle(ocean).frame(minHeight: 44)
+        }
       case .waiting:
         Text(MenuTrust.waitingMessage(canReconnect: viewer.canReconnect))
           .foregroundStyle(.secondary)
         Button("Retry connection", action: viewer.retryNow).padding(8)
       case .failed(let message):
         Text(message).foregroundStyle(.secondary)
+        if viewer.awaitingSavedMac {
+          Button("Pair again", action: pairAgain).foregroundStyle(ocean).frame(minHeight: 44)
+        }
       }
       }
       Spacer(minLength: 0)

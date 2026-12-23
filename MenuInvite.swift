@@ -284,8 +284,12 @@ enum MenuTrust {
   /// \z is a true end of string. ICU's $ also matches before a trailing newline.
   static let keyPattern = "^[A-Za-z0-9_-]{43}\\z"
 
+  static func awaitingSavedMac(beganTrusted: Bool, everApproved: Bool) -> Bool {
+    beganTrusted && !everApproved
+  }
+
   static let unreachableMessage =
-    "Your Mac isn't reachable. Make sure Pocketdive is running and the Mac is awake and unlocked."
+    "Wake and unlock your Mac, then open Pairhop. If it shows a QR code, pair again."
   static let forgottenMessage = "This Mac forgot your iPhone. Scan a fresh QR to pair again."
   static let connectLabel = "Start session"
   /// The Face ID prompt text for Start session.
@@ -540,7 +544,7 @@ enum MenuTrust {
   /// The line under "Computers". A trusted Mac counts as paired, so it never says "No paired computers".
   static func homeSubtitle(trusted: Bool, savedCount: Int) -> String {
     let total = savedCount + (trusted ? 1 : 0)
-    return total == 0 ? "No paired computers" : String(total) + " paired \u{00b7} Tap to connect"
+    return total == 0 ? "No paired computers" : String(total) + " paired \u{00b7} Choose a computer"
   }
 
   static func home(hasTrusted: Bool, hasSession: Bool) -> MenuHome {
