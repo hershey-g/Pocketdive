@@ -947,6 +947,7 @@ func makeCode(_ invitation: String) -> NSImage? {
   /// and starting Skydive would put it on the cable.
   private func startSkydiveForVoice() {
     guard micGlue, autoListen, automatic || !mic.holdsCable() else { return }
+    listening.trace = { [weak self] in self?.trace($0) }
     listening.start(remote: true)
   }
   func route() {
