@@ -81,11 +81,25 @@ With the lens connected, tap **Mic off** to turn on the Bluetooth mic. On glasse
 
 Start in view-only mode. In Pairhop XR, choose **Main** or **Second** to focus one display. On iPhone, select the display you want. Request control from the viewer and approve the request on your Mac. Only approve a device you trust. The Mac needs Accessibility permission for this feature.
 
-On iPhone, slide one finger to position the cursor, then press **Click**. To move an item, press **Drag**, move the cursor and press **Drop**. Use the arrows to scroll. Pinch to zoom or pan with two fingers. On XR, tap to click, drag to move items and scroll to navigate. A new connection starts in view-only mode. This works independently of voice assistants. A spoken request does not approve control.
+On iPhone, slide one finger to position the cursor, then press **Click**. To move an item, press **Drag**, move the cursor and press **Drop**. Use the arrows to scroll. Pinch to zoom or pan with two fingers. On XR, tap to click and drag to move items. For precise input, choose **Trackpad** in either focused window. Slide a finger to move the cursor. Choose **Click**, or choose **Drag**, move the cursor and choose **Drop**. Use the arrows to scroll. Choose **Touch** to return to direct touch.
+
+While approving a verified private device on the Mac, you can select **Remember this device**. That viewer still chooses **Control** each session. To remove remembered approval, open **Settings → Trusted control devices** on the Mac. Voice commands cannot approve control.
 
 ### Add a screen from Pairhop XR
 
-Choose **Share second** to request an existing extended display or **Add virtual** to request a temporary Mac desktop. Approve the specific request on your Mac. One additional screen can be shared at a time. **Both** shows the two desktops together in a single XR window. A virtual display depends on macOS support and is intended for the local Mac build.
+Choose **Share second** to request an existing extended display or **Add virtual** to request a temporary Mac desktop. Approve the specific request on your Mac. One additional screen can be shared at a time. **Both** shows the two desktops together in a single XR window. Choose **Open second window** to move and size the two displays independently. Pairhop remembers the view and can reopen the second window when that display is available. Virtual displays require macOS support.
+
+### Switch between iPhone and XR
+
+While your paired iPhone is connected, open the Mac menu and choose **Switch to Pairhop XR**. Confirm to end the phone session and turn on private sharing of the main display for devices with your existing private invitation. Open the saved Mac in Pairhop XR to connect.
+
+While XR is connected, choose **Switch to paired iPhone** in the Mac menu and confirm. Pairhop ends private sharing and waits for your saved iPhone. Tap **Start session** on the iPhone. Each switch ends current control and clears any temporary extra display.
+
+### Test Pairhop XR 0.8 locally
+
+Use matching local Mac and XR builds on the same Wi-Fi or reachable private VPN. Open **Pairhop XR** in the Mac menu, turn on **Sharing**, and select your saved Mac on the glasses. Check **Start with mic on**, which defaults to off on XR, and choose **Start session**.
+
+Try both windows, direct touch and Trackpad, then reconnect to check the saved layout. Unmute and check **Sending mic audio** and **Skydive listening** separately. Mute or disconnect and check that the Mac returns to its previous input. Try switching in both directions from the Mac menu with your iPhone paired. See the [Android guide](Android/README.md#build-and-verify) for build and simulator checks.
 
 ## Settings
 
