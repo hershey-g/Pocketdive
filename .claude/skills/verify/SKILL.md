@@ -9,11 +9,16 @@ Run from the repo root. Needs Node 22.13+, Python 3 and curl. All test data is f
 
 ## Setup
 
+Shell state may not carry between calls. Setup saves it to a file and prints the line to start every later block with. Run each block as one call, so servers start and stop together.
+
 ```sh
-export T=$(mktemp -d)   # if your shell resets, set T to this same path again
-export PLAYWRIGHT_BROWSERS_PATH=$T/pw WRANGLER_SEND_METRICS=false
-(cd Web && npm ci --ignore-scripts && npx --no-install playwright install chromium)
+T=$(mktemp -d)
+cat >$T/env.sh <<EOF
+export T=$T PLAYWRIGHT_BROWSERS_PATH=$T/pw WRANGLER_SEND_METRICS=false
 freeport() { python3 -c 'import socket;s=socket.socket();s.bind(("127.0.0.1",0));print(s.getsockname()[1])'; }
+EOF
+. $T/env.sh && (cd Web && npm ci --ignore-scripts && npx --no-install playwright install chromium)
+echo ". $T/env.sh"
 ```
 
 ## Pick checks by what you changed
@@ -30,6 +35,7 @@ freeport() { python3 -c 'import socket;s=socket.socket();s.bind(("127.0.0.1",0))
 ## Build, pairing API, script tests
 
 ```sh
+. /tmp/tmp.XXXXXXXXXX/env.sh   # use the line Setup printed
 (cd Web && npm run test:worker)   # builds, type-checks, runs wrangler dev --local on a free port
 node --test scripts/test_menu_transport.mjs
 python3 -m unittest discover -s scripts
@@ -42,6 +48,7 @@ Pass: `25 worker checks passed`, then `fail 0`, then `OK`. Counts grow as tests 
 A desktop page and a phone-sized page pair through the local API and stream over WebRTC.
 
 ```sh
+. /tmp/tmp.XXXXXXXXXX/env.sh   # use the line Setup printed
 PORT=$(freeport)
 (cd Web && exec node_modules/.bin/vite --host 127.0.0.1 --port $PORT --strictPort >$T/vite.log 2>&1) &
 VITE=$!; sleep 4
@@ -53,11 +60,12 @@ kill $VITE
 
 Pass: no `FAILED`. The plain run ends with `PASS screen removal, re-add, disconnection and track cleanup`. Screenshots land in `$T/shots`. Open them for UI changes. Lines like `/api/pair 410` during `REJOIN=1` are expected.
 
-This covers the browser path only. It does not run the Go helper or the Mac app.
+Browser path only. No Go helper, no Mac app.
 
 ## Landing page (pairhop.app)
 
 ```sh
+. /tmp/tmp.XXXXXXXXXX/env.sh   # use the line Setup printed
 PORT=$(freeport)
 (cd Web && exec node_modules/.bin/wrangler dev --local -c wrangler.pairhop.jsonc --ip 127.0.0.1 \
   --port $PORT --inspector-port 0 --persist-to $T/wrangler --show-interactive-dev-session=false >$T/wrangler.log 2>&1) &
@@ -91,6 +99,7 @@ Pass: `PASS desktop` and `PASS phone`. Look at `$T/landing-*.png`. Add an assert
 The host does not compile for Linux. You can cross-compile and vet the Windows build. Get the Go version in `Host/go.mod` into the temp folder if `go` is missing:
 
 ```sh
+. /tmp/tmp.XXXXXXXXXX/env.sh   # use the line Setup printed
 V=$(awk '$1=="go"{print $2}' Host/go.mod)
 curl -sSfL https://go.dev/dl/go$V.linux-amd64.tar.gz | tar -xz -C $T   # x86_64 only
 export PATH=$T/go/bin:$PATH GOPATH=$T/gopath GOCACHE=$T/gocache GOFLAGS=-modcacherw GOTOOLCHAIN=local
@@ -115,6 +124,6 @@ Pass: `all modules verified` and no errors. This type-checks Windows and shared 
 - Never run `cf:deploy`, `wrangler deploy` or anything with `PRODUCTION=1`. They touch live services.
 - Start `vite` and `wrangler` directly, as above. Killing `npm run dev` can leave Vite running.
 - Use free ports. Stop only what you started.
-- `scripts/source.py` checks the committed HEAD, so commit first. It writes a ZIP to `dist/`, or pass `--output $T/src.zip`.
+- To check the source export, commit first, then `python3 scripts/source.py --output $T/src.zip`. It reads HEAD.
 - CI (`.github/workflows/apple-build.yml`) runs for `main` only. A PR into `pairhop` gets no checks, so run these yourself.
 - Never log, screenshot or commit a real pairing link or QR.

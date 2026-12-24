@@ -27,13 +27,13 @@ Status today:
 - No Mac audio back to the phone.
 - No remote keyboard, clipboard or arbitrary UI control.
 - Cannot wake or unlock a Mac.
-- No recordings. No audit log of connections.
+- No recordings.
 - No accounts and no server for users to run.
 - Not an OpenAI product.
 
 ## Principles that decide trade-offs
 
-1. **The person at the Mac grants access.** A peer message never counts as local approval. The one standing grant is a trusted iPhone, which the user can forget.
+1. **The person at the Mac grants access.** A new pairing needs a one-time code check, tied to the Mac's screen or a local entry on the Mac. Control and extra displays need approval on the Mac. The one standing grant is a trusted iPhone, which the user can forget.
 2. **View first, control by request.** Each connection starts view-only. Control is visible, revocable and cleared on disconnect, lock or reconnect.
 3. **Sensitive actions are explicit.** Camera, mic, stop listening, extra displays and disconnect are deliberate user actions. These rules hold for Skydive, Grok or any assistant. Saved-computer sessions have a remembered **Start with mic on** choice, on by default.
 4. **Pair once, then stay out of the way.** Reconnect should not need someone at the Mac.
@@ -42,7 +42,7 @@ Status today:
 7. **Claim only what was tested.** Say what was simulated. A compile is not proof of speech or Windows support.
 8. **Free and open source**, GPL-3.0-only, with upstream credit kept.
 9. **Publishing is the owner's call.** Web deploys, releases and source publication need owner approval.
-10. **Metered relay stays limited.** Cloudflare TURN is for enrolled Macs until quotas and enrollment are managed.
+10. **Metered relay stays limited.** Cloudflare TURN is for enrolled Macs only.
 
 ## Open points to confirm
 
