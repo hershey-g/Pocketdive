@@ -828,6 +828,7 @@ class MainActivity : ComponentActivity() {
                 val disconnectButton = compactButton("") { disconnect() }.apply {
                     setActionIcon(R.drawable.ic_disconnect, "Disconnect")
                 }
+                addView(TrackpadControls(context, desktop, ::compactButton), -1, -2)
                 addView(controlRow("session-actions", listOf(toolsButton, talk, disconnectButton), dp(48)))
             }
             (desktop.parent as? ViewGroup)?.removeView(desktop)

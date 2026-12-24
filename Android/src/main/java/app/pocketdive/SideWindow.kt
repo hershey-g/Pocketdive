@@ -215,6 +215,13 @@ class SideWindowActivity : Activity() {
             })
         }
         root.addView(controls, MATCH_PARENT, WRAP_CONTENT)
+        root.addView(TrackpadControls(this, canvas) { label, action ->
+            Button(this).apply {
+                text = label
+                isAllCaps = false
+                setOnClickListener { action() }
+            }
+        }, MATCH_PARENT, WRAP_CONTENT)
         setContentView(root)
     }
 

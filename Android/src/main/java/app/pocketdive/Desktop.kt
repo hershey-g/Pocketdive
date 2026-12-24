@@ -42,6 +42,7 @@ internal class Desktop(context: Context) : View(context) {
     var onRevealControls: (() -> Unit)? = null
     var onSwitchScreen: ((direction: Int) -> Unit)? = null
     var onViewportChanged: ((Viewport) -> Unit)? = null
+    var onTrackpadChanged: (() -> Unit)? = null
 
     var onPointer: ((DesktopPointer) -> Unit)? = null
         set(next) {
@@ -50,9 +51,23 @@ internal class Desktop(context: Context) : View(context) {
             remoteDown = null
             movingWorkspace = false
             swipeAllowed = false
-            contentDescription = if (next == null) navigationHint else
-                "Remote control active. Tap to click, drag to move, or scroll."
+            resetTrackpad()
         }
+
+    var trackpadMode = false
+        set(next) {
+            if (field == next) return
+            field = next
+            remoteDown = null
+            resetTrackpad()
+        }
+
+    val trackpadDragging get() = trackpad.dragging
+    private val trackpad = Trackpad()
+    private var trackpadSequence = false
+    private var trackpadFinger: PointF? = null
+    private val cursorPaint = Paint(Paint.ANTI_ALIAS_FLAG)
+    private val cursorShape = Path()
 
     private data class RemoteDown(val x: Float, val y: Float, val bounds: RectF, val point: PointerPoint)
     private var remoteDown: RemoteDown? = null
@@ -101,12 +116,13 @@ internal class Desktop(context: Context) : View(context) {
     fun setCinema(enabled: Boolean) {
         if (cinema == enabled) return
         cinema = enabled
+        cancelTrackpadDrag()
         invalidate()
     }
 
     fun restoreViewport(saved: Viewport) {
         viewport = saved
-        invalidate()
+        resetTrackpad()
     }
 
     fun reset() = update(viewport.fitted().copy(workspaceX = 0f, workspaceY = 0f))
@@ -116,8 +132,60 @@ internal class Desktop(context: Context) : View(context) {
     private fun update(next: Viewport) {
         if (next == viewport) return
         viewport = next
+        cancelTrackpadDrag()
         invalidate()
         onViewportChanged?.invoke(next)
+    }
+
+    private fun resetTrackpad() {
+        trackpad.reset()
+        trackpadFinger = null
+        contentDescription = when {
+            onPointer == null -> navigationHint
+            trackpadMode -> "Trackpad. Slide a finger to move the cursor. Use Click, Drag or the scroll buttons."
+            else -> "Remote control active. Tap to click, drag to move, or scroll."
+        }
+        refreshTrackpad()
+    }
+
+    private fun refreshTrackpad() {
+        onTrackpadChanged?.invoke()
+        invalidate()
+    }
+
+    private fun cancelTrackpadDrag() {
+        if (trackpad.dragging) {
+            trackpad.cancelDrag()
+            refreshTrackpad()
+        }
+    }
+
+    private fun visibleDesktop(): VisibleDesktop? {
+        if (!frameRect(destination)) return null
+        return VisibleDesktop.fromFrame(destination.left, destination.top, destination.width(),
+            destination.height(), width, height)
+    }
+
+    fun trackpadClick() {
+        val sender = onPointer ?: return
+        if (!trackpadMode) return
+        val visible = visibleDesktop() ?: return
+        trackpad.clickOrDrop(visible)?.let(sender)
+        refreshTrackpad()
+    }
+
+    fun trackpadDrag() {
+        if (onPointer == null || !trackpadMode) return
+        val visible = visibleDesktop() ?: return
+        trackpad.toggleDrag(visible)
+        refreshTrackpad()
+    }
+
+    fun trackpadScroll(lines: Float) {
+        val sender = onPointer ?: return
+        if (!trackpadMode) return
+        val visible = visibleDesktop() ?: return
+        trackpad.scroll(visible, lines)?.let(sender)
     }
 
     private fun scaleTo(target: Float, x: Float, y: Float) {
@@ -237,7 +305,51 @@ internal class Desktop(context: Context) : View(context) {
         return true
     }
 
+    private fun trackpadTouch(event: MotionEvent): Boolean {
+        val action = event.actionMasked
+        if (action == MotionEvent.ACTION_DOWN) {
+            remoteSequence = false
+            trackpadSequence = true
+            parent?.requestDisallowInterceptTouchEvent(true)
+            val primary = event.buttonState == 0 || event.buttonState == MotionEvent.BUTTON_PRIMARY
+            trackpadFinger = if (primary) PointF(event.x, event.y) else null
+        }
+        if (action == MotionEvent.ACTION_POINTER_DOWN) {
+            trackpadFinger = null
+            cancelTrackpadDrag()
+        }
+        if (onPointer != null && trackpadMode) {
+            pinch.onTouchEvent(event)
+            if (action == MotionEvent.ACTION_MOVE && event.buttonState != 0 &&
+                event.buttonState != MotionEvent.BUTTON_PRIMARY) {
+                trackpadFinger = null
+            }
+            if (action == MotionEvent.ACTION_MOVE && event.pointerCount == 1) {
+                trackpadFinger?.let { last ->
+                    val visible = visibleDesktop() ?: return@let
+                    trackpad.move(visible,
+                        (event.x - last.x) / destination.width(),
+                        (event.y - last.y) / destination.height())
+                    last.set(event.x, event.y)
+                    invalidate()
+                }
+            }
+        }
+        if (action == MotionEvent.ACTION_UP || action == MotionEvent.ACTION_CANCEL) {
+            trackpadSequence = false
+            trackpadFinger = null
+            if (action == MotionEvent.ACTION_CANCEL) cancelTrackpadDrag()
+            parent?.requestDisallowInterceptTouchEvent(false)
+        }
+        return true
+    }
+
     override fun onTouchEvent(event: MotionEvent): Boolean {
+        if ((event.actionMasked == MotionEvent.ACTION_DOWN && onPointer != null && trackpadMode) ||
+            (trackpadSequence && event.actionMasked != MotionEvent.ACTION_DOWN)) {
+            return trackpadTouch(event)
+        }
+        if (event.actionMasked == MotionEvent.ACTION_DOWN) trackpadSequence = false
         if (onPointer != null || remoteSequence && event.actionMasked != MotionEvent.ACTION_DOWN) {
             return remoteTouch(event)
         }
@@ -282,10 +394,18 @@ internal class Desktop(context: Context) : View(context) {
             event.actionButton != MotionEvent.BUTTON_PRIMARY) {
             remoteDown = null
         }
+        if (trackpadSequence && event.actionMasked == MotionEvent.ACTION_BUTTON_PRESS &&
+            event.actionButton != MotionEvent.BUTTON_PRIMARY) {
+            trackpadFinger = null
+        }
         if (event.actionMasked == MotionEvent.ACTION_SCROLL) {
             val scroll = event.getAxisValue(MotionEvent.AXIS_VSCROLL)
             val sender = onPointer
             if (sender != null) {
+                if (trackpadMode) {
+                    trackpadScroll(scroll)
+                    return true
+                }
                 val horizontal = event.getAxisValue(MotionEvent.AXIS_HSCROLL)
                 if ((scroll != 0f || horizontal != 0f) && frameRect(destination)) {
                     pointerPoint(destination.left, destination.top, destination.width(), destination.height(),
@@ -317,6 +437,41 @@ internal class Desktop(context: Context) : View(context) {
     override fun onDraw(canvas: Canvas) {
         val frame = image ?: return
         if (frameRect(destination)) canvas.drawBitmap(frame, null, destination, paint)
+        if (onPointer != null && trackpadMode) drawTrackpadCursor(canvas)
+    }
+
+    override fun onSizeChanged(w: Int, h: Int, oldw: Int, oldh: Int) {
+        super.onSizeChanged(w, h, oldw, oldh)
+        cancelTrackpadDrag()
+        trackpadFinger = null
+    }
+
+    private fun drawTrackpadCursor(canvas: Canvas) {
+        val visible = visibleDesktop() ?: return
+        val target = trackpad.target(visible)
+        val x = (destination.left + destination.width() * target.x).coerceIn(0f, width - 1f)
+        val y = (destination.top + destination.height() * target.y).coerceIn(0f, height - 1f)
+        val unit = resources.displayMetrics.density
+        // Keep the arrow inside the window even when the target is on the edge.
+        val horizontal = if (x + 17 * unit < width) unit else -unit
+        val vertical = if (y + 20 * unit < height) unit else -unit
+        cursorShape.rewind()
+        cursorShape.moveTo(x, y)
+        cursorShape.lineTo(x, y + 17 * vertical)
+        cursorShape.lineTo(x + 5 * horizontal, y + 12 * vertical)
+        cursorShape.lineTo(x + 9 * horizontal, y + 18 * vertical)
+        cursorShape.lineTo(x + 12 * horizontal, y + 16 * vertical)
+        cursorShape.lineTo(x + 8 * horizontal, y + 10 * vertical)
+        cursorShape.lineTo(x + 15 * horizontal, y + 10 * vertical)
+        cursorShape.close()
+        cursorPaint.strokeWidth = 3 * unit
+        cursorPaint.strokeJoin = Paint.Join.ROUND
+        cursorPaint.style = Paint.Style.STROKE
+        cursorPaint.color = Color.BLACK
+        canvas.drawPath(cursorShape, cursorPaint)
+        cursorPaint.style = Paint.Style.FILL
+        cursorPaint.color = if (trackpad.dragging) 0xff18c6b6.toInt() else Color.WHITE
+        canvas.drawPath(cursorShape, cursorPaint)
     }
 }
 
