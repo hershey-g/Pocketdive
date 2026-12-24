@@ -9,6 +9,7 @@ import android.content.Intent
 import android.content.res.Configuration
 import android.graphics.Bitmap
 import android.graphics.Rect
+import android.graphics.RectF
 import android.os.Bundle
 import android.os.PersistableBundle
 import android.os.SystemClock
@@ -137,7 +138,8 @@ class DemoCheck : Instrumentation() {
         return newName
     }
 
-    private fun startSession(activity: Activity, peer: String, expectedMic: Boolean, setMic: Boolean? = null) {
+    private fun startSession(activity: MainActivity, peer: String, expectedMic: Boolean,
+                             setMic: Boolean? = null, interruptMicStart: Boolean = false) {
         waitFor(activity, peer, true)
         await({ "Session setup lacked a focused Start with mic on switch" }) {
             activity.hasWindowFocus() &&
@@ -150,8 +152,22 @@ class DemoCheck : Instrumentation() {
             }
             if (setMic != null) choice.isChecked = setMic
         }
-        waitFor(activity, "Start session", true)
-        waitFor(activity, if (setMic ?: expectedMic) "Mute" else "Unmute")
+        if (interruptMicStart) {
+            onMain {
+                check(find(activity.window.decorView, "Start session")?.performClick() == true)
+                activity.onTopResumedActivityChanged(false)
+            }
+            await({ "The interrupted microphone start was not explained" }) {
+                find(activity.window.decorView) { view ->
+                    (view as? TextView)?.takeIf { it.text == "Mic stayed off. Tap Unmute." && it.isShown }
+                } != null
+            }
+            onMain { activity.onTopResumedActivityChanged(true) }
+            waitFor(activity, "Unmute")
+        } else {
+            waitFor(activity, "Start session", true)
+            waitFor(activity, if (setMic ?: expectedMic) "Mute" else "Unmute")
+        }
     }
 
     private fun checkSavedWorkspace(activity: Activity) {
@@ -213,6 +229,45 @@ class DemoCheck : Instrumentation() {
                 }
             }
             listing.screen("live")
+        }
+    }
+
+    private fun checkTrackpadWithExpandedControls(activity: Activity) {
+        onMain {
+            val root = activity.window.decorView
+            val desktop = checkNotNull(find(root) { it as? Desktop })
+            val displays = checkNotNull(root.findViewWithTag<View>("displays"))
+            var parent = displays.parent
+            while (parent != null && parent !is ScrollView) parent = parent.parent
+            val tools = checkNotNull(parent as? ScrollView)
+            check(tools.isShown && tools.height > 0)
+            val visible = Desktop::class.java.getDeclaredMethod("visibleDesktop").apply { isAccessible = true }
+            val frameRect = Desktop::class.java.getDeclaredMethod("frameRect", RectF::class.java)
+                .apply { isAccessible = true }
+            val trackpad = Desktop::class.java.getDeclaredField("trackpad").apply { isAccessible = true }
+                .get(desktop) as Trackpad
+            val original = desktop.viewport
+            val gestures = mutableListOf<DesktopPointer>()
+            try {
+                desktop.setCinema(true)
+                desktop.restoreViewport(original.copy(zoom = 3f))
+                desktop.onPointer = { gestures.add(it) }
+                desktop.trackpadMode = true
+                val crop = checkNotNull(visible.invoke(desktop) as? VisibleDesktop)
+                trackpad.move(crop, 0f, -100f)
+                desktop.trackpadClick()
+                val click = gestures.single() as DesktopPointer.Click
+                val frame = RectF()
+                check(frameRect.invoke(desktop, frame) == true)
+                val clickY = frame.top + frame.height() * click.point.y
+                check(clickY + 0.01f >= tools.bottom - desktop.top) {
+                    "Trackpad clicked under the expanded controls"
+                }
+            } finally {
+                desktop.onPointer = null
+                desktop.setCinema(false)
+                desktop.restoreViewport(original)
+            }
         }
     }
 
@@ -384,7 +439,7 @@ class DemoCheck : Instrumentation() {
             val peer = try { Peer.parse(input.readText()) } finally { input.delete() }
             check(peer.ip == "127.0.0.1" && peer.name == "Test Mac")
             val activity = startActivitySync(Intent(targetContext, MainActivity::class.java)
-                .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK))
+                .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)) as MainActivity
             val listing = Listing(activity)
             waitFor(activity, "Pair a computer")
             onMain {
@@ -412,6 +467,7 @@ class DemoCheck : Instrumentation() {
             startSession(activity, pairedName, expectedMic = false)
             checkDisplays(activity)
             checkLiveLayout(activity, listing)
+            checkTrackpadWithExpandedControls(activity)
             checkDisplayReplacementControls(activity)
             checkResizeAndToolsInteraction(activity)
             waitFor(activity, "Unmute", true)
@@ -431,7 +487,9 @@ class DemoCheck : Instrumentation() {
             startSession(activity, pairedName, expectedMic = false, setMic = true)
             checkSavedWorkspace(activity)
             waitFor(activity, "Disconnect", true)
-            startSession(activity, pairedName, expectedMic = true)
+            startSession(activity, pairedName, expectedMic = true, interruptMicStart = true)
+            waitFor(activity, "Unmute", true)
+            waitFor(activity, "Mute")
             onMain { activity.moveTaskToBack(true) }
             var disconnected = false
             for (attempt in 1..100) {
@@ -447,7 +505,7 @@ class DemoCheck : Instrumentation() {
                 "PASS: live layout, canvas gestures, vault, mic, mute, muted recovery, auto-hide, background\n" +
                 "PASS: Scan QR visibility, invalid clipboard, paste confirmation, re-pair\n" +
                 "PASS: simulated second display swap, stale frame rejection and Skydive status\n" +
-                "PASS: per-computer microphone preference, display, Fill and zoom restore")
+                "PASS: per-computer mic preference, interrupted mic start, display, Fill and zoom restore")
         } catch (e: Throwable) {
             result.putString("stream", "Failed: " + (e.message ?: e.javaClass.simpleName))
         } finally {

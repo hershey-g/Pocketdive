@@ -43,6 +43,12 @@ internal class Desktop(context: Context) : View(context) {
     var onSwitchScreen: ((direction: Int) -> Unit)? = null
     var onViewportChanged: ((Viewport) -> Unit)? = null
     var onTrackpadChanged: (() -> Unit)? = null
+    var trackpadVerticalInsets: (() -> Pair<Int, Int>)? = null
+    fun trackpadObstructionsChanged() {
+        cancelTrackpadDrag()
+        trackpadFinger = null
+        invalidate()
+    }
 
     var onPointer: ((DesktopPointer) -> Unit)? = null
         set(next) {
@@ -162,8 +168,9 @@ internal class Desktop(context: Context) : View(context) {
 
     private fun visibleDesktop(): VisibleDesktop? {
         if (!frameRect(destination)) return null
+        val (top, bottom) = trackpadVerticalInsets?.invoke() ?: (0 to 0)
         return VisibleDesktop.fromFrame(destination.left, destination.top, destination.width(),
-            destination.height(), width, height)
+            destination.height(), width, height, top, bottom)
     }
 
     fun trackpadClick() {
@@ -450,11 +457,16 @@ internal class Desktop(context: Context) : View(context) {
         val visible = visibleDesktop() ?: return
         val target = trackpad.target(visible)
         val x = (destination.left + destination.width() * target.x).coerceIn(0f, width - 1f)
-        val y = (destination.top + destination.height() * target.y).coerceIn(0f, height - 1f)
+        val (top, bottom) = trackpadVerticalInsets?.invoke() ?: (0 to 0)
+        val availableBottom = height - bottom
+        val y = (destination.top + destination.height() * target.y)
+            .coerceIn(top.toFloat(), availableBottom - 1f)
         val unit = resources.displayMetrics.density
         // Keep the arrow inside the window even when the target is on the edge.
         val horizontal = if (x + 17 * unit < width) unit else -unit
-        val vertical = if (y + 20 * unit < height) unit else -unit
+        val vertical = if (y + 20 * unit < availableBottom) unit else -unit
+        val save = canvas.save()
+        canvas.clipRect(0f, top.toFloat(), width.toFloat(), availableBottom.toFloat())
         cursorShape.rewind()
         cursorShape.moveTo(x, y)
         cursorShape.lineTo(x, y + 17 * vertical)
@@ -472,6 +484,7 @@ internal class Desktop(context: Context) : View(context) {
         cursorPaint.style = Paint.Style.FILL
         cursorPaint.color = if (trackpad.dragging) 0xff18c6b6.toInt() else Color.WHITE
         canvas.drawPath(cursorShape, cursorPaint)
+        canvas.restoreToCount(save)
     }
 }
 

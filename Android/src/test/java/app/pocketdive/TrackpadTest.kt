@@ -22,6 +22,22 @@ class TrackpadTest {
         assertNull(VisibleDesktop.fromFrame(0f, 0f, 0f, 200f, 200, 100))
     }
 
+    @Test fun expandedControlsCropTheZoomedFrameAndCancelHiddenDragOrigins() {
+        val bottomOnly = VisibleDesktop.fromFrame(-100f, -50f, 400f, 200f, 200, 100, 0, 20)!!
+        val expanded = VisibleDesktop.fromFrame(-100f, -50f, 400f, 200f, 200, 100, 40, 20)!!
+        val trackpad = Trackpad()
+        trackpad.move(bottomOnly, 0f, -1f)
+        trackpad.toggleDrag(bottomOnly)
+        trackpad.move(expanded, 0f, 1f)
+        assertNull(trackpad.clickOrDrop(expanded))
+        val click = trackpad.clickOrDrop(expanded)
+        val lastExposedY = (100f - 20f - 1f + 50f) / 200f
+        assertEquals(DesktopPointer.Click(PointerPoint(.5f, lastExposedY)), click)
+        trackpad.move(expanded, 0f, -1f)
+        assertEquals(PointerPoint(.5f, .45f), trackpad.target(expanded))
+        assertNull(VisibleDesktop.fromFrame(-100f, -50f, 400f, 200f, 200, 100, 80, 20))
+    }
+
     @Test fun dragSendsOnlyOnDropAndReusesExistingDisplayMapping() {
         val trackpad = Trackpad()
         trackpad.toggleDrag(visible)

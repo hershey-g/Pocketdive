@@ -39,6 +39,7 @@ class MainActivity : ComponentActivity() {
     private var pending: Session? = null
     private var micReadyAfterPermission: Session? = null
     private var skydiveState: PairhopEvent? = null
+    private var missedMicStart = false
     private lateinit var skydiveStatus: TextView
     private var selectedComputer: Peer? = null
     private lateinit var talk: Button
@@ -439,6 +440,7 @@ class MainActivity : ComponentActivity() {
         var screen = Screen.entries.firstOrNull { it.name == savedScreen } ?: Screen.BOTH
         var layout = Layout.entries.firstOrNull { it.name == savedLayout } ?: Layout.STANDARD
         val availability = DisplayAvailability()
+        missedMicStart = false
         var startMicOnFirstFrame = startWithMic
         var preferSecondWindow = preferences.getBoolean("$key.split", false)
         var restoreAttempted = false
@@ -533,7 +535,11 @@ class MainActivity : ComponentActivity() {
                 control.alpha = if (control.isEnabled) 1f else 0.42f
             }
             cinema.isSelected = layout == Layout.CINEMA
-            tools.visibility = if (toolsVisible) View.VISIBLE else View.GONE
+            val toolsVisibility = if (toolsVisible) View.VISIBLE else View.GONE
+            if (tools.visibility != toolsVisibility) {
+                tools.visibility = toolsVisibility
+                desktop.trackpadObstructionsChanged()
+            }
             toolsButton.contentDescription = if (toolsVisible) "Hide controls" else "Show controls"
             qualityLabel.text = quality
             val mainScreen = frameScreen()
@@ -848,7 +854,7 @@ class MainActivity : ComponentActivity() {
             }
             micStatus = label("Mic muted", 12).apply {
                 accessibilityLiveRegion = View.ACCESSIBILITY_LIVE_REGION_POLITE
-                maxLines = 1
+                maxLines = 2
                 ellipsize = android.text.TextUtils.TruncateAt.END
             }
             skydiveStatus = label("", 12).apply {
@@ -891,6 +897,19 @@ class MainActivity : ComponentActivity() {
                 }
                 addView(TrackpadControls(context, desktop, ::compactButton), -1, -2)
                 addView(controlRow("session-actions", listOf(toolsButton, talk, disconnectButton), dp(48)))
+            }
+            val topOverlay = tools
+            desktop.trackpadVerticalInsets = {
+                val top = if (topOverlay.visibility == View.VISIBLE) {
+                    (topOverlay.bottom - desktop.top).coerceAtLeast(0)
+                } else 0
+                val bottom = (desktop.bottom - status.top).coerceAtLeast(0)
+                top to bottom
+            }
+            for (overlay in listOf(topOverlay, status)) {
+                overlay.addOnLayoutChangeListener { _, _, top, _, bottom, _, oldTop, _, oldBottom ->
+                    if (top != oldTop || bottom != oldBottom) desktop.trackpadObstructionsChanged()
+                }
             }
             (desktop.parent as? ViewGroup)?.removeView(desktop)
             show(FrameLayout(this).apply {
@@ -945,6 +964,7 @@ class MainActivity : ComponentActivity() {
             },
             onSession = { next ->
                 if (next == null) {
+                    if (startMicOnFirstFrame) missedMicStart = true
                     startMicOnFirstFrame = false
                     skydiveState = null
                     mute()
@@ -1018,7 +1038,11 @@ class MainActivity : ComponentActivity() {
                     setTools()
                     if (startMicOnFirstFrame) {
                         startMicOnFirstFrame = false
-                        session?.let { requestMicrophone(it) }
+                        val targetSession = session
+                        if (targetSession == null || !requestMicrophone(targetSession)) {
+                            missedMicStart = true
+                            updateMicStatus()
+                        }
                     }
                 } else if (updateStatus || monitorsChanged || changedCanvas) syncControls()
                 // Restore the local layout only after the Mac already shares a second display.
@@ -1087,15 +1111,18 @@ class MainActivity : ComponentActivity() {
         connection.start()
     }
 
-    private fun requestMicrophone(target: Session) {
+    private fun requestMicrophone(target: Session): Boolean {
         if (!mainHasFocus() || target !== session || microphone != null || pending != null ||
-            micReadyAfterPermission != null) return
+            micReadyAfterPermission != null) return false
+        missedMicStart = false
+        updateMicStatus()
         if (checkSelfPermission(RECORD_AUDIO) == PackageManager.PERMISSION_GRANTED) {
             unmute(target)
         } else {
             pending = target
             audioPermission.launch(RECORD_AUDIO)
         }
+        return true
     }
 
     private fun resumeMicAfterPermission() {
@@ -1136,7 +1163,11 @@ class MainActivity : ComponentActivity() {
     private fun updateMicStatus() {
         val sending = microphone != null
         talk.setText(if (sending) R.string.mute else R.string.unmute)
-        micStatus.text = if (sending) "Sending mic audio" else "Mic muted"
+        micStatus.text = when {
+            sending -> "Sending mic audio"
+            missedMicStart -> "Mic stayed off. Tap Unmute."
+            else -> "Mic muted"
+        }
         micStatus.setTextColor(if (sending) accent else muted)
         skydiveStatus.text = when (skydiveState) {
             PairhopEvent.SKYDIVE_IDLE -> "Skydive idle"
