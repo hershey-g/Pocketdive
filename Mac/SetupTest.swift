@@ -1557,7 +1557,7 @@ private let followupOld = String(repeating: "C", count: 43)
 @MainActor extension Model {
   fileprivate func testPairCode() -> Bool {
     func bad(_ label: String) -> Bool { print("FAIL pair code: " + label); return false }
-    var passed = testPrivateSkydiveStatus()
+    var passed = true
     func run(_ block: @MainActor () -> Bool) { if !block() { passed = false } }
     let site = pairhopSite.absoluteString
     let link = site + "/#pocket=" + String(repeating: "D", count: 43)
@@ -3040,9 +3040,45 @@ private func b64(_ text: String) -> String { Data(text.utf8).base64EncodedString
     return true
   }
 
+  private func testPrivateSkydiveLocalStop() -> Bool {
+    func bad(_ label: String) -> Bool { print("FAIL private Skydive local stop: " + label); return false }
+    for action: Listening.Action in [.pending, .stop] {
+      let (m, mic, sky, log) = micHarness(stored: nil)
+      defer { m.stop() }
+      m.displayProvider = { [701] }
+      m.popoverOpen = true
+      m.pairhopStatusInterval = .milliseconds(10)
+      m.listening.startStep = .milliseconds(100)
+      m.pairXR()
+      m.share(true)
+      guard let helper = m.child, let pipe = log.pipes.last else { return bad("fixture helper did not start") }
+      func take(_ line: String) { _ = m.take(line, from: helper) }
+      take("ready R1:synthetic-self-test")
+      take("session 127.0.0.1")
+      take("ph-start 1")
+      sky.button = action
+      sky.capture = .capturing
+      take("voice 1")
+      pump(0.12)
+      guard drained(pipe) == "ph-skydive 1 starting\n" else { return bad("fixture did not reach startup") }
+
+      m.listening.toggle()
+      guard drained(pipe) == "ph-skydive 1 unconfirmed\n", m.listening.presses == 1 else {
+        return bad("hotkey cancellation left startup active")
+      }
+      sky.button = .start
+      sky.capture = .idle
+      pump(0.16)
+      guard drained(pipe) == "ph-skydive 1 idle\n", m.voice, mic.cableCurrent, m.listening.presses == 1 else {
+        return bad("local stop did not settle to idle while keeping device voice on")
+      }
+    }
+    return true
+  }
+
   fileprivate func testQAFixes() -> Bool {
     func bad(_ label: String) -> Bool { print("FAIL qa fixes: " + label); return false }
-    var passed = true
+    var passed = testPrivateSkydiveStatus() && testPrivateSkydiveLocalStop()
     func run(_ block: @MainActor () -> Bool) { if !block() { passed = false } }
     let site = pairhopSite.absoluteString
     let key = String(repeating: "B", count: 43)

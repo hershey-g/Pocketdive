@@ -9,10 +9,16 @@ import Carbon
     didSet { if remoteStatus != oldValue { remoteStatusChanged?() } }
   }
   var remoteStatusChanged: (() -> Void)?
+  private var locallyStoppingRemoteVoice = false
 
   /// Recheck capture while a private viewer is sending voice. On supported
   /// systems a stale Mute button alone is insufficient evidence of capture.
   func privateViewerStatus() -> RemoteStatus {
+    if locallyStoppingRemoteVoice {
+      guard control()?.0 == .start else { return .unconfirmed }
+      if #available(macOS 14.2, *), startupCapture() != .idle { return .unconfirmed }
+      return .idle
+    }
     guard remoteStatus == .listening else { return remoteStatus }
     guard cableCurrent() else { return .unconfirmed }
     if #available(macOS 14.2, *) {
@@ -101,6 +107,10 @@ import Carbon
     if let (state, b) = control(), state != .start {
       work?.cancel()
       if !press(b) { report?("Couldn’t mute Skydive. Check its microphone.") }
+      if managed, remoteStatus != .idle {
+        locallyStoppingRemoteVoice = true
+        remoteStatus = .unconfirmed
+      }
       return
     }
     start(remote: false)
@@ -123,9 +133,12 @@ import Carbon
     work?.cancel()
     stopping = false
     listening = false
+    locallyStoppingRemoteVoice = false
     if remote {
       managed = true
       remoteStatus = .starting
+    } else if remoteStatus == .starting {
+      remoteStatus = .unconfirmed
     }
     work = Task { [weak self] in
       guard let self else { return }
@@ -339,6 +352,7 @@ import Carbon
     guard !stopping else { return }
     quiet = false
     work?.cancel()
+    locallyStoppingRemoteVoice = false
     stopping = true
     if remoteStatus != .idle { remoteStatus = .unconfirmed }
     var check = MicRelease(starting: !listening)
