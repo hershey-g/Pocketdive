@@ -166,7 +166,9 @@ func main() {
 		go func() {
 			in := bufio.NewScanner(os.Stdin)
 			for in.Scan() {
-				acceptPairhopDecision(in.Text())
+				if !acceptPairhopDecision(in.Text()) {
+					acceptPairhopSkydiveStatus(in.Text())
+				}
 			}
 			os.Exit(0)
 		}()

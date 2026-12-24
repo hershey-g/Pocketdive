@@ -4,6 +4,30 @@ import Carbon
 
 @MainActor final class Listening {
   enum Action { case start, stop, pending }
+  enum RemoteStatus: String { case idle, starting, listening, unconfirmed }
+  private var remoteStatus: RemoteStatus = .idle {
+    didSet { if remoteStatus != oldValue { remoteStatusChanged?() } }
+  }
+  var remoteStatusChanged: (() -> Void)?
+
+  /// Recheck capture while a private viewer is sending voice. On supported
+  /// systems a stale Mute button alone is insufficient evidence of capture.
+  func privateViewerStatus() -> RemoteStatus {
+    guard remoteStatus == .listening else { return remoteStatus }
+    guard cableCurrent() else { return .unconfirmed }
+    if #available(macOS 14.2, *) {
+      switch startupCapture() {
+      case .capturing: return .listening
+      case .idle: return .idle
+      case .unknown: return .unconfirmed
+      }
+    }
+    switch control()?.0 {
+    case .stop: return .listening
+    case .start: return .idle
+    default: return .unconfirmed
+    }
+  }
   var work: Task<Void, Never>?
   private(set) var managed = false
   private(set) var stopping = false
@@ -99,9 +123,15 @@ import Carbon
     work?.cancel()
     stopping = false
     listening = false
-    if remote { managed = true }
+    if remote {
+      managed = true
+      remoteStatus = .starting
+    }
     work = Task { [weak self] in
       guard let self else { return }
+      defer {
+        if remote, !Task.isCancelled, remoteStatus == .starting { remoteStatus = .unconfirmed }
+      }
       guard trusted else {
         report?("Allow Pairhop in Accessibility to operate Skydive’s microphone button.")
         return
@@ -177,6 +207,7 @@ import Carbon
           stable = active ? stable + 1 : 0
           if stable >= 4 {
             listening = true
+            remoteStatus = .listening
             trace?(capture == .capturing ? "mic startup capture confirmed" : "mic startup control stable")
             ready?()
             report?("")
@@ -293,6 +324,7 @@ import Carbon
       },
       done: { [weak self] in
         self?.managed = false
+        self?.remoteStatus = .idle
         done()
       })
   }
@@ -308,6 +340,7 @@ import Carbon
     quiet = false
     work?.cancel()
     stopping = true
+    if remoteStatus != .idle { remoteStatus = .unconfirmed }
     var check = MicRelease(starting: !listening)
     let alreadyOff = sample(&check, mayPress: mayPress())
     work = Task { [weak self] in
@@ -324,7 +357,10 @@ import Carbon
       listening = false
       pendingCheck = confirmed ? nil : check
       // The waiting notice is the Model's to show, and only while a release watch really runs.
-      if confirmed { report?("") }
+      if confirmed {
+        remoteStatus = .idle
+        report?("")
+      }
       completion(confirmed)
     }
   }
