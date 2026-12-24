@@ -4,7 +4,13 @@ package app.pocketdive
 import kotlin.math.roundToInt
 
 internal enum class PairhopEvent {
-    READY, CONTROL_ON, CONTROL_OFF, SECOND_ON, SECOND_OFF, VIRTUAL_ON, VIRTUAL_OFF;
+    READY, CONTROL_ON, CONTROL_OFF, SECOND_ON, SECOND_OFF, VIRTUAL_ON, VIRTUAL_OFF,
+    SKYDIVE_IDLE, SKYDIVE_STARTING, SKYDIVE_LISTENING, SKYDIVE_UNCONFIRMED;
+
+    val isSkydiveStatus: Boolean get() = when (this) {
+        SKYDIVE_IDLE, SKYDIVE_STARTING, SKYDIVE_LISTENING, SKYDIVE_UNCONFIRMED -> true
+        else -> false
+    }
 
     companion object {
         fun parse(message: String): PairhopEvent? = when (message) {
@@ -15,6 +21,10 @@ internal enum class PairhopEvent {
             "PH1:second:off" -> SECOND_OFF
             "PH1:virtual:on" -> VIRTUAL_ON
             "PH1:virtual:off" -> VIRTUAL_OFF
+            "PH1:skydive:idle" -> SKYDIVE_IDLE
+            "PH1:skydive:starting" -> SKYDIVE_STARTING
+            "PH1:skydive:listening" -> SKYDIVE_LISTENING
+            "PH1:skydive:unconfirmed" -> SKYDIVE_UNCONFIRMED
             else -> null
         }
     }

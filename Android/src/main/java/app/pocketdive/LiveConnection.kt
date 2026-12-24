@@ -109,7 +109,7 @@ internal class LiveConnection(
                 when {
                     pairhopEvent != null -> {
                         if (pairhopEvent == PairhopEvent.READY) pairhopReady = true
-                        onPairhop(pairhopEvent)
+                        if (!pairhopEvent.isSkydiveStatus || pairhopReady) onPairhop(pairhopEvent)
                     }
                     text.startsWith("PH1:") -> proveDevice(text)
                     text == "XR1:2" -> metadata = 2

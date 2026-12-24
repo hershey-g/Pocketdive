@@ -28,7 +28,7 @@ import java.lang.ref.WeakReference
 import java.util.UUID
 
 // Main-thread bridge. The main viewer owns the connection and control grant.
-internal class SideWindow(private val owner: Activity, private val onClosed: () -> Unit) {
+internal class SideWindow(private val owner: Activity, private val onClosed: (userRequested: Boolean) -> Unit) {
     private val handler = Handler(Looper.getMainLooper())
     private var launchId: String? = null
     private var activity: SideWindowActivity? = null
@@ -39,6 +39,8 @@ internal class SideWindow(private val owner: Activity, private val onClosed: () 
     val hasFrame: Boolean get() = activity?.hasFrame == true
     var onStateChanged: () -> Unit = {}
     var onControl: () -> Unit = {}
+    var viewport = Desktop.Viewport()
+    var onViewportChanged: () -> Unit = {}
     private var buttonLabel = "Control"
     private var controlAvailable = false
     private var controlActive = false
@@ -93,12 +95,12 @@ internal class SideWindow(private val owner: Activity, private val onClosed: () 
         activity?.updateControl(buttonLabel, controlAvailable, controlActive, pointer)
     }
 
-    fun close() {
+    fun close(userRequested: Boolean = false) {
         if (!active) return
         val window = activity
         clear()
         window?.closeWindow()
-        onClosed()
+        onClosed(userRequested)
     }
 
     private fun clear() {
@@ -127,7 +129,7 @@ internal class SideWindow(private val owner: Activity, private val onClosed: () 
     }
 
     internal fun detached(window: SideWindowActivity) {
-        if (activity === window) close()
+        if (activity === window) close(userRequested = window.isFinishing)
     }
 
     companion object {
@@ -187,6 +189,13 @@ class SideWindowActivity : Activity() {
             visibility = View.INVISIBLE
             contentDescription = "Second display. Pinch or scroll to zoom."
         }
+        controller?.let { window ->
+            canvas.restoreViewport(window.viewport)
+            canvas.onViewportChanged = { next ->
+                window.viewport = next
+                window.onViewportChanged()
+            }
+        }
         desktop = canvas
         val body = FrameLayout(this).apply { addView(canvas, MATCH_PARENT, MATCH_PARENT) }
         val waiting = TextView(this).apply {
@@ -211,7 +220,7 @@ class SideWindowActivity : Activity() {
             addView(controlButton)
             addView(Button(context).apply {
                 text = "Close window"
-                setOnClickListener { controller?.close() }
+                setOnClickListener { controller?.close(userRequested = true) }
             })
         }
         root.addView(controls, MATCH_PARENT, WRAP_CONTENT)

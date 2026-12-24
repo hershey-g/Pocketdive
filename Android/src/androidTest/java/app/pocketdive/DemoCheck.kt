@@ -18,6 +18,7 @@ import android.view.ViewGroup
 import android.view.inspector.WindowInspector
 import android.widget.Button
 import android.widget.ScrollView
+import android.widget.Switch
 import android.widget.TextView
 import java.io.File
 import java.util.Base64
@@ -134,6 +135,35 @@ class DemoCheck : Instrumentation() {
         waitFor(activity, newName)
         check(vault.load().single().invitation == updated) { "Re-pairing did not replace the existing invitation" }
         return newName
+    }
+
+    private fun startSession(activity: Activity, peer: String, expectedMic: Boolean, setMic: Boolean? = null) {
+        waitFor(activity, peer, true)
+        await({ "Session setup lacked a focused Start with mic on switch" }) {
+            activity.hasWindowFocus() &&
+                find(activity.window.decorView) { it as? Switch }?.isShown == true
+        }
+        onMain {
+            val choice = checkNotNull(find(activity.window.decorView) { it as? Switch })
+            check(choice.text == "Start with mic on" && choice.isChecked == expectedMic) {
+                "Incorrect saved microphone preference"
+            }
+            if (setMic != null) choice.isChecked = setMic
+        }
+        waitFor(activity, "Start session", true)
+        waitFor(activity, if (setMic ?: expectedMic) "Mute" else "Unmute")
+    }
+
+    private fun checkSavedWorkspace(activity: Activity) {
+        await({ "Display and Fill choices did not survive reconnect" }) {
+            val root = activity.window.decorView
+            find(root, "Main")?.isSelected == true && find(root, "Fill")?.isSelected == true
+        }
+        await({ "Zoom did not survive reconnect" }) {
+            find(activity.window.decorView) { it as? Desktop }?.viewport?.zoom == 1.4f
+        }
+        waitFor(activity, "Fit", true)
+        waitFor(activity, "Both", true)
     }
 
     private fun checkLiveLayout(activity: Activity, listing: Listing) {
@@ -292,6 +322,17 @@ class DemoCheck : Instrumentation() {
             }
 
             event(PairhopEvent.READY)
+            for ((status, title) in listOf(
+                PairhopEvent.SKYDIVE_IDLE to "Skydive idle",
+                PairhopEvent.SKYDIVE_STARTING to "Starting Skydive…",
+                PairhopEvent.SKYDIVE_LISTENING to "Skydive listening",
+                PairhopEvent.SKYDIVE_UNCONFIRMED to "Check Skydive on Mac"
+            )) {
+                event(status)
+                check(find(root) { view ->
+                    (view as? TextView)?.takeIf { it.text == title && it.visibility == View.VISIBLE }
+                } != null) { "Wrong Skydive status for $status" }
+            }
             event(PairhopEvent.SECOND_ON)
             check(find(root, "Use virtual")?.isEnabled == true)
             check(find(root, "Share second")?.isEnabled == false)
@@ -368,7 +409,7 @@ class DemoCheck : Instrumentation() {
             onMain { listing.gestures() }
             seeded = true
             val pairedName = checkClipboardPairing(activity, vault, peer)
-            waitFor(activity, pairedName, true)
+            startSession(activity, pairedName, expectedMic = false)
             checkDisplays(activity)
             checkLiveLayout(activity, listing)
             checkDisplayReplacementControls(activity)
@@ -383,10 +424,14 @@ class DemoCheck : Instrumentation() {
             checkRecovery(activity)
             waitFor(activity, "Unmute", true)
             waitFor(activity, "Mute")
+            waitFor(activity, "Main", true)
+            waitFor(activity, "Fill", true)
+            waitFor(activity, "+", true)
             waitFor(activity, "Disconnect", true)
-            waitFor(activity, pairedName, true)
-            waitFor(activity, "Unmute", true)
-            waitFor(activity, "Mute")
+            startSession(activity, pairedName, expectedMic = false, setMic = true)
+            checkSavedWorkspace(activity)
+            waitFor(activity, "Disconnect", true)
+            startSession(activity, pairedName, expectedMic = true)
             onMain { activity.moveTaskToBack(true) }
             var disconnected = false
             for (attempt in 1..100) {
@@ -401,7 +446,8 @@ class DemoCheck : Instrumentation() {
             result.putString("stream", "PASS: display JPEGs Both 1616x500, Main 800x500, Both 1616x500\n" +
                 "PASS: live layout, canvas gestures, vault, mic, mute, muted recovery, auto-hide, background\n" +
                 "PASS: Scan QR visibility, invalid clipboard, paste confirmation, re-pair\n" +
-                "PASS: simulated second display slot swap and stale frame rejection")
+                "PASS: simulated second display swap, stale frame rejection and Skydive status\n" +
+                "PASS: per-computer microphone preference, display, Fill and zoom restore")
         } catch (e: Throwable) {
             result.putString("stream", "Failed: " + (e.message ?: e.javaClass.simpleName))
         } finally {

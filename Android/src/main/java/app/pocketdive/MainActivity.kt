@@ -37,6 +37,10 @@ class MainActivity : ComponentActivity() {
     private var clearViewer: (() -> Unit)? = null
     private var microphone: Microphone? = null
     private var pending: Session? = null
+    private var micReadyAfterPermission: Session? = null
+    private var skydiveState: PairhopEvent? = null
+    private lateinit var skydiveStatus: TextView
+    private var selectedComputer: Peer? = null
     private lateinit var talk: Button
     private lateinit var micStatus: TextView
     private lateinit var root: FrameLayout
@@ -66,8 +70,10 @@ class MainActivity : ComponentActivity() {
         val target = pending
         pending = null
         if (target != null && target === session) {
-            if (allowed) root.post { if (target === session) unmute(target) }
-            else notice("Microphone access denied. You can still view the desktop.")
+            if (allowed) {
+                micReadyAfterPermission = target
+                root.post { resumeMicAfterPermission() }
+            } else notice("Microphone access denied. You can still view the desktop.")
         }
     }
 
@@ -90,7 +96,7 @@ class MainActivity : ComponentActivity() {
             when {
                 live != null -> disconnect()
                 scanner != null -> pair()
-                pairing -> home()
+                pairing || selectedComputer != null -> home()
                 else -> finish()
             }
         }
@@ -166,6 +172,7 @@ class MainActivity : ComponentActivity() {
     private fun Peer.details() = (if (platform == "darwin") "Mac" else "Windows") + "  ·  " + ip
 
     private fun home(error: String? = null) {
+        selectedComputer = null
         pairing = false
         cameraRequestPending = false
         stopScan()
@@ -191,7 +198,7 @@ class MainActivity : ComponentActivity() {
                 addView(label("YOUR COMPUTERS", 13, accent))
                 for (peer in computers) {
                     val row = panel(true)
-                    row.share(button(peer.name + "\n" + peer.details()) { open(peer) })
+                    row.share(button(peer.name + "\n" + peer.details()) { startSession(peer) })
                     row.addView(button("⋮") {
                         AlertDialog.Builder(this@MainActivity).setTitle("Forget ${peer.name}?")
                             .setMessage("This removes the invitation from this device only.")
@@ -218,6 +225,35 @@ class MainActivity : ComponentActivity() {
                     }.show()
             })
             addView(links)
+        }
+    }
+
+    private fun startSession(peer: Peer) {
+        selectedComputer = peer
+        val key = workspaceKey(peer) + ".startWithMic"
+        page(peer.name) {
+            addView(label(peer.details()))
+            gap()
+            val mic = Switch(context).apply {
+                text = "Start with mic on"
+                textSize = 16f
+                minHeight = dp(52)
+                setTextColor(Color.WHITE)
+                isChecked = preferences.getBoolean(key, false)
+                setOnCheckedChangeListener { _, checked ->
+                    preferences.edit().putBoolean(key, checked).apply()
+                }
+            }
+            addView(mic, -1, -2)
+            gap()
+            addView(button("Start session", primary = true) {
+                if (selectedComputer === peer && live == null && hasWindowFocus()) {
+                    selectedComputer = null
+                    open(peer, startWithMic = mic.isChecked)
+                }
+            })
+            gap()
+            addView(button("Back") { home() })
         }
     }
 
@@ -395,7 +431,7 @@ class MainActivity : ComponentActivity() {
         lifecycle.currentState.isAtLeast(Lifecycle.State.RESUMED) &&
         window.decorView.windowVisibility == View.VISIBLE
 
-    private fun open(peer: Peer) {
+    private fun open(peer: Peer, startWithMic: Boolean) {
         val desktop = Desktop(this)
         val key = workspaceKey(peer)
         val savedScreen = preferences.getString("$key.screen", null)
@@ -403,6 +439,9 @@ class MainActivity : ComponentActivity() {
         var screen = Screen.entries.firstOrNull { it.name == savedScreen } ?: Screen.BOTH
         var layout = Layout.entries.firstOrNull { it.name == savedLayout } ?: Layout.STANDARD
         val availability = DisplayAvailability()
+        var startMicOnFirstFrame = startWithMic
+        var preferSecondWindow = preferences.getBoolean("$key.split", false)
+        var restoreAttempted = false
         var presented = screen
         var displayedFrame = false
         var connected = false
@@ -432,14 +471,14 @@ class MainActivity : ComponentActivity() {
         lateinit var virtualDisplay: Button
         lateinit var displayActions: View
         val splitFrames = SplitFrames()
-        var sideClosed: () -> Unit = {}
-        val side = SideWindow(this) { sideClosed() }
+        var sideClosed: (userRequested: Boolean) -> Unit = {}
+        val side = SideWindow(this) { userRequested -> sideClosed(userRequested) }
 
         fun frameScreen() = if (side.active || (screen == Screen.SECOND && !availability.secondUsable)) {
             Screen.MAIN
         } else screen
-        fun viewport(option: Screen): Desktop.Viewport {
-            val base = "$key.${option.name}"
+        fun viewport(name: String): Desktop.Viewport {
+            val base = "$key.$name"
             fun number(field: String, default: Float) = preferences.getFloat("$base.$field", default)
                 .takeIf { it.isFinite() } ?: default
             return Desktop.Viewport(
@@ -448,16 +487,20 @@ class MainActivity : ComponentActivity() {
                 previousPanX = number("lastX", 0f), previousPanY = number("lastY", 0f),
                 workspaceX = number("workspaceX", 0f), workspaceY = number("workspaceY", 0f))
         }
-        val views = Screen.entries.associateWith(::viewport).toMutableMap()
+        val views = Screen.entries.associateWith { viewport(it.name) }.toMutableMap()
+        side.viewport = viewport("sideWindow")
         fun saveView() {
-            val edit = preferences.edit().putString("$key.screen", screen.name).putString("$key.layout", layout.name)
-            for ((option, view) in views) {
-                val base = "$key.${option.name}"
+            val edit = preferences.edit().putString("$key.screen", screen.name)
+                .putString("$key.layout", layout.name).putBoolean("$key.split", preferSecondWindow)
+            fun putViewport(name: String, view: Desktop.Viewport) {
+                val base = "$key.$name"
                 edit.putFloat("$base.zoom", view.zoom).putFloat("$base.x", view.panX).putFloat("$base.y", view.panY)
                     .putFloat("$base.lastZoom", view.previousZoom).putFloat("$base.lastX", view.previousPanX)
                     .putFloat("$base.lastY", view.previousPanY)
                     .putFloat("$base.workspaceX", view.workspaceX).putFloat("$base.workspaceY", view.workspaceY)
             }
+            views.forEach { (option, view) -> putViewport(option.name, view) }
+            putViewport("sideWindow", side.viewport)
             edit.apply()
         }
         val saveLater = Runnable { saveView() }
@@ -465,6 +508,8 @@ class MainActivity : ComponentActivity() {
             root.removeCallbacks(saveLater)
             root.postDelayed(saveLater, 350)
         }
+
+        side.onViewportChanged = { scheduleSave() }
 
         fun mainCanPoint() = mainHasFocus() && displayedFrame && desktop.isShown && presented == frameScreen()
         fun sideCanPoint() = side.active && side.hasFocus && side.hasFrame
@@ -499,7 +544,7 @@ class MainActivity : ComponentActivity() {
             val localControlLabel = when {
                 controlGranted -> "Stop control"
                 requestedScreen != null -> "Cancel request"
-                screen == Screen.BOTH -> "Choose control display"
+                frameScreen() == Screen.BOTH -> "Choose control display"
                 else -> "Control"
             }
             remotelyControl.text = localControlLabel
@@ -507,7 +552,7 @@ class MainActivity : ComponentActivity() {
             val controlAvailable = connected && requestingDisplay == null && !releasingControl
             remotelyControl.isEnabled = controlAvailable
             side.updateControl(
-                label = if (screen == Screen.BOTH) "Control" else localControlLabel,
+                label = localControlLabel,
                 enabled = controlAvailable && (controlGranted || requestedScreen != null || side.hasFrame),
                 active = controlGranted,
                 sender = sidePointer.takeIf {
@@ -518,7 +563,7 @@ class MainActivity : ComponentActivity() {
             remotelyControl.contentDescription = when {
                 controlGranted -> "Stop controlling the Mac"
                 requestedScreen != null -> "Cancel Mac control request"
-                screen == Screen.BOTH -> "Choose which Mac display to control"
+                frameScreen() == Screen.BOTH -> "Choose which Mac display to control"
                 else -> "Request Mac control"
             }
             secondWindowButton.text = if (side.active) "Close second window" else "Open second window"
@@ -603,14 +648,17 @@ class MainActivity : ComponentActivity() {
         // A freeform focus change can report the old window losing focus before the new one gains it.
         // Input is disabled immediately in the old window and the grant is revoked if neither gains focus.
         val revokeWithoutFocus = Runnable {
-            if (!mainHasFocus() && !side.hasFocus) releaseControl()
+            if (!mainHasFocus() && !side.hasFocus) {
+                releaseControl()
+                if (microphone != null) mute()
+            }
         }
         fun updateWindowFocus() {
             root.removeCallbacks(revokeWithoutFocus)
             syncControls()
             if (!mainHasFocus() && !side.hasFocus) {
                 if (side.active) root.postDelayed(revokeWithoutFocus, 350)
-                else releaseControl()
+                else revokeWithoutFocus.run()
             }
         }
         side.onStateChanged = { updateWindowFocus() }
@@ -646,14 +694,26 @@ class MainActivity : ComponentActivity() {
             scheduleSave()
             setTools()
         }
-        fun closeSecondWindow() {
+        fun closeSecondWindow(userRequested: Boolean) {
+            if (userRequested) {
+                preferSecondWindow = false
+                scheduleSave()
+            }
             splitFrames.reset()
             releaseControl()
             setTools()
         }
+        fun openSecondWindow(): Boolean {
+            if (!side.open()) return false
+            releaseControl()
+            splitFrames.reset()
+            availability.retrySecond()
+            if (presented != Screen.MAIN) desktop.visibility = View.INVISIBLE
+            return true
+        }
         fun toggleSecondWindow() {
             if (side.active) {
-                side.close()
+                side.close(userRequested = true)
                 return
             }
             if (!mainHasFocus() || !connected) return
@@ -663,17 +723,16 @@ class MainActivity : ComponentActivity() {
                 setTools()
                 return
             }
-            if (side.open()) {
-                releaseControl()
-                splitFrames.reset()
-                availability.retrySecond()
-                if (presented != Screen.MAIN) desktop.visibility = View.INVISIBLE
-                choose(Screen.MAIN)
+            restoreAttempted = true
+            if (openSecondWindow()) {
+                preferSecondWindow = true
+                scheduleSave()
+                setTools()
             } else {
                 notice("Separate windows aren’t available here. Choose Second or Both to view both displays.")
             }
         }
-        sideClosed = { closeSecondWindow() }
+        sideClosed = { closeSecondWindow(it) }
         // Button presses belong to the selected screen even while the previous JPEG is still visible.
         fun editSelectedViewport(editCanvas: () -> Unit, editPending: (Desktop.Viewport) -> Desktop.Viewport) {
             val target = frameScreen()
@@ -785,17 +844,16 @@ class MainActivity : ComponentActivity() {
             }
             talk = compactButton(getString(R.string.unmute)) {
                 if (microphone != null) mute()
-                else if (checkSelfPermission(RECORD_AUDIO) == PackageManager.PERMISSION_GRANTED) {
-                    session?.let { unmute(it) }
-                } else {
-                    pending = session
-                    audioPermission.launch(RECORD_AUDIO)
-                }
+                else session?.let { requestMicrophone(it) }
             }
             micStatus = label("Mic muted", 12).apply {
                 accessibilityLiveRegion = View.ACCESSIBILITY_LIVE_REGION_POLITE
                 maxLines = 1
                 ellipsize = android.text.TextUtils.TruncateAt.END
+            }
+            skydiveStatus = label("", 12).apply {
+                accessibilityLiveRegion = View.ACCESSIBILITY_LIVE_REGION_POLITE
+                setPadding(0, 0, 0, dp(5))
             }
             toolsButton = compactButton("") { setTools(!toolsVisible) }.apply {
                 setActionIcon(R.drawable.ic_controls, "Controls")
@@ -822,7 +880,10 @@ class MainActivity : ComponentActivity() {
                 setPadding(dp(12), 0, dp(12), dp(4))
                 setBackgroundColor(ColorUtils.setAlphaComponent(ink, 246))
                 addView(panel(true).apply {
-                    share(micStatus.apply { setPadding(0, dp(5), 0, dp(6)) })
+                    share(panel().apply {
+                        addView(micStatus.apply { setPadding(0, dp(5), 0, dp(6)) })
+                        addView(skydiveStatus)
+                    })
                     addView(remotelyControl)
                 }, -1, -2)
                 val disconnectButton = compactButton("") { disconnect() }.apply {
@@ -884,6 +945,8 @@ class MainActivity : ComponentActivity() {
             },
             onSession = { next ->
                 if (next == null) {
+                    startMicOnFirstFrame = false
+                    skydiveState = null
                     mute()
                     connected = false
                     pairhopReady = false
@@ -892,7 +955,9 @@ class MainActivity : ComponentActivity() {
                     requestingDisplay = null
                     secondSource = null
                     releaseControl(notifyHost = false)
-                    side.close()
+                    side.clearFrame()
+                    splitFrames.reset()
+                    restoreAttempted = side.active
                     latency = null
                     normalLatency = null
                     frameWidthPerHeight = 0f
@@ -909,6 +974,8 @@ class MainActivity : ComponentActivity() {
                     if (count != 2) {
                         if (requestingDisplay == null) {
                             side.close()
+                            // Avoid repeatedly reopening a display that the Mac lists but cannot capture.
+                            if (request.screen != Screen.SECOND) restoreAttempted = false
                             notice("The second display is unavailable. Showing Main.")
                         } else {
                             side.clearFrame()
@@ -947,8 +1014,19 @@ class MainActivity : ComponentActivity() {
                 }
                 val first = !connected
                 connected = true
-                if (first) setTools()
-                else if (updateStatus || monitorsChanged || changedCanvas) syncControls()
+                if (first) {
+                    setTools()
+                    if (startMicOnFirstFrame) {
+                        startMicOnFirstFrame = false
+                        session?.let { requestMicrophone(it) }
+                    }
+                } else if (updateStatus || monitorsChanged || changedCanvas) syncControls()
+                // Restore the local layout only after the Mac already shares a second display.
+                if (preferSecondWindow && !restoreAttempted && !side.active && availability.secondUsable &&
+                    mainHasFocus() && pending == null && micReadyAfterPermission == null) {
+                    restoreAttempted = true
+                    if (openSecondWindow()) setTools()
+                }
             },
             onStatus = { message ->
                 quality = message
@@ -957,6 +1035,8 @@ class MainActivity : ComponentActivity() {
             onPairhop = { event ->
                 when (event) {
                     PairhopEvent.READY -> pairhopReady = true
+                    PairhopEvent.SKYDIVE_IDLE, PairhopEvent.SKYDIVE_STARTING,
+                    PairhopEvent.SKYDIVE_LISTENING, PairhopEvent.SKYDIVE_UNCONFIRMED -> skydiveState = event
                     PairhopEvent.CONTROL_ON -> {
                         val target = requestedScreen
                         val focusedDisplay = when {
@@ -1007,8 +1087,27 @@ class MainActivity : ComponentActivity() {
         connection.start()
     }
 
+    private fun requestMicrophone(target: Session) {
+        if (!mainHasFocus() || target !== session || microphone != null || pending != null ||
+            micReadyAfterPermission != null) return
+        if (checkSelfPermission(RECORD_AUDIO) == PackageManager.PERMISSION_GRANTED) {
+            unmute(target)
+        } else {
+            pending = target
+            audioPermission.launch(RECORD_AUDIO)
+        }
+    }
+
+    private fun resumeMicAfterPermission() {
+        val target = micReadyAfterPermission ?: return
+        if (!mainHasFocus()) return
+        micReadyAfterPermission = null
+        if (target === session) unmute(target)
+    }
+
     private fun unmute(target: Session) {
-        if (microphone != null || !lifecycle.currentState.isAtLeast(Lifecycle.State.RESUMED)) return
+        if (microphone != null || target !== session || !mainHasFocus() ||
+            checkSelfPermission(RECORD_AUDIO) != PackageManager.PERMISSION_GRANTED) return
         val mic = Microphone(target)
         try {
             mic.start {
@@ -1028,6 +1127,7 @@ class MainActivity : ComponentActivity() {
 
     private fun mute() {
         pending = null
+        micReadyAfterPermission = null
         microphone?.stop()
         microphone = null
         if (::talk.isInitialized) updateMicStatus()
@@ -1038,6 +1138,15 @@ class MainActivity : ComponentActivity() {
         talk.setText(if (sending) R.string.mute else R.string.unmute)
         micStatus.text = if (sending) "Sending mic audio" else "Mic muted"
         micStatus.setTextColor(if (sending) accent else muted)
+        skydiveStatus.text = when (skydiveState) {
+            PairhopEvent.SKYDIVE_IDLE -> "Skydive idle"
+            PairhopEvent.SKYDIVE_STARTING -> "Starting Skydive…"
+            PairhopEvent.SKYDIVE_LISTENING -> "Skydive listening"
+            PairhopEvent.SKYDIVE_UNCONFIRMED -> "Check Skydive on Mac"
+            else -> ""
+        }
+        skydiveStatus.visibility = if (skydiveStatus.text.isEmpty()) View.GONE else View.VISIBLE
+        skydiveStatus.setTextColor(if (skydiveState == PairhopEvent.SKYDIVE_LISTENING) accent else muted)
     }
 
     private fun disconnect(error: String? = null) {
@@ -1068,8 +1177,8 @@ class MainActivity : ComponentActivity() {
         topResumed = isTopResumedActivity
         root.keepScreenOn = topResumed && live != null
         updateViewerFocus?.invoke()
+        if (isTopResumedActivity) resumeMicAfterPermission()
         if (!isTopResumedActivity) {
-            if (microphone != null) mute()
             stopScanForFocusLoss()
         }
     }
@@ -1077,12 +1186,16 @@ class MainActivity : ComponentActivity() {
     override fun onWindowFocusChanged(hasFocus: Boolean) {
         super.onWindowFocusChanged(hasFocus)
         updateViewerFocus?.invoke()
+        if (hasFocus) resumeMicAfterPermission()
     }
 
     override fun onResume() {
         super.onResume()
         // ComponentActivity publishes RESUMED after Activity.onResume returns.
-        root.post { updateViewerFocus?.invoke() }
+        root.post {
+            updateViewerFocus?.invoke()
+            resumeMicAfterPermission()
+        }
     }
 
     private fun stopScanForFocusLoss() {

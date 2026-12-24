@@ -13,6 +13,22 @@ class PairhopProtocolTest {
         assertNull(PairhopEvent.parse("PH1:control"))
     }
 
+    @Test fun skydiveStatusAcceptsOnlyDocumentedStates() {
+        for ((status, event) in mapOf(
+            "idle" to PairhopEvent.SKYDIVE_IDLE,
+            "starting" to PairhopEvent.SKYDIVE_STARTING,
+            "listening" to PairhopEvent.SKYDIVE_LISTENING,
+            "unconfirmed" to PairhopEvent.SKYDIVE_UNCONFIRMED
+        )) {
+            assertEquals(event, PairhopEvent.parse("PH1:skydive:$status"))
+            assertTrue(event.isSkydiveStatus)
+        }
+        assertNull(PairhopEvent.parse("PH1:skydive:listening:old"))
+        assertNull(PairhopEvent.parse("PH1:skydive:"))
+        assertNull(PairhopEvent.parse("PH1:skydive:unknown"))
+        assertFalse(PairhopEvent.READY.isSkydiveStatus)
+    }
+
     @Test fun pointerMappingUsesTheDrawnFrameAndRejectsOutsideTouches() {
         assertEquals(PointerPoint(.25f, .5f), pointerPoint(-25f, 50f, 200f, 100f, 25f, 100f))
         assertNull(pointerPoint(20f, 15f, 200f, 100f, 19f, 65f))
