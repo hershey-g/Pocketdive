@@ -224,6 +224,12 @@ func makeCode(_ invitation: String) -> NSImage? {
   var input: Pipe?
   var updateIcon: (() -> Void)?
   var testMode = false
+  @Published private(set) var handoffRequest: DeviceHandoff?
+  @Published private(set) var handoffDestination: DeviceHandoff.Destination?
+  @Published private(set) var handoffInProgress = false
+  private var retiringHandoffHelper: Process?
+  private var handoffWatch: Task<Void, Never>?
+  var testHandoffHelperRunning: ((Process) -> Bool)?
 
   // Trusted iPhone. See Trust.swift. T lives in the Keychain (KeychainTrustStore
   // caches the value it read) and is handed to a helper only on its stdin; it is
@@ -286,7 +292,7 @@ func makeCode(_ invitation: String) -> NSImage? {
   /// Idle and paired, but Screen Recording is missing: the screen step shows, never "Ready".
   var pairedNeedsScreen: Bool { paired && !remote && !pocket && !verifyingPhone && !voiceSetup && !screenOK }
   /// Idle and paired: the voice steps may take the menu (nothing live, no code, no browser).
-  var canBeginVoiceSetup: Bool { paired && !remote && !connected && !browser && !running && !privateMode && !pocket }
+  var canBeginVoiceSetup: Bool { !handoffInProgress && paired && !remote && !connected && !browser && !running && !privateMode && !pocket }
   /// Watches the voice steps while the menu is open: once voice is ready the card and listener return.
   func voiceSetupProgress() {
     guard voiceSetup, popoverOpen, !installingMic else { return }
@@ -449,7 +455,7 @@ func makeCode(_ invitation: String) -> NSImage? {
   var shouldListenTrusted: Bool {
     child == nil && !trustedListening && !pocket && !browser && !running && !connected && !privateMode
       && !remote && !screenLocked && !installingMic && !quitting && !forgetPending && qr == nil && !voiceSetup
-      && hasTrustedIPhone
+      && !handoffInProgress && hasTrustedIPhone
   }
   var webReady = false
   func refresh() {
@@ -485,7 +491,7 @@ func makeCode(_ invitation: String) -> NSImage? {
     idleStop = nil
     cancelPermissionWait()
     if !testMode { refresh() }
-    if privateMode { return }
+    if privateMode || handoffInProgress { return }
     if skydiveOK && driver && (accessOK || !autoListen) { viewOnly = false }
     // A paired iPhone is waiting for Start session: the idle listener stays, and no code is made.
     if paired && !remote {
@@ -522,6 +528,8 @@ func makeCode(_ invitation: String) -> NSImage? {
     phoneDigits = ""
     voiceSetup = false
     showsPrivateQR = false
+    handoffRequest = nil
+    if handoffInProgress { return }
     if privateMode && child == nil {
       privateSharing(false)
       return
@@ -553,7 +561,7 @@ func makeCode(_ invitation: String) -> NSImage? {
     if screenOK { startPocket() }
   }
   func startPocket() {
-    guard attending, !privateMode, !running, !browser, !connected, !installingMic else { return }
+    guard !handoffInProgress, attending, !privateMode, !running, !browser, !connected, !installingMic else { return }
     let keepRemote = remote
     // A pairing code needs the helper slot. An idle trusted listener goes first.
     if pocket || (trustedListening && !connected) { stop(pocket ? "code-rotated" : "pairing-start") }
@@ -763,6 +771,9 @@ func makeCode(_ invitation: String) -> NSImage? {
   func screenDidLock(_ reason: String = "lock") {
     trace("screen \(reason)")
     screenLocked = true
+    handoffRequest = nil
+    handoffDestination = nil
+    if handoffInProgress { privateMode = false }
     if child != nil { stop(reason) }
     if privateMode && paired { privateSharing(false) }
   }
@@ -832,7 +843,7 @@ func makeCode(_ invitation: String) -> NSImage? {
   var canEnterPrivateSharing: Bool { !connected && (!trustedListening || trustedIdle) }
   private var canOfferPairXR: Bool {
     !privateMode && !running && !browser && !connected && !remote && !poppedOut
-      && !installingMic && !pairing && !verifyingPhone && !codeEntry && !submitted
+      && !installingMic && !pairing && !verifyingPhone && !codeEntry && !submitted && !handoffInProgress
   }
   var showsPairXRShortcut: Bool { canOfferPairXR && !voiceSetup }
   var canPairXR: Bool {
@@ -850,7 +861,7 @@ func makeCode(_ invitation: String) -> NSImage? {
     notice = forgetPending ? forgetFailedNotice : ""
   }
   func privateSharing(_ active: Bool) {
-    guard !connected, !active || canEnterPrivateSharing else { return }
+    guard !handoffInProgress, !connected, !active || canEnterPrivateSharing else { return }
     let leavingPrivateMode = privateMode && !active
     if pocket || trustedListening || (leavingPrivateMode && child != nil) { stop("private-mode") }
     if leavingPrivateMode { notice = forgetPending ? forgetFailedNotice : "" }
@@ -861,9 +872,73 @@ func makeCode(_ invitation: String) -> NSImage? {
       startTrustedListener()
     }
   }
+  var deviceHandoffDestination: DeviceHandoff.Destination? {
+    guard popoverOpen, paired, connected, child != nil, !handoffInProgress,
+      !browser, !poppedOut, !remote, !recovering, !installingMic, !quitting, !isLockedNow
+    else { return nil }
+    if !privateMode && (trustedListening || (pocket && pairedHoldsTrust)) { return .glasses }
+    if privateMode && running { return .phone }
+    return nil
+  }
+  private var localHandoffEvent: Bool {
+    testMode || (NSApp.currentEvent?.cgEvent != nil && PairhopPointer.localConsentEvent)
+  }
+  func requestDeviceHandoff() {
+    guard localHandoffEvent, let destination = deviceHandoffDestination else { return }
+    handoffRequest = DeviceHandoff(destination: destination)
+  }
+  func decideDeviceHandoff(_ id: UUID, allow: Bool) {
+    guard localHandoffEvent, let request = handoffRequest, request.id == id else { return }
+    handoffRequest = nil
+    guard allow, request.destination == deviceHandoffDestination, let old = child else { return }
+    handoffDestination = request.destination
+    handoffInProgress = true
+    retiringHandoffHelper = old
+    stop("device-handoff")
+    shareSecondDisplay = false
+    advanceDeviceHandoff()
+    if handoffInProgress {
+      handoffWatch = Task { [weak self] in
+        while !Task.isCancelled {
+          do { try await Task.sleep(for: .milliseconds(100)) } catch { return }
+          guard let self, self.handoffInProgress else { return }
+          self.advanceDeviceHandoff()
+        }
+      }
+    }
+  }
+  func cancelDeviceHandoff() {
+    guard localHandoffEvent else { return }
+    handoffRequest = nil
+    handoffDestination = nil
+    advanceDeviceHandoff()
+  }
+  func advanceDeviceHandoff() {
+    guard let old = retiringHandoffHelper else { return }
+    if isLockedNow || quitting || !paired { handoffDestination = nil }
+    let runningOld = (testMode ? testHandoffHelperRunning?(old) : nil) ?? old.isRunning
+    guard !runningOld else { return }
+    // Do not start a new viewer until Skydive and CoreAudio have released the old input.
+    if micGlue && (listening.stopping || mic.claimed()) { return }
+    let destination = handoffDestination
+    handoffDestination = nil
+    handoffInProgress = false
+    retiringHandoffHelper = nil
+    handoffWatch?.cancel()
+    handoffWatch = nil
+    switch destination {
+    case .glasses:
+      privateMode = true
+      share(true)
+    case .phone:
+      privateSharing(false)
+    case nil:
+      startTrustedListener()
+    }
+  }
   func installDriver() {
     // Local consent only. No launch, web URL or remote message calls this action.
-    guard (installer != nil || !testMode), popoverOpen, !installingMic, child == nil, !viewOnly else { return }
+    guard (installer != nil || !testMode), popoverOpen, !handoffInProgress, !installingMic, child == nil, !viewOnly else { return }
     if installer == nil {
       refresh()
       guard !driver, !needsRestart else { return }
@@ -895,7 +970,7 @@ func makeCode(_ invitation: String) -> NSImage? {
       key.allSatisfy({ $0.isASCII && $0.isHexDigit })
     else { return }
     if (pocket || trustedListening) && !connected { stop("browser-voice") }
-    guard child == nil else {
+    guard !handoffInProgress, child == nil else {
       showMessage("Pairhop is busy", "End your current session or switch off private sharing before connecting Pairhop.")
       return
     }
@@ -1019,6 +1094,7 @@ func makeCode(_ invitation: String) -> NSImage? {
     if quitWaiting { return true }
     // Force a verified stop, even for listening started with the hotkey.
     quitting = true
+    if let old = retiringHandoffHelper, old.isRunning { old.terminate() }
     cancelRelease()
     stop("quit")
     guard micGlue, listening.stopping else { return false }
@@ -1035,6 +1111,7 @@ func makeCode(_ invitation: String) -> NSImage? {
   /// Put the old input back on launch once Skydive is confirmed not capturing.
   static func recoverInput() { releaseAtLaunch() }
   func clearSession() {
+    handoffRequest = nil
     clearPairhop()
     stopRequest = nil
     if let activeSession { ProcessInfo.processInfo.endActivity(activeSession) }
@@ -1097,6 +1174,7 @@ func makeCode(_ invitation: String) -> NSImage? {
   }
   func stop(_ reason: String = "unspecified") {
     trace("stop \(reason)")
+    if reason != "device-handoff" { handoffDestination = nil }
     if remote { remote = false; RemotePair.clear(); RemotePair.clearCode() }
     displayTask?.cancel()
     displayTask = nil
@@ -1142,6 +1220,7 @@ func makeCode(_ invitation: String) -> NSImage? {
     clearSession()
   }
   func share(_ on: Bool) {
+    guard !handoffInProgress else { return }
     notice = forgetPending ? forgetFailedNotice : ""
     guard on else {
       stop("sharing-off")
@@ -1158,6 +1237,7 @@ func makeCode(_ invitation: String) -> NSImage? {
     launch(flags + (shareSecondDisplay ? ["-second-display"] : []))
   }
   private func launch(_ arguments: [String], key: String? = nil) {
+    guard !handoffInProgress else { return }
     pairhopLastSession = 0
     let mode = arguments.contains("-trusted") ? "trusted" : arguments.contains("-pocket") ? "pocket"
       : arguments.contains("-web-voice") ? "browser" : "remote"

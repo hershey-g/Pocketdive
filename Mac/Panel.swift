@@ -63,6 +63,17 @@ struct Panel: View {
           trustedControlDevices
         } else if settings {
           preferences
+        } else if m.handoffInProgress {
+          heading("Switching devices", "arrow.left.arrow.right")
+          detail("Closing the previous session and releasing its microphone.")
+          if m.handoffDestination != nil {
+            Button("Cancel switch") { m.cancelDeviceHandoff() }
+          }
+        } else if let request = m.handoffRequest {
+          heading(request.destination.title, "arrow.left.arrow.right")
+          detail(request.destination.detail)
+          action(request.destination.button, "arrow.right.circle") { m.decideDeviceHandoff(request.id, allow: true) }
+          Button("Cancel") { m.decideDeviceHandoff(request.id, allow: false) }
         } else {
           if m.showsPairXRShortcut && !confirmForget {
             Button(action: openPairXR) {
@@ -96,7 +107,7 @@ struct Panel: View {
           case .setup: setup
           }
         }
-        if let consent = m.pairhopConsent {
+        if let consent = m.pairhopConsent, m.handoffRequest == nil {
           Divider()
           VStack(alignment: .leading, spacing: 8) {
             heading(consent.title, "lock.shield")
@@ -138,7 +149,8 @@ struct Panel: View {
             if !settings { m.opened() }
           } label: {
             Label(settings ? "Back" : "Settings", systemImage: settings ? "chevron.left" : "gearshape")
-          }.buttonStyle(.plain).foregroundStyle(blue).disabled(m.installingMic)
+          }.buttonStyle(.plain).foregroundStyle(blue)
+            .disabled(m.installingMic || m.handoffInProgress || m.handoffRequest != nil)
           Spacer()
           Button("Quit Pairhop") { NSApp.terminate(nil) }.buttonStyle(.plain).foregroundStyle(.secondary)
         }
@@ -331,6 +343,7 @@ struct Panel: View {
         detail("End the session in the Mac tab to stop sharing your screen.")
       }
       meter
+      handoffButton
       action(m.pocket || m.trustedListening ? "End session" : "Disconnect voice", "power") {
         if m.pocket || m.trustedListening {
           m.endSession()
@@ -502,10 +515,17 @@ struct Panel: View {
         action("Pair a device", "qrcode") { m.setPrivateQRVisible(true) }.disabled(m.qr == nil)
       }
     }
+    handoffButton
     if !m.connected && (m.paired || !m.running) {
       action(m.paired ? "Back to paired iPhone" : "Back to browser pairing", "chevron.left") {
         m.privateSharing(false)
       }
+    }
+  }
+
+  @ViewBuilder private var handoffButton: some View {
+    if let destination = m.deviceHandoffDestination {
+      action(destination.button, "arrow.left.arrow.right") { m.requestDeviceHandoff() }
     }
   }
 

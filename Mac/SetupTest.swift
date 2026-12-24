@@ -61,7 +61,7 @@ private func isClosed(_ pipe: Pipe) -> Bool {
 @MainActor extension Model {
   // Exercise the QR gate without asking macOS for a permission or making a room.
   func testSetup() -> Bool {
-    guard testMode, child == nil, testStopListening(), testRemotePair(), testTrust(), testTrustLifecycle(), testFollowups(), testPairCode(), testRemoteCode(), testPairedCard(), testMainMenuXR(), testPairedXR(), testPairhopConsent(), testRememberedPairhopDevice(), testQAFixes() else { return false }
+    guard testMode, child == nil, testStopListening(), testRemotePair(), testTrust(), testTrustLifecycle(), testFollowups(), testPairCode(), testRemoteCode(), testPairedCard(), testMainMenuXR(), testPairedXR(), testPairhopConsent(), testRememberedPairhopDevice(), testQAFixes(), testDeviceHandoff(), testHandoffWaitsForMicrophone() else { return false }
     let sample = Model(defaults: testDefaults())
     sample.testMode = true
     sample.continueWithoutVoice()
@@ -1981,6 +1981,111 @@ private func b64(_ text: String) -> String { Data(text.utf8).base64EncodedString
     else { return bad("dismissing unused XR blocks the next pairing") }
     m.opened()
     guard m.mainScreen == .pairing else { return bad("opening after dismissing XR does not resume pairing") }
+    return true
+  }
+
+  private func testDeviceHandoff() -> Bool {
+    func bad(_ label: String) -> Bool { print("FAIL device handoff: " + label); return false }
+    let (m, store, log) = followupHarness()
+    defer { m.stop() }
+    m.opened()
+    m.event("session trusted")
+    guard let phone = m.child, m.deviceHandoffDestination == .glasses else { return bad("live iPhone entry") }
+    m.requestDeviceHandoff()
+    guard let canceled = m.handoffRequest?.id else { return bad("confirmation missing") }
+    m.decideDeviceHandoff(canceled, allow: false)
+    guard m.handoffRequest == nil, m.child === phone, m.connected else { return bad("cancel ended the session") }
+
+    var helperRunning = true
+    m.testHandoffHelperRunning = { _ in helperRunning }
+    m.requestDeviceHandoff()
+    guard let approved = m.handoffRequest?.id else { return bad("second confirmation missing") }
+    m.decideDeviceHandoff(canceled, allow: true)
+    guard m.connected, m.handoffRequest?.id == approved else { return bad("stale confirmation replaced session") }
+    m.decideDeviceHandoff(approved, allow: true)
+    m.decideDeviceHandoff(approved, allow: true)
+    m.opened()
+    m.share(true)
+    m.startTrustedListener()
+    guard m.handoffInProgress, m.child == nil, !m.connected, log.args.count == 1,
+      isClosed(log.pipes[0]), !m.take("voice 1", from: phone), !m.voice
+    else { return bad("old helper still active or a second helper started too early") }
+
+    helperRunning = false
+    m.advanceDeviceHandoff()
+    guard !m.handoffInProgress, m.privateMode, let xr = m.child, xr !== phone,
+      log.args.count == 2, !log.args[1].contains("-second-display"), !log.args[1].contains("-trusted"),
+      m.paired, store.value == followupOld else { return bad("launch glasses without losing pairing") }
+    m.event("ready R1:synthetic-self-test")
+    m.event("session 127.0.0.1")
+    m.event("xr-client aura")
+    m.requestDeviceHandoff()
+    guard m.auraActive, m.handoffRequest?.destination == .phone, let stale = m.handoffRequest?.id
+    else { return bad("live glasses entry") }
+
+    m.event("session -")
+    m.event("session 127.0.0.1")
+    m.decideDeviceHandoff(stale, allow: true)
+    guard m.connected, m.child === xr, m.handoffRequest == nil else { return bad("stale request survived reconnect") }
+
+    m.requestDeviceHandoff()
+    guard let locked = m.handoffRequest?.id else { return bad("locked confirmation setup") }
+    m.lockProbe = { true }
+    m.decideDeviceHandoff(locked, allow: true)
+    m.lockProbe = nil
+    guard m.connected, m.child === xr else { return bad("switched after lock") }
+
+    m.requestDeviceHandoff()
+    guard let back = m.handoffRequest?.id else { return bad("return confirmation missing") }
+    helperRunning = true
+    m.decideDeviceHandoff(back, allow: true)
+    guard m.handoffInProgress, log.args.count == 2, m.child == nil, isClosed(log.pipes[1]),
+      !m.pairhopControlActive, m.pairhopConsent == nil, !m.shareSecondDisplay
+    else { return bad("returning preserves old access or overlaps helpers") }
+    helperRunning = false
+    m.advanceDeviceHandoff()
+    guard !m.handoffInProgress, !m.privateMode, m.listenerReady, !m.connected, log.args.count == 3,
+      log.args[2].contains("-trusted"), store.value == followupOld && store.deletes == 0
+    else { return bad("return starts saved iPhone listener") }
+
+    m.event("session trusted")
+    m.requestDeviceHandoff()
+    guard let lockDuringStop = m.handoffRequest?.id else { return bad("lock after confirm setup") }
+    helperRunning = true
+    m.decideDeviceHandoff(lockDuringStop, allow: true)
+    m.screenDidLock()
+    helperRunning = false
+    m.advanceDeviceHandoff()
+    guard !m.privateMode, !m.handoffInProgress, m.child == nil, log.args.count == 3
+    else { return bad("launch after locking during handoff") }
+    m.screenDidUnlock()
+    guard m.listenerReady, log.args.last?.contains("-trusted") == true, log.args.count == 4
+    else { return bad("normal phone listener did not resume after unlock") }
+    return true
+  }
+
+  private func testHandoffWaitsForMicrophone() -> Bool {
+    func bad(_ label: String) -> Bool { print("FAIL handoff microphone: " + label); return false }
+    let (m, mic, sky, log) = micHarness()
+    defer { m.stop() }
+    m.opened()
+    m.event("session trusted")
+    sky.capture = .idle
+    sky.button = .start
+    mic.claimed = true
+    mic.cableCurrent = true
+    mic.noInput = true
+    m.requestDeviceHandoff()
+    guard let request = m.handoffRequest?.id else { return bad("missing confirmation") }
+    m.decideDeviceHandoff(request, allow: true)
+    guard m.handoffInProgress, m.child == nil, mic.claimed, log.args.count == 1
+    else { return bad("new helper started before microphone release") }
+    mic.noInput = false
+    m.retryMicrophoneRelease()
+    pump(0.35)
+    m.advanceDeviceHandoff()
+    guard !m.handoffInProgress, m.child != nil, m.privateMode, !mic.claimed, log.args.count == 2
+    else { return bad("microphone restore did not unblock handoff") }
     return true
   }
 
