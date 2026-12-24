@@ -13,7 +13,8 @@ binary = Path(os.environ["POCKETDIVE_DEMO"]).resolve(strict=True)
 display_pass = "PASS: display JPEGs Both 1616x500, Main 800x500, Both 1616x500"
 smoke_pass = "PASS: live layout, canvas gestures, vault, mic, mute, muted recovery, auto-hide, background"
 pair_pass = "PASS: Scan QR visibility, invalid clipboard, paste confirmation, re-pair"
-display_swap_pass = "PASS: simulated second display slot swap and stale frame rejection"
+display_swap_pass = "PASS: simulated second display swap, stale frame rejection and Skydive status"
+workspace_pass = "PASS: per-computer mic preference, interrupted mic start, display, Fill and zoom restore"
 
 
 def run(*args, **options):
@@ -46,19 +47,26 @@ try:
             if pair_pass not in lines:
                 raise SystemExit("Android demo did not verify clipboard pairing")
             if display_swap_pass not in lines:
-                raise SystemExit("Android demo did not verify the simulated display replacement")
+                raise SystemExit("Android demo did not verify simulated display replacement and Skydive status")
+            if workspace_pass not in lines:
+                raise SystemExit("Android demo did not verify mic preferences and workspace restore")
         finally:
             host.terminate()
             host.wait()
         logs = host.stderr.read()
-        if logs.count(b"simulated mic") != 4 or logs.count(b"simulated mute") != 3:
-            raise SystemExit("Host did not observe four mic starts and three explicit mutes")
+        # The forced socket loss cannot deliver a mute. The interrupted Start session must
+        # remain muted until the explicit Unmute later in the test.
+        starts = logs.count(b"simulated mic")
+        mutes = logs.count(b"simulated mute")
+        if (starts, mutes) != (5, 4):
+            raise SystemExit(f"Host observed {starts} mic starts and {mutes} mutes. Expected 5 and 4.")
 finally:
     run("reverse", "--remove", port)
 print(display_pass)
 print(smoke_pass)
 print(pair_pass)
 print(display_swap_pass)
+print(workspace_pass)
 
 # The instrumentation only saves frames from its verified synthetic session.
 if output := os.environ.get("POCKETDIVE_TEST_SCREENSHOTS"):
