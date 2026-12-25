@@ -90,7 +90,7 @@ struct MenuSignaling {
       throw MenuPairError.ended(value)
     }
     try Task.checkCancellation()
-    guard .now < deadline else { throw MenuPairError.expired }
+    guard MenuTrust.savedBudget(remaining: (deadline - .now) / .seconds(1), answered: false) != nil else { throw MenuPairError.expired }
     let key = MenuInvite.freshKey()
     guard let next = invite.rekey(key) else { throw MenuPairError.invalid }
     let wake = try invite.seal("wake", key)
@@ -112,7 +112,7 @@ struct MenuSignaling {
     }
   }
 
-  func join(resuming: Bool = false, savedMac: Bool = false, onHello: () async throws -> Void = {}, answer: (MenuOffer) async throws -> MenuDescription) async throws {
+  func join(resuming: Bool = false, onHello: () async throws -> Void = {}, answer: (MenuOffer) async throws -> MenuDescription) async throws {
     let session = openSession()
     defer { session.invalidateAndCancel() }
 
@@ -120,7 +120,7 @@ struct MenuSignaling {
       bytes.map { String(format: "%02x", $0) }.joined()
     }
     let hello = Request(action: "send", id: invite.id, slot: "hello", box: try invite.seal("hello", nonce))
-    let retryDelays = resuming ? Array(repeating: MenuTrust.helloRetryMilliseconds, count: savedMac ? MenuTrust.savedHelloRetries : 23) : [350, 650, 900, 1250, 1650]
+    let retryDelays = resuming ? Array(repeating: 1100, count: 23) : [350, 650, 900, 1250, 1650]
     try await postHello(hello, using: session, retryDelays: retryDelays)
 
     try await onHello()

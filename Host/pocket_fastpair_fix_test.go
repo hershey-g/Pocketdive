@@ -172,4 +172,7 @@ func TestAbandonedWakeLeavesTimeForNextPhone(t *testing.T) {
 	if elapsed := time.Since(start); !errors.Is(err, pairingFailed) || elapsed < 8*time.Second || elapsed > 13*time.Second {
 		t.Fatalf("empty reconnect room took %v, error %v", elapsed, err)
 	}
+	if out := pairOnce(t, server.URL, keyFrom(44)); !strings.Contains(out, "trace negotiated after") {
+		t.Fatal("subsequent phone did not negotiate")
+	}
 }

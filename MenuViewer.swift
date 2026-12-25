@@ -421,7 +421,7 @@ final class MenuViewer: NSObject, ObservableObject, WKNavigationDelegate {
     view.isUserInteractionEnabled = false
     webView = view
     let stage = resuming ? MenuCodeEntry.Stage.connecting : .fieldShowing
-    let base = attemptSeconds(awaitingSavedMac ? MenuTrust.wakeSeconds : resuming ? 35 : 45)
+    let base = attemptSeconds(resuming ? 35 : 45)
     arm(MenuCodeEntry.deadlineSeconds(stage: stage, base: base), MenuCodeEntry.timeoutText(
       stage: stage,
       fallback: "Your Mac didn’t answer. Open the Pairhop menu, keep it open and scan the new QR."))
@@ -432,8 +432,7 @@ final class MenuViewer: NSObject, ObservableObject, WKNavigationDelegate {
   /// whole attempt later.
   private func attemptSeconds(_ base: Int) -> Int {
     guard beganTrusted, !everApproved, let until = reconnectUntil else { return base }
-    let left = Int(((until - .now) / .seconds(1)).rounded(.up))
-    return max(1, min(base, left))
+    return MenuTrust.savedBudget(remaining: (until - .now) / .seconds(1), answered: false) ?? 10
   }
 
   private func arm(_ seconds: Int, _ message: String) {
@@ -450,7 +449,7 @@ final class MenuViewer: NSObject, ObservableObject, WKNavigationDelegate {
   private func reconnect() {
     guard active, !closed, let recovery else { return }
     stopAttempt()
-    guard let until = reconnectUntil, .now < until else {
+    guard let until = reconnectUntil, MenuTrust.savedBudget(remaining: (until - .now) / .seconds(1), answered: false) != nil else {
       if awaitingSavedMac { return fail(MenuTrust.unreachableMessage) }
       phase = .waiting
       return
@@ -464,7 +463,7 @@ final class MenuViewer: NSObject, ObservableObject, WKNavigationDelegate {
       do {
         try await Task.sleep(for: .seconds(delay))
         try Task.checkCancellation()
-        guard .now < until else { self?.reconnect(); return }
+        guard MenuTrust.savedBudget(remaining: (until - .now) / .seconds(1), answered: false) != nil else { self?.reconnect(); return }
         let invite = try await MenuSignaling(invite: recovery).wake(until: until)
         try Task.checkCancellation()
         self?.begin(invite, resuming: true)
@@ -632,10 +631,14 @@ final class MenuViewer: NSObject, ObservableObject, WKNavigationDelegate {
     let savedMac = awaitingSavedMac
     attempt = Task { [weak self, weak webView] in
       do {
-        try await MenuSignaling(invite: invite).join(resuming: resuming, savedMac: savedMac, onHello: {
+        try await MenuSignaling(invite: invite).join(resuming: resuming, onHello: {
           try Task.checkCancellation()
           guard let self, let webView, webView === self.webView else { throw CancellationError() }
-          if savedMac { self.arm(MenuTrust.handshakeSeconds, MenuTrust.unreachableMessage) }
+          if savedMac, let until = self.reconnectUntil,
+            let seconds = MenuTrust.savedBudget(remaining: (until - .now) / .seconds(1), answered: true)
+          {
+            self.arm(seconds, MenuTrust.unreachableMessage)
+          }
         }) { offer in
           guard let self, let webView else { throw CancellationError() }
           return try await self.answer(offer, view: webView, resuming: resuming)

@@ -288,12 +288,15 @@ enum MenuTrust {
     beganTrusted && !everApproved
   }
 
-  // A wake may sit in the mailbox until the Mac unlocks. Reuse the
-  // same room throughout the wait, then give a live peer its own budget.
+  // Reserve time for another wake if the Mac consumed the first one
+  // but failed to create the signaling room. A live room gets a full
+  // handshake even if hello arrived just before the retry window closed.
   static let wakeSeconds = 40
-  static let handshakeSeconds = 25
-  static let helloRetryMilliseconds = 1100
-  static let savedHelloRetries = (wakeSeconds * 1000 + helloRetryMilliseconds - 1) / helloRetryMilliseconds
+  static func savedBudget(remaining: Double, answered: Bool) -> Int? {
+    if answered { return 25 }
+    guard remaining >= 10 else { return nil }
+    return min(24, Int(remaining.rounded(.up)))
+  }
 
   static let unreachableMessage =
     "Unlock your Mac and make sure Pairhop is open. Then tap Start session again."
