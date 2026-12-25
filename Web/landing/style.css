@@ -146,7 +146,7 @@ p { margin: 0; }
 .steps li:nth-child(3) .num { background: var(--yellow); color: var(--navy); }
 .steps p { color: var(--muted); margin-top: 8px; }
 
-.cards { display: grid; grid-template-columns: repeat(3, 1fr); gap: 20px; }
+.cards { display: grid; grid-template-columns: repeat(auto-fit, minmax(230px, 1fr)); gap: 20px; }
 .card { background: var(--card); border: 2px solid var(--card-line); border-radius: 30px; overflow: hidden; display: flex; flex-direction: column; }
 .art { height: 200px; display: grid; place-items: center; }
 .art svg { width: 132px; height: 132px; }

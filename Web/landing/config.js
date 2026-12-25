@@ -5,3 +5,10 @@
 // once the link opens the join page.
 export const TESTFLIGHT_URL = "https://testflight.apple.com/join/WCcNHTnG"
 export const TESTFLIGHT_OPEN = false
+
+// The Pairhop XR beta for Android phones, tablets and XREAL Aura. Put the Play
+// testing opt-in link or a signed beta APK from this repo's GitHub Releases in
+// ANDROID_URL, then flip ANDROID_OPEN to true. While it's false the card says
+// "Beta coming soon" and Android and XREAL stay in the Coming soon list.
+export const ANDROID_URL = ""
+export const ANDROID_OPEN = false

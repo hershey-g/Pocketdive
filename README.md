@@ -17,7 +17,8 @@ Pairhop is an app on both ends. You install it on your iPhone and on your Mac.
 - **iPhone:** the TestFlight beta invite is coming soon. Needs iOS 18 or later.
 - **Mac:** build it from source for now (below). A signed, one-click download is on the way.
 - **Windows:** coming soon.
-- **Coming soon:** Android, XREAL glasses and Meta glasses.
+- **Android and XREAL Aura:** the Pairhop XR beta is coming soon. Android 10 or later, on the same Wi-Fi as your Mac.
+- **Coming soon:** Meta glasses.
 
 ## What you need
 
