@@ -79,7 +79,7 @@ struct MenuSignaling {
     return URLSession(configuration: config, delegate: MenuPairHTTP(), delegateQueue: nil)
   }
 
-  func wake() async throws -> MenuInvite {
+  func wake(until deadline: ContinuousClock.Instant) async throws -> MenuInvite {
     let session = openSession()
     defer { session.invalidateAndCancel() }
     let status = try await post(Request(action: "resume", id: invite.id, slot: nil), using: session)
@@ -89,6 +89,8 @@ struct MenuSignaling {
     {
       throw MenuPairError.ended(value)
     }
+    try Task.checkCancellation()
+    guard .now < deadline else { throw MenuPairError.expired }
     let key = MenuInvite.freshKey()
     guard let next = invite.rekey(key) else { throw MenuPairError.invalid }
     let wake = try invite.seal("wake", key)
@@ -110,7 +112,7 @@ struct MenuSignaling {
     }
   }
 
-  func join(resuming: Bool = false, answer: (MenuOffer) async throws -> MenuDescription) async throws {
+  func join(resuming: Bool = false, savedMac: Bool = false, onHello: () async throws -> Void = {}, answer: (MenuOffer) async throws -> MenuDescription) async throws {
     let session = openSession()
     defer { session.invalidateAndCancel() }
 
@@ -118,8 +120,10 @@ struct MenuSignaling {
       bytes.map { String(format: "%02x", $0) }.joined()
     }
     let hello = Request(action: "send", id: invite.id, slot: "hello", box: try invite.seal("hello", nonce))
-    let retryDelays = resuming ? Array(repeating: 1100, count: 23) : [350, 650, 900, 1250, 1650]
+    let retryDelays = resuming ? Array(repeating: MenuTrust.helloRetryMilliseconds, count: savedMac ? MenuTrust.savedHelloRetries : 23) : [350, 650, 900, 1250, 1650]
     try await postHello(hello, using: session, retryDelays: retryDelays)
+
+    try await onHello()
 
     // The pairing cache can briefly answer 410 from an instance that has not
     // seen the room yet. Like the Mac helper, retry a few times before giving

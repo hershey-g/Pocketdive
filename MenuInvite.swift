@@ -288,8 +288,15 @@ enum MenuTrust {
     beganTrusted && !everApproved
   }
 
+  // A wake may sit in the mailbox until the Mac unlocks. Reuse the
+  // same room throughout the wait, then give a live peer its own budget.
+  static let wakeSeconds = 40
+  static let handshakeSeconds = 25
+  static let helloRetryMilliseconds = 1100
+  static let savedHelloRetries = (wakeSeconds * 1000 + helloRetryMilliseconds - 1) / helloRetryMilliseconds
+
   static let unreachableMessage =
-    "Wake and unlock your Mac, then open Pairhop. If it shows a QR code, pair again."
+    "Unlock your Mac and make sure Pairhop is open. Then tap Start session again."
   static let forgottenMessage = "This Mac forgot your iPhone. Scan a fresh QR to pair again."
   static let connectLabel = "Start session"
   /// The Face ID prompt text for Start session.

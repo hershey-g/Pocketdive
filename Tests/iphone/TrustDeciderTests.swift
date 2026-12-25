@@ -44,9 +44,12 @@ extension TrustTests {
     check("home: nothing trusted, session", MenuTrust.home(hasTrusted: false, hasSession: true) == .session)
 
     // copy, exactly as the spec words it, with no em or en dashes.
+    check("hello keeps the same key through a delayed unlock",
+      MenuTrust.savedHelloRetries * MenuTrust.helloRetryMilliseconds >= MenuTrust.wakeSeconds * 1000)
+    check("late hello gets the host negotiation budget", MenuTrust.handshakeSeconds >= 25)
     check("copy: unreachable",
       MenuTrust.unreachableMessage
-        == "Wake and unlock your Mac, then open Pairhop. If it shows a QR code, pair again.")
+        == "Unlock your Mac and make sure Pairhop is open. Then tap Start session again.")
     check("copy: forgotten",
       MenuTrust.forgottenMessage == "This Mac forgot your iPhone. Scan a fresh QR to pair again.")
     check("copy: connect label", MenuTrust.connectLabel == "Start session")

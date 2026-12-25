@@ -158,3 +158,18 @@ func TestForceTURNNeedsARelayURL(t *testing.T) {
 		t.Error("an offer was sent although no relay URL was available")
 	}
 }
+
+func TestAbandonedWakeLeavesTimeForNextPhone(t *testing.T) {
+	server, _ := newFakeSignal(t)
+	ctx, cancel := context.WithTimeout(context.Background(), 25*time.Second)
+	defer cancel()
+	room := roomForKey(server.URL, keyFrom(43))
+	start := time.Now()
+	_, err := room.negotiate(ctx, "", func(*webrtc.PeerConnection) error {
+		t.Fatal("no phone sent hello")
+		return nil
+	}, false)
+	if elapsed := time.Since(start); !errors.Is(err, pairingFailed) || elapsed < 8*time.Second || elapsed > 13*time.Second {
+		t.Fatalf("empty reconnect room took %v, error %v", elapsed, err)
+	}
+}
