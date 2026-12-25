@@ -4,26 +4,55 @@ package main
 
 import (
 	"bytes"
-	"github.com/kbinani/screenshot"
-	"golang.org/x/image/draw"
-	"golang.org/x/sys/windows"
 	"image"
 	"image/jpeg"
 	"runtime"
 	"strings"
 	"unsafe"
+
+	"github.com/kbinani/screenshot"
+	"github.com/lxn/win"
+	"golang.org/x/image/draw"
+	"golang.org/x/sys/windows"
 )
 
 var user = windows.NewLazySystemDLL("user32.dll")
+var monitorFromRect = user.NewProc("MonitorFromRect")
 
 func init() { user.NewProc("SetProcessDPIAware").Call() }
+
+func primaryDisplay() (win.HMONITOR, image.Rectangle) {
+	// The primary display contains the virtual desktop origin.
+	origin := win.RECT{Right: 1, Bottom: 1}
+	handle, _, _ := monitorFromRect.Call(uintptr(unsafe.Pointer(&origin)), win.MONITOR_DEFAULTTONULL)
+	monitor := win.HMONITOR(handle)
+	var info win.MONITORINFO
+	info.CbSize = uint32(unsafe.Sizeof(info))
+	if monitor == 0 || !win.GetMonitorInfo(monitor, &info) {
+		return 0, image.Rectangle{}
+	}
+	return monitor, primaryBounds(info)
+}
+
+func primaryBounds(info win.MONITORINFO) image.Rectangle {
+	if info.DwFlags&win.MONITORINFOF_PRIMARY == 0 {
+		return image.Rectangle{}
+	}
+	r := info.RcMonitor
+	return image.Rectangle{Min: image.Pt(int(r.Left), int(r.Top)), Max: image.Pt(int(r.Right), int(r.Bottom))}
+}
+
 func capture() []byte {
-	r := screenshot.GetDisplayBounds(0)
+	monitor, r := primaryDisplay()
 	if r.Empty() {
 		return nil
 	}
 	src, e := screenshot.CaptureRect(r)
 	if e != nil {
+		return nil
+	}
+	// Discard a frame if the primary monitor changed during capture.
+	if current, bounds := primaryDisplay(); monitor != current || r != bounds {
 		return nil
 	}
 	if r.Dx() > 1280 {
