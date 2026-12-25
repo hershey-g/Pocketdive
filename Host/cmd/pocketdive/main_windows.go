@@ -46,8 +46,18 @@ var (
 )
 
 func wide(s string) *uint16 { return syscall.StringToUTF16Ptr(s) }
+
+var dpi int32 = 96
+
+func px(v int32) int32 { return (v*dpi + 48) / 96 }
+
+func sendString(h win.HWND, msg uint32, s string) {
+	text := wide(s)
+	win.SendMessage(h, msg, 0, uintptr(unsafe.Pointer(text)))
+	runtime.KeepAlive(text)
+}
 func label(h win.HWND, s string) {
-	win.SendMessage(h, win.WM_SETTEXT, 0, uintptr(unsafe.Pointer(wide(s))))
+	sendString(h, win.WM_SETTEXT, s)
 }
 
 func scan() {
@@ -65,7 +75,7 @@ func scan() {
 				continue
 			}
 			ip := prefix.Addr().String()
-			win.SendMessage(network, win.CB_ADDSTRING, 0, uintptr(unsafe.Pointer(wide(adapter.Name+"   /   "+ip))))
+			sendString(network, win.CB_ADDSTRING, adapter.Name+"   /   "+ip)
 			addresses = append(addresses, ip)
 		}
 	}
@@ -185,7 +195,7 @@ func render() {
 	case state.Connected:
 		message = "One iPhone is connected. Use the phone to unmute or mute.\r\n\r\nStop sharing disconnects the phone and turns off the host."
 	case ready && !protected:
-		message = "Windows could not protect the pairing QR from screen capture. Previously paired phones can still connect."
+		message = "Windows could not protect the pairing QR from screen capture. Use Copy pairing link and paste it in Pairhop."
 	case ready && protected && state.Visible:
 		code, err := qr.New(state.Invitation, qr.Medium)
 		if err != nil {
@@ -203,7 +213,7 @@ func render() {
 	if bitmap != nil {
 		height = 50
 	}
-	win.MoveWindow(hint, 22, 207, 416, height, true)
+	win.MoveWindow(hint, px(22), px(207), px(416), px(height), true)
 	label(hint, message)
 	win.InvalidateRect(window, nil, true)
 }
@@ -215,18 +225,19 @@ func paint(h win.HWND) {
 	if len(bitmap) == 0 {
 		return
 	}
-	step := int32(310 / len(bitmap))
+	step := px(310) / int32(len(bitmap))
 	size := step * int32(len(bitmap))
-	x, y := (460-size)/2, 260+(310-size)/2
+	x, y := (px(460)-size)/2, px(260)+(px(310)-size)/2
+	// With NULL_PEN, Rectangle draws one pixel less in each dimension.
 	pen := win.SelectObject(dc, win.GetStockObject(win.NULL_PEN))
 	brush := win.SelectObject(dc, win.GetStockObject(win.WHITE_BRUSH))
-	win.Rectangle_(dc, x, y, x+size, y+size)
+	win.Rectangle_(dc, x, y, x+size+1, y+size+1)
 	win.SelectObject(dc, win.GetStockObject(win.BLACK_BRUSH))
 	for i, row := range bitmap {
 		for j, dark := range row {
 			if dark {
 				a, b := x+int32(j)*step, y+int32(i)*step
-				win.Rectangle_(dc, a, b, a+step, b+step)
+				win.Rectangle_(dc, a, b, a+step+1, b+step+1)
 			}
 		}
 	}
@@ -325,7 +336,12 @@ func main() {
 		return
 	}
 	const style = win.WS_CAPTION | win.WS_SYSMENU | win.WS_MINIMIZEBOX | win.WS_CLIPCHILDREN
-	rect := win.RECT{Right: 460, Bottom: 631}
+	dc := win.GetDC(0)
+	if value := win.GetDeviceCaps(dc, win.LOGPIXELSX); value >= 96 {
+		dpi = value
+	}
+	win.ReleaseDC(0, dc)
+	rect := win.RECT{Right: px(460), Bottom: px(631)}
 	win.AdjustWindowRect(&rect, style, false)
 	window = win.CreateWindowEx(0, class.LpszClassName, wide("Pairhop"), style, win.CW_USEDEFAULT, win.CW_USEDEFAULT, rect.Right-rect.Left, rect.Bottom-rect.Top, 0, 0, instance, nil)
 	if window == 0 {
@@ -339,7 +355,7 @@ func main() {
 		return
 	}
 	font := func(size int32) win.HFONT {
-		lf := win.LOGFONT{LfHeight: -size}
+		lf := win.LOGFONT{LfHeight: -px(size)}
 		copy(lf.LfFaceName[:], syscall.StringToUTF16("Segoe UI"))
 		return win.CreateFontIndirect(&lf)
 	}
@@ -347,7 +363,7 @@ func main() {
 	defer win.DeleteObject(win.HGDIOBJ(body))
 	defer win.DeleteObject(win.HGDIOBJ(title))
 	add := func(kind, text string, id win.HMENU, style uint32, x, y, width, height int32) win.HWND {
-		c := win.CreateWindowEx(0, wide(kind), wide(text), win.WS_CHILD|win.WS_VISIBLE|style, x, y, width, height, window, id, instance, nil)
+		c := win.CreateWindowEx(0, wide(kind), wide(text), win.WS_CHILD|win.WS_VISIBLE|style, px(x), px(y), px(width), px(height), window, id, instance, nil)
 		win.SendMessage(c, win.WM_SETFONT, uintptr(body), 1)
 		return c
 	}
