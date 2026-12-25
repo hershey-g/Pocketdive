@@ -28,6 +28,8 @@ Pairhop is an app on both ends. You install it on your iPhone and on your Mac.
 
 No Skydive? You can still see your screens and share your camera. Only voice needs it.
 
+Away from home? Install [Tailscale](https://tailscale.com/download) on your Mac and iPhone, sign in to the same account, and Pairhop works over cellular. Pairhop XR on Android still needs the same Wi-Fi as your Mac for now.
+
 ## How it works
 
 1. Install Pairhop on your iPhone and your Mac.
