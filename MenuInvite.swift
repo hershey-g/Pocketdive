@@ -288,8 +288,18 @@ enum MenuTrust {
     beganTrusted && !everApproved
   }
 
+  // Reserve time for another wake if the Mac consumed the first one
+  // but failed to create the signaling room. A live room gets a full
+  // handshake even if hello arrived just before the retry window closed.
+  static let wakeSeconds = 40
+  static func savedBudget(remaining: Double, answered: Bool) -> Int? {
+    if answered { return 25 }
+    guard remaining >= 10 else { return nil }
+    return min(24, Int(remaining.rounded(.up)))
+  }
+
   static let unreachableMessage =
-    "Wake and unlock your Mac, then open Pairhop. If it shows a QR code, pair again."
+    "Unlock your Mac and make sure Pairhop is open. Then tap Start session again."
   static let forgottenMessage = "This Mac forgot your iPhone. Scan a fresh QR to pair again."
   static let connectLabel = "Start session"
   /// The Face ID prompt text for Start session.

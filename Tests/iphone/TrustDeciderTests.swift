@@ -44,9 +44,16 @@ extension TrustTests {
     check("home: nothing trusted, session", MenuTrust.home(hasTrusted: false, hasSession: true) == .session)
 
     // copy, exactly as the spec words it, with no em or en dashes.
+    let first = MenuTrust.savedBudget(remaining: 40, answered: false) ?? 40
+    let retry = Double(40 - first - 1)
+    check("failed create leaves room for a fresh wake after backoff",
+      MenuTrust.savedBudget(remaining: retry, answered: false) != nil)
+    check("skip expired or nearly expired wake after backoff",
+      [-1.0, 0, 1, 9.9].allSatisfy { MenuTrust.savedBudget(remaining: $0, answered: false) == nil })
+    check("late hello gets a full handshake", MenuTrust.savedBudget(remaining: 1, answered: true) == 25)
     check("copy: unreachable",
       MenuTrust.unreachableMessage
-        == "Wake and unlock your Mac, then open Pairhop. If it shows a QR code, pair again.")
+        == "Unlock your Mac and make sure Pairhop is open. Then tap Start session again.")
     check("copy: forgotten",
       MenuTrust.forgottenMessage == "This Mac forgot your iPhone. Scan a fresh QR to pair again.")
     check("copy: connect label", MenuTrust.connectLabel == "Start session")

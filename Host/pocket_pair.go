@@ -397,7 +397,16 @@ func (r *pocketRoom) negotiate(ctx context.Context, qr string, bind func(*webrtc
 		emit("pocket", qr)
 	}
 	var nonce string
-	if r.read(ctx, "hello", &nonce) != nil || len(nonce) != 64 {
+	// A saved wake can outlive the phone attempt while the Mac is locked.
+	// Leave the rest of the 25s budget for a live peer, not an empty room.
+	hello := ctx
+	if qr == "" {
+		var cancel context.CancelFunc
+		hello, cancel = context.WithTimeout(ctx, 9*time.Second)
+		defer cancel()
+	}
+	if r.read(hello, "hello", &nonce) != nil || len(nonce) != 64 {
+		trace("pairing hello missing or invalid")
 		return nil, pairingFailed
 	}
 	if _, e := hex.DecodeString(nonce); e != nil {
@@ -486,6 +495,7 @@ func (r *pocketRoom) negotiate(ctx context.Context, qr string, bind func(*webrtc
 	if e = r.offer(ctx, nonce, pc.LocalDescription(), extra); e != nil {
 		return nil, e
 	}
+	trace("pairing offer posted")
 	var answer pocketAnswer
 	if r.read(ctx, "answer", &answer) != nil || answer.Nonce != nonce || answer.Answer.Type != webrtc.SDPTypeAnswer {
 		return nil, pairingFailed
