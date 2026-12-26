@@ -89,6 +89,13 @@ internal class Session(private val socket: WebSocket) {
         if (!socket.send("""{"op":"mute"}""")) socket.cancel()
     }
 
+    // For a socket that never answered: a close handshake would leave it dialing.
+    @Synchronized fun abort() {
+        closed = true
+        turn = null
+        socket.cancel()
+    }
+
     @Synchronized fun close() {
         if (closed) return
         closed = true

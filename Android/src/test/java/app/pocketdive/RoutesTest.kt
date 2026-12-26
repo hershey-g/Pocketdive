@@ -45,6 +45,16 @@ class RoutesTest {
         assertNull(nextAddress(0, 1, upgraded = false, httpReply = false))
     }
 
+    @Test fun aStalledAddressYieldsToTheNextOneInsteadOfRestartingForever() {
+        assertEquals(1, addressAfterStall(0, 2, showedFrame = false))
+        assertEquals(2, addressAfterStall(1, 3, showedFrame = false))
+        // The last address wraps to the first, where the bounded retry count applies.
+        assertEquals(0, addressAfterStall(1, 2, showedFrame = false))
+        assertEquals(0, addressAfterStall(0, 1, showedFrame = false))
+        // A path that worked is retried first.
+        assertEquals(0, addressAfterStall(0, 2, showedFrame = true))
+    }
+
     @Test fun routesNoticeDecode() {
         assertEquals(listOf("192.168.1.20", tailnet), Peer.parseRoutes("XR1:via:192.168.1.20,$tailnet"))
         for (bad in listOf("XR1:1", "XR1:via:", "XR1:via:8.8.8.8", "XR1:via:100.128.0.1",

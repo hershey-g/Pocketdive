@@ -21,6 +21,27 @@ class LiveConnectionPolicyTest {
         assertNull(reconnectDelay(3, extendedWindow = true))
     }
 
+    @Test fun aColdSkydiveLaunchGetsALongerFrameDeadline() {
+        assertEquals(10_000L, frameTimeout(detail = false, voiceStarting = false))
+        assertEquals(23_000L, frameTimeout(detail = false, voiceStarting = true))
+        assertEquals(23_000L, frameTimeout(detail = true, voiceStarting = false))
+    }
+
+    @Test fun theMicMutesWheneverTheMainWindowLosesFocus() {
+        assertTrue(mustMuteForFocus(micLive = true, mainFocused = false))
+        assertFalse(mustMuteForFocus(micLive = true, mainFocused = true))
+        assertFalse(mustMuteForFocus(micLive = false, mainFocused = false))
+    }
+
+    @Test fun skydiveStatusNeverClaimsToListenBeforeTheMacDoes() {
+        assertEquals("Skydive not listening yet", skydiveLabel(PairhopEvent.SKYDIVE_IDLE, sending = true))
+        assertEquals("Starting Skydive… not listening yet", skydiveLabel(PairhopEvent.SKYDIVE_STARTING, sending = true))
+        assertEquals("Starting Skydive…", skydiveLabel(PairhopEvent.SKYDIVE_STARTING, sending = false))
+        assertEquals("Skydive listening", skydiveLabel(PairhopEvent.SKYDIVE_LISTENING, sending = true))
+        assertEquals("Check Skydive on Mac", skydiveLabel(PairhopEvent.SKYDIVE_UNCONFIRMED, sending = true))
+        assertEquals("", skydiveLabel(null, sending = true))
+    }
+
     @Test fun aFailedSecondScreenshotShowsMainAndDoesNotReenableSecondAutomatically() {
         val displays = DisplayAvailability()
         displays.receive(Screen.MAIN, 2)

@@ -38,6 +38,11 @@ internal class LiveConnection(
     private var allowDetail = true
     private var extendedRetryWindow = false
     private var retries = 0
+    // The current socket: whether it opened and showed a frame, what it last asked for.
+    private var socketOpened = false
+    private var socketShowedFrame = false
+    private var awaitingDetail = false
+    private var voiceStarting = false
     private var deadline: Runnable? = null
     private var deviceProof: Future<*>? = null
     // Addresses to try in order (last working, invite, Tailscale) and the one in use.
@@ -50,6 +55,8 @@ internal class LiveConnection(
     fun start() {
         if (closed) return
         val attempt = ++generation
+        socketOpened = false
+        socketShowedFrame = false
         val listener = object : WebSocketListener() {
             private var metadata: Int? = null
             private var upgraded = false
@@ -75,6 +82,7 @@ internal class LiveConnection(
 
             override fun onOpen(webSocket: WebSocket, response: Response) = update {
                 upgraded = true
+                socketOpened = true
                 val next = current.withPreferred(order[addressIndex])
                 if (next !== current) {
                     current = next
@@ -95,6 +103,7 @@ internal class LiveConnection(
                         return@update
                     }
                     shownFrame = true
+                    socketShowedFrame = true
                     reconnecting = false
                     retries = 0
                     extendedRetryWindow = false
@@ -121,7 +130,10 @@ internal class LiveConnection(
                 when {
                     pairhopEvent != null -> {
                         if (pairhopEvent == PairhopEvent.READY) pairhopReady = true
-                        if (!pairhopEvent.isSkydiveStatus || pairhopReady) onPairhop(pairhopEvent)
+                        if (!pairhopEvent.isSkydiveStatus || pairhopReady) {
+                            if (pairhopEvent.isSkydiveStatus) noteVoiceStarting(pairhopEvent == PairhopEvent.SKYDIVE_STARTING)
+                            onPairhop(pairhopEvent)
+                        }
                     }
                     text.startsWith("PH1:") -> proveDevice(text)
                     text.startsWith("XR1:via:") -> Peer.parseRoutes(text)?.let { learned ->
@@ -178,14 +190,36 @@ internal class LiveConnection(
     }
 
     private fun watchFrame(detail: Boolean) {
+        awaitingDetail = detail
         deadline?.let { main.removeCallbacks(it) }
-        deadline = Runnable {
-            handleLoss("No display received.", detail)
-        }.also { main.postDelayed(it, if (detail) 23_000L else 10_000L) }
+        deadline = Runnable { stalled(detail) }
+            .also { main.postDelayed(it, frameTimeout(detail, voiceStarting)) }
     }
 
-    private fun handleLoss(message: String, interruptedDetail: Boolean = false) {
-        addressIndex = 0
+    // A cold Skydive launch can slow the computer. Give the pending frame longer
+    // instead of dropping the session, which would mute the mic.
+    private fun noteVoiceStarting(starting: Boolean) {
+        if (starting == voiceStarting) return
+        voiceStarting = starting
+        if (deadline != null) watchFrame(awaitingDetail)
+    }
+
+    private fun stalled(detail: Boolean) {
+        val next = addressAfterStall(addressIndex, order.size, socketShowedFrame)
+        // Nothing answered yet (TCP accepted, then silence): move on now, like a failure.
+        if (next != 0 && !socketOpened && inForeground()) {
+            releaseSession(abort = true)
+            addressIndex = next
+            onStatus("Trying another address…")
+            start()
+            return
+        }
+        // Opened but no frame: the host may still hold that session, so back off first.
+        handleLoss("No display received.", detail, next)
+    }
+
+    private fun handleLoss(message: String, interruptedDetail: Boolean = false, resumeAt: Int = 0) {
+        addressIndex = resumeAt
         if (interruptedDetail) {
             allowDetail = false
             extendedRetryWindow = true
@@ -204,15 +238,16 @@ internal class LiveConnection(
         }, retryDelay)
     }
 
-    private fun releaseSession() {
+    private fun releaseSession(abort: Boolean = false) {
         ++generation
+        voiceStarting = false
         deviceProof?.cancel(true)
         deviceProof = null
         main.removeCallbacksAndMessages(null)
         deadline = null
         // The UI stops capture before closing the socket and clears any pending mic permission.
         onSession(null)
-        active?.close()
+        if (abort) active?.abort() else active?.close()
         active = null
     }
 
@@ -243,6 +278,14 @@ internal class LiveConnection(
 // try the next address. An HTTP reply means the right host answered: stop there.
 internal fun nextAddress(index: Int, count: Int, upgraded: Boolean, httpReply: Boolean): Int? =
     if (!upgraded && !httpReply && index + 1 < count) index + 1 else null
+
+// Where to go after no frame arrived in time. A socket that never showed a frame
+// yields to the next address; otherwise start again from the preferred one.
+internal fun addressAfterStall(index: Int, count: Int, showedFrame: Boolean): Int =
+    if (!showedFrame && index + 1 < count) index + 1 else 0
+
+internal fun frameTimeout(detail: Boolean, voiceStarting: Boolean): Long =
+    if (detail || voiceStarting) 23_000L else 10_000L
 
 internal fun reconnectDelay(attempt: Int, extendedWindow: Boolean): Long? {
     // A host can hold a lost detail session until its 20-second read deadline.

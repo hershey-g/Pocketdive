@@ -30,6 +30,18 @@ internal enum class PairhopEvent {
     }
 }
 
+// The mic belongs to the main window, which holds the only mic control and status.
+internal fun mustMuteForFocus(micLive: Boolean, mainFocused: Boolean): Boolean = micLive && !mainFocused
+
+// Sending audio is not the same as Skydive hearing it, so say which one is true.
+internal fun skydiveLabel(state: PairhopEvent?, sending: Boolean): String = when (state) {
+    PairhopEvent.SKYDIVE_IDLE -> if (sending) "Skydive not listening yet" else "Skydive idle"
+    PairhopEvent.SKYDIVE_STARTING -> if (sending) "Starting Skydive… not listening yet" else "Starting Skydive…"
+    PairhopEvent.SKYDIVE_LISTENING -> "Skydive listening"
+    PairhopEvent.SKYDIVE_UNCONFIRMED -> "Check Skydive on Mac"
+    else -> ""
+}
+
 // In split view the user can move focus between the two visible solo canvases.
 internal fun controlCovers(requested: Screen?, target: Screen, split: Boolean): Boolean =
     requested != null && requested != Screen.BOTH && target != Screen.BOTH && (split || requested == target)

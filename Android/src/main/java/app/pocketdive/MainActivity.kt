@@ -40,6 +40,7 @@ class MainActivity : ComponentActivity() {
     private var micReadyAfterPermission: Session? = null
     private var skydiveState: PairhopEvent? = null
     private var missedMicStart = false
+    private var mutedForFocus = false
     private lateinit var skydiveStatus: TextView
     private var selectedComputer: Peer? = null
     private lateinit var talk: Button
@@ -453,6 +454,7 @@ class MainActivity : ComponentActivity() {
         var layout = Layout.entries.firstOrNull { it.name == savedLayout } ?: Layout.STANDARD
         val availability = DisplayAvailability()
         missedMicStart = false
+        mutedForFocus = false
         var startMicOnFirstFrame = startWithMic
         var preferSecondWindow = preferences.getBoolean("$key.split", false)
         var restoreAttempted = false
@@ -666,13 +668,15 @@ class MainActivity : ComponentActivity() {
         // A freeform focus change can report the old window losing focus before the new one gains it.
         // Input is disabled immediately in the old window and the grant is revoked if neither gains focus.
         val revokeWithoutFocus = Runnable {
-            if (!mainHasFocus() && !side.hasFocus) {
-                releaseControl()
-                if (microphone != null) mute()
-            }
+            if (!mainHasFocus() && !side.hasFocus) releaseControl()
         }
         fun updateWindowFocus() {
             root.removeCallbacks(revokeWithoutFocus)
+            // Unlike control, the mic never follows focus to the second window.
+            if (mustMuteForFocus(microphone != null, mainHasFocus())) {
+                mutedForFocus = true
+                mute()
+            }
             syncControls()
             if (!mainHasFocus() && !side.hasFocus) {
                 if (side.active) root.postDelayed(revokeWithoutFocus, 350)
@@ -1062,7 +1066,8 @@ class MainActivity : ComponentActivity() {
                 if (preferSecondWindow && !restoreAttempted && !side.active && availability.secondUsable &&
                     mainHasFocus() && pending == null && micReadyAfterPermission == null) {
                     restoreAttempted = true
-                    if (openSecondWindow()) setTools()
+                    // Restoring the window takes focus, which would undo an explicit mic start.
+                    if (microphone == null && openSecondWindow()) setTools()
                 }
             },
             onStatus = { message ->
@@ -1128,6 +1133,7 @@ class MainActivity : ComponentActivity() {
         if (!mainHasFocus() || target !== session || microphone != null || pending != null ||
             micReadyAfterPermission != null) return false
         missedMicStart = false
+        mutedForFocus = false
         updateMicStatus()
         if (checkSelfPermission(RECORD_AUDIO) == PackageManager.PERMISSION_GRANTED) {
             unmute(target)
@@ -1178,17 +1184,12 @@ class MainActivity : ComponentActivity() {
         talk.setText(if (sending) R.string.mute else R.string.unmute)
         micStatus.text = when {
             sending -> "Sending mic audio"
+            mutedForFocus -> "Mic off after focus change. Tap Unmute."
             missedMicStart -> "Mic stayed off. Tap Unmute."
             else -> "Mic muted"
         }
         micStatus.setTextColor(if (sending) accent else muted)
-        skydiveStatus.text = when (skydiveState) {
-            PairhopEvent.SKYDIVE_IDLE -> "Skydive idle"
-            PairhopEvent.SKYDIVE_STARTING -> "Starting Skydive…"
-            PairhopEvent.SKYDIVE_LISTENING -> "Skydive listening"
-            PairhopEvent.SKYDIVE_UNCONFIRMED -> "Check Skydive on Mac"
-            else -> ""
-        }
+        skydiveStatus.text = skydiveLabel(skydiveState, sending)
         skydiveStatus.visibility = if (skydiveStatus.text.isEmpty()) View.GONE else View.VISIBLE
         skydiveStatus.setTextColor(if (skydiveState == PairhopEvent.SKYDIVE_LISTENING) accent else muted)
     }
