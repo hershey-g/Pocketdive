@@ -33,7 +33,7 @@ internal fun mustMuteForFocus(micLive: Boolean, mainFocused: Boolean): Boolean =
 
 // Sending audio is not the same as Skydive hearing it, so say which one is true.
 internal fun skydiveLabel(state: PairhopEvent?, sending: Boolean): String = when (state) {
-    PairhopEvent.SKYDIVE_IDLE -> if (sending) "Skydive not listening yet" else "Skydive idle"
+    PairhopEvent.SKYDIVE_IDLE -> if (sending) "Skydive not listening" else "Skydive idle"
     PairhopEvent.SKYDIVE_STARTING -> if (sending) "Starting Skydive… not listening yet" else "Starting Skydive…"
     PairhopEvent.SKYDIVE_LISTENING -> "Skydive listening"
     PairhopEvent.SKYDIVE_UNCONFIRMED -> "Check Skydive on Mac"

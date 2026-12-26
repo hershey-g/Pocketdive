@@ -34,7 +34,7 @@ class LiveConnectionPolicyTest {
     }
 
     @Test fun skydiveStatusNeverClaimsToListenBeforeTheMacDoes() {
-        assertEquals("Skydive not listening yet", skydiveLabel(PairhopEvent.SKYDIVE_IDLE, sending = true))
+        assertEquals("Skydive not listening", skydiveLabel(PairhopEvent.SKYDIVE_IDLE, sending = true))
         assertEquals("Starting Skydive… not listening yet", skydiveLabel(PairhopEvent.SKYDIVE_STARTING, sending = true))
         assertEquals("Starting Skydive…", skydiveLabel(PairhopEvent.SKYDIVE_STARTING, sending = false))
         assertEquals("Skydive listening", skydiveLabel(PairhopEvent.SKYDIVE_LISTENING, sending = true))

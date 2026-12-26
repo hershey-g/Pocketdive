@@ -43,6 +43,8 @@ internal class LiveConnection(
     private var socketShowedFrame = false
     private var awaitingDetail = false
     private var voiceStarting = false
+    // An opened socket went silent before any frame, so the host may not have let it go.
+    private var hostMayHoldSession = false
     private var deadline: Runnable? = null
     private var deviceProof: Future<*>? = null
     // Addresses to try in order (last working, invite, Tailscale) and the one in use.
@@ -104,6 +106,7 @@ internal class LiveConnection(
                     }
                     shownFrame = true
                     socketShowedFrame = true
+                    hostMayHoldSession = false
                     reconnecting = false
                     retries = 0
                     extendedRetryWindow = false
@@ -165,12 +168,15 @@ internal class LiveConnection(
                     start()
                     return@update
                 }
+                val answered = addressIndex
                 addressIndex = 0
                 when {
                     response?.code == 401 || response?.code == 403 -> end("Invitation rejected. Pair this computer again.")
                     permanentTlsFailure(t, upgraded) -> end("Secure connection failed. Pair again if the certificate changed.")
                     response?.code == 409 -> {
-                        if (shownFrame) handleLoss("The computer still has an active session.")
+                        // This address replied, so retry it rather than the one that stalled.
+                        if (retriesConflict(shownFrame, hostMayHoldSession))
+                            handleLoss("The computer still has an active session.", resumeAt = answered)
                         else end("The computer already has a session. End it or wait a moment and retry.")
                     }
                     response == null && t is IOException && t !is ProtocolException ->
@@ -214,7 +220,12 @@ internal class LiveConnection(
             start()
             return
         }
-        // Opened but no frame: the host may still hold that session, so back off first.
+        // Opened but no frame: the host may still hold that session, so back off
+        // and allow enough retries to outlast its read deadline.
+        if (socketOpened && !socketShowedFrame) {
+            hostMayHoldSession = true
+            extendedRetryWindow = true
+        }
         handleLoss("No display received.", detail, next)
     }
 
@@ -283,6 +294,9 @@ internal fun nextAddress(index: Int, count: Int, upgraded: Boolean, httpReply: B
 // yields to the next address; otherwise start again from the preferred one.
 internal fun addressAfterStall(index: Int, count: Int, showedFrame: Boolean): Int =
     if (!showedFrame && index + 1 < count) index + 1 else 0
+
+internal fun retriesConflict(shownFrame: Boolean, hostMayHoldSession: Boolean): Boolean =
+    shownFrame || hostMayHoldSession
 
 internal fun frameTimeout(detail: Boolean, voiceStarting: Boolean): Long =
     if (detail || voiceStarting) 23_000L else 10_000L
