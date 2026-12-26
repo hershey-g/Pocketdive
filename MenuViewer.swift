@@ -1212,8 +1212,9 @@ final class MenuViewer: NSObject, ObservableObject, WKNavigationDelegate {
 
   // MARK: Live Activity
 
-  /// Ends at once, so it is done before any background task is released. Updates wait one
-  /// turn, so a half-made state change (a reconnect tearing down) is never shown.
+  /// An end is requested at once; PairhopLive holds its own background task until iOS has
+  /// done it. Updates wait one turn, so a half-made state change (a reconnect tearing down)
+  /// is never shown.
   private func syncLive() {
     guard liveState != nil else { return endLive() }
     guard liveSync == nil else { return }

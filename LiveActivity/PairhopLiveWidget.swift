@@ -69,11 +69,6 @@ struct PairhopLiveWidget: Widget {
   }
 }
 
-// Fills over 30 seconds. The system animates it without app updates.
-private func interval(_ since: Date) -> ClosedRange<Date> {
-  since...since.addingTimeInterval(30)
-}
-
 private struct Controls: View {
   let context: Context
 
@@ -82,13 +77,15 @@ private struct Controls: View {
     if !context.isStale {
       VStack(spacing: 8) {
         if let since = context.state.connectingSince {
-          ProgressView(timerInterval: interval(since), countsDown: false) {
-            EmptyView()
-          } currentValueLabel: {
-            EmptyView()
+          // How long it has taken, counting up. Nothing here can look finished.
+          HStack(spacing: 6) {
+            Pending()
+            Text(since, style: .timer)
+              .monospacedDigit()
+              .accessibilityLabel("Time waiting")
           }
-          .tint(ocean)
-          .accessibilityLabel("Connecting")
+          .font(.subheadline)
+          .frame(maxWidth: .infinity, alignment: .leading)
         }
         HStack(spacing: 10) {
           if context.state.micOn {
@@ -126,19 +123,20 @@ private struct Indicator: View {
     if context.isStale {
       Image(systemName: "questionmark").foregroundStyle(.gray)
         .accessibilityLabel("Open Pairhop to check")
-    } else if let since = context.state.connectingSince {
-      ProgressView(timerInterval: interval(since), countsDown: false) {
-        EmptyView()
-      } currentValueLabel: {
-        EmptyView()
-      }
-      .progressViewStyle(.circular)
-      .tint(ocean)
-      .frame(width: 18, height: 18)
-      .accessibilityLabel("Connecting")
+    } else if context.state.connectingSince != nil {
+      // Live Activities don't animate a spinner, so this is a still symbol.
+      Pending().frame(width: 18, height: 18)
     } else {
       MicIcon(on: context.state.micOn)
     }
+  }
+}
+
+private struct Pending: View {
+  var body: some View {
+    Image(systemName: "hourglass")
+      .foregroundStyle(ocean)
+      .accessibilityLabel("Waiting")
   }
 }
 

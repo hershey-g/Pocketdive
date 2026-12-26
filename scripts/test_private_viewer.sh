@@ -4,7 +4,8 @@ set -euo pipefail
 root="$(cd "$(dirname "$0")/.." && pwd)"
 scratch="$(mktemp -d)"
 trap 'rm "$scratch/PrivateProtocol.swift" "$scratch/private-viewer-tests" "$scratch/CameraGate.swift" \
-  "$scratch/camera-gate-tests" "$scratch/trust-tests" 2>/dev/null || true; rmdir "$scratch"' EXIT
+  "$scratch/camera-gate-tests" "$scratch/trust-tests" "$scratch/LiveRules.swift" \
+  "$scratch/live-rules-tests" 2>/dev/null || true; rmdir "$scratch"' EXIT
 
 # These declarations are platform independent. Compile the production code without the iOS UI.
 {
@@ -44,6 +45,58 @@ SWIFT
 } > "$scratch/CameraGate.swift"
 swiftc -parse-as-library "$scratch/CameraGate.swift" -o "$scratch/camera-gate-tests"
 "$scratch/camera-gate-tests"
+
+# Live Activity rules: the production section, checked against every status the viewers send.
+{
+  printf '%s\n' 'import Foundation'
+  sed -n '/^\/\/ MARK: Rules/,/^\/\/ MARK: End rules/p' "$root/PairhopLive.swift"
+  printf '%s\n' 'let sent: [String] = ['
+  {
+    sed -n '/private var liveState: LiveState? {/,/^  }/p' "$root/MenuViewer.swift"
+    sed -n '/private var privateLiveState: LiveState? {/,/^  }/p' "$root/Pairhop.swift"
+  } | grep -v '^ *//' | grep -o '"[^"]\+"' | sed 's/$/,/'
+  grep -o '\.notice("[^"]*")' "$root/MenuViewer.swift" | grep -o '"[^"]*"' | sed 's/$/,/'
+  grep -A1 'stopTalking(' "$root/MenuViewer.swift" | grep -o 'notice: "[^"]*"' |
+    sed 's/^notice: //; s/$/,/'
+  cat <<'SWIFT'
+]
+final class Session {}
+@main
+struct LiveRulesTests {
+  static func main() {
+    precondition(Set(sent).count >= 18, "found the viewers' statuses")
+    for status in sent {
+      precondition(PairhopLiveRules.generic(status, connecting: false) == status, "not allowed: \(status)")
+    }
+    for raw in ["", "Connected to Sam's Mac", "Connecting to 100.64.0.1", "Mic on: 123456"] {
+      precondition(PairhopLiveRules.generic(raw, connecting: false) == "Open Pairhop to check", raw)
+      precondition(PairhopLiveRules.generic(raw, connecting: true) == "Connecting", raw)
+    }
+    for on in ["Connected. Mic on", "Starting mic", "Mic on. Waiting for Skydive", "Skydive is listening"] {
+      precondition(PairhopLiveRules.muted(on) == "Stopping", on)
+    }
+    precondition(PairhopLiveRules.muted("Reconnecting") == "Reconnecting")
+    precondition(PairhopLiveRules.generic("Stopping", connecting: false) == "Stopping")
+
+    var sessions = LiveSessions<Session>()
+    let first = Session()
+    sessions["a"] = first
+    precondition(sessions["a"] === first, "a live button reaches its session")
+    precondition(sessions["b"] == nil, "unknown ID")
+    sessions["a"] = nil
+    sessions["b"] = first
+    precondition(sessions["a"] == nil, "a button from an ended activity does nothing")
+    var released: Session? = Session()
+    sessions["c"] = released
+    released = nil
+    precondition(sessions["c"] == nil, "a released session is not kept alive")
+    print("PASS: live activity rules")
+  }
+}
+SWIFT
+} > "$scratch/LiveRules.swift"
+swiftc -parse-as-library "$scratch/LiveRules.swift" -o "$scratch/live-rules-tests"
+"$scratch/live-rules-tests"
 
 # Pairing trust and app-switch grace tests.
 trust_tests=()
