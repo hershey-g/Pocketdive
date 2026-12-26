@@ -33,7 +33,7 @@ func TestWindowsPairingControls(t *testing.T) {
 	addresses = []string{"10.0.0.1"}
 	state = panel.State{IP: addresses[0]}
 	key := strings.Repeat("A", 43)
-	uri := "R1:10.0.0.1:windows:UEM:" + key + ":" + key
+	uri := strings.Join([]string{"R1", addresses[0], "windows", "UEM", key, key}, ":")
 	if !state.Receive("ready " + uri) {
 		t.Fatal("synthetic readiness")
 	}
