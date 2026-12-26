@@ -99,12 +99,41 @@ final class MenuViewer: NSObject, ObservableObject, WKNavigationDelegate {
       let finish = { UIApplication.shared.endBackgroundTask(UIBackgroundTaskIdentifier(rawValue: token)) }
       if Thread.isMainThread { finish() } else { DispatchQueue.main.async(execute: finish) }
     })
+  /// Keeps an approved session's connection through a short visit to another app (see MenuSwitchGrace).
+  private let grace: MenuSwitchGrace = {
+    let start = ContinuousClock.now
+    return MenuSwitchGrace(
+      begin: { onExpiry in
+        let id = UIApplication.shared.beginBackgroundTask(withName: "PairhopSwitch") { onExpiry() }
+        return id == .invalid ? nil : id.rawValue
+      },
+      end: { token, flush in
+        let finish = { UIApplication.shared.endBackgroundTask(UIBackgroundTaskIdentifier(rawValue: token)) }
+        // A short delay lets the page's last message (release, mute, bye) leave first.
+        if flush || !Thread.isMainThread {
+          DispatchQueue.main.asyncAfter(deadline: .now() + (flush ? MenuSwitchGrace.flushSeconds : 0), execute: finish)
+        } else {
+          finish()
+        }
+      },
+      schedule: { seconds, fire in
+        let item = DispatchWorkItem(block: fire)
+        DispatchQueue.main.asyncAfter(deadline: .now() + seconds, execute: item)
+        return { item.cancel() }
+      },
+      now: { (ContinuousClock.now - start) / .seconds(1) })
+  }()
   /// The app's scene, told by the home screen. A pairing that finishes while this is `.background`
   /// suspends the viewer (see syncHold).
   var scene = MenuScene.active {
     didSet {
       micPermission.move(to: scene == .active ? .active : scene == .background ? .background : .inactive)
+      if MenuSwitchGrace.releasesControl(from: oldValue, to: scene, granted: touchControl.isGranted) {
+        stopTouchControl()
+      }
       if scene == .active {
+        // Back too late (the timer could not run): drop the old connection, resume() rebuilds it.
+        if !grace.comeBack() { suspend() }
         cancelWinddown()
         startApprovedMic()
       }
@@ -389,10 +418,26 @@ final class MenuViewer: NSObject, ObservableObject, WKNavigationDelegate {
     reconnect()
   }
 
+  /// The app went to the background. An approved session keeps its connection for a moment, so
+  /// approving Control in a remote desktop app, or a quick switch, needs no reconnect. A pending
+  /// Control request stays pending. Anything else suspends at once.
+  func enterBackground() {
+    var approved = false
+    if case .approved = phase { approved = true }
+    if MenuSwitchGrace.eligible(active: active, closed: closed, approved: approved, resumable: recovery != nil),
+      grace.leave(onTimeout: { [weak self] in self?.suspend() })
+    {
+      micOnFirstFrame.cancel()
+      return
+    }
+    suspend()
+  }
+
   func suspend() {
     #if DEBUG
       menuTrace("suspend")
     #endif
+    grace.cancel()
     active = false
     micOnFirstFrame.cancel()
     cancelWinddown()
@@ -850,6 +895,8 @@ final class MenuViewer: NSObject, ObservableObject, WKNavigationDelegate {
       menuTrace("interrupted: \(message) failures=\(self.failures)")
     #endif
     guard active, !closed else { return }
+    // Lost while away: no reconnecting in the background. resume() retries on return.
+    if grace.isHolding { return suspend() }
     guard recovery != nil else {
       guard lost else { return fail(message) }
       let said = MenuPairingLifecycle.lossMessage(
@@ -1132,7 +1179,7 @@ final class MenuViewer: NSObject, ObservableObject, WKNavigationDelegate {
       }
     }
     try await shooter.start(position: position)
-    guard case .approved = phase, active, webView != nil else { return shooter.stop() }
+    guard case .approved = phase, active, scene != .background, webView != nil else { return shooter.stop() }
     camera = shooter
     cameraOn = true
     cameraNotice = nil
@@ -1162,6 +1209,7 @@ final class MenuViewer: NSObject, ObservableObject, WKNavigationDelegate {
       menuTrace("close")
     #endif
     guard !closed else { return }
+    grace.cancel()
     recordTrustedDetails()
     closed = true
     setPaused(false)

@@ -246,7 +246,7 @@ struct Home: View {
     if phase != .active { clearLensContent() }
     if plan.stopCapture {
       link.stopTouchControl()
-      menu?.stopTouchControl()
+      // The menu viewer releases granted control itself and keeps a pending request (MenuViewer.scene).
       menu?.stopForSceneChange()
       menu?.endCamera(notice: nil, tellMac: true)
     }
@@ -256,7 +256,7 @@ struct Home: View {
       link.close()
       stopLens()
     }
-    if plan.suspendViewer { menu?.suspend() }
+    if plan.suspendViewer { menu?.enterBackground() }
     if phase == .active {
       refreshTrusted()
       restoreMenu()
