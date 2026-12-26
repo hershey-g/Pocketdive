@@ -916,3 +916,113 @@ enum MenuCodeEntry {
     connecting && !closed && !resumed && !hasRecovery
   }
 }
+
+/// A bounded hold of an approved session while the person is in another app: one named background
+/// task and one timer, ended exactly once. Pure: the viewer supplies the task, timer and clock.
+final class MenuSwitchGrace {
+  /// The timer plus the flush stays within 17 s.
+  static let holdSeconds = 16.5
+  static let flushSeconds = 0.5
+
+  private let begin: (_ onExpiry: @escaping () -> Void) -> Int?
+  private let end: (_ token: Int, _ flush: Bool) -> Void
+  private let schedule: (_ seconds: Double, _ fire: @escaping () -> Void) -> () -> Void
+  private let now: () -> Double
+  private var token: Int?
+  private var deadline: Double?
+  private var cancelTimer: (() -> Void)?
+  private var onTimeout: (() -> Void)?
+  /// Bumps on every hold and every release, so a late timer or expiry does nothing.
+  private var generation = 0
+  private var beginning = false
+  private var expiredEarly = false
+  var isHolding: Bool { token != nil }
+
+  init(
+    begin: @escaping (_ onExpiry: @escaping () -> Void) -> Int?,
+    end: @escaping (_ token: Int, _ flush: Bool) -> Void,
+    schedule: @escaping (_ seconds: Double, _ fire: @escaping () -> Void) -> () -> Void,
+    now: @escaping () -> Double
+  ) {
+    self.begin = begin
+    self.end = end
+    self.schedule = schedule
+    self.now = now
+  }
+
+  deinit {
+    cancelTimer?()
+    if let token { end(token, false) }
+  }
+
+  /// Only a live, approved session that can reconnect later is worth holding.
+  static func eligible(active: Bool, closed: Bool, approved: Bool, resumable: Bool) -> Bool {
+    active && !closed && approved && resumable
+  }
+
+  /// Granted control is released on leaving the foreground. A grant that answers a pending request
+  /// while away (inactive or background) is kept for the return.
+  static func releasesControl(from: MenuScene, to: MenuScene, granted: Bool) -> Bool {
+    from == .active && to != .active && granted
+  }
+
+  /// False: nothing is held (refused or already over), so the caller suspends now.
+  /// Leaving again while holding never extends the deadline.
+  func leave(onTimeout: @escaping () -> Void) -> Bool {
+    if let deadline { return now() < deadline }
+    generation += 1
+    let mine = generation
+    beginning = true
+    expiredEarly = false
+    let started = begin { [weak self] in self?.finish(mine, flush: false) }
+    beginning = false
+    guard let started else { return false }
+    if expiredEarly {
+      end(started, false)
+      return false
+    }
+    token = started
+    deadline = now() + Self.holdSeconds
+    self.onTimeout = onTimeout
+    cancelTimer = schedule(Self.holdSeconds) { [weak self] in self?.finish(mine, flush: true) }
+    return true
+  }
+
+  /// The app is active again. False when the hold ran out without its timer firing.
+  func comeBack() -> Bool {
+    let late = deadline.map { now() >= $0 } ?? false
+    cancel()
+    return !late
+  }
+
+  /// Suspended or closed some other way. The timeout handler is not called.
+  func cancel() {
+    release(flush: true)
+  }
+
+  private func finish(_ mine: Int, flush: Bool) {
+    guard mine == generation else { return }
+    if beginning {
+      expiredEarly = true
+      return
+    }
+    let handler = onTimeout
+    let held = take()
+    handler?()
+    if let held { end(held, flush) }
+  }
+
+  private func release(flush: Bool) {
+    if let held = take() { end(held, flush) }
+  }
+
+  private func take() -> Int? {
+    generation += 1
+    cancelTimer?()
+    cancelTimer = nil
+    onTimeout = nil
+    deadline = nil
+    defer { token = nil }
+    return token
+  }
+}

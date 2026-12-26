@@ -15,7 +15,7 @@ enum PairhopPermission: String, Equatable {
 
   var detail: String {
     switch self {
-    case .control: "This viewer can click, drag and scroll on its shared display until you stop control or the session ends."
+    case .control: "This viewer can move the pointer, click, drag and scroll on its shared display until you stop control or the session ends."
     case .second: "This shares the first extended display with the current viewer."
     case .virtual: "This adds a display and shares it with the current viewer. It closes when the session ends."
     }
@@ -27,6 +27,7 @@ struct PairhopPointer: Equatable {
   let action: Action
 
   enum Action: Equatable {
+    case move(Int, Int)
     case tap(Int, Int)
     case drag(Int, Int, Int, Int)
     case scroll(Int, Int, Int)
@@ -44,6 +45,8 @@ struct PairhopPointer: Equatable {
     guard let x = coordinate(2), let y = coordinate(3) else { return nil }
     let action: Action
     switch (fields[0], fields.count) {
+    case ("move", 4):
+      action = .move(x, y)
     case ("tap", 4):
       action = .tap(x, y)
     case ("drag", 6):
@@ -83,6 +86,10 @@ struct PairhopPointer: Equatable {
     }
     let prepared: [CGEvent?]
     switch action {
+    case let .move(x, y):
+      // A stream of moves must not suppress the owner's own mouse and keyboard.
+      source.localEventsSuppressionInterval = 0
+      prepared = [mouse(.mouseMoved, Self.point(x, y, in: bounds))]
     case let .tap(x, y):
       let point = Self.point(x, y, in: bounds)
       prepared = [mouse(.leftMouseDown, point), mouse(.leftMouseUp, point)]

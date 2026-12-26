@@ -1,4 +1,5 @@
 // SPDX-License-Identifier: GPL-3.0-only
+import CryptoKit
 import Foundation
 import Security
 
@@ -115,6 +116,12 @@ extension Model {
 
   /// The one line that carries T to the helper. Only ever written to its stdin.
   static func trustLine(_ trust: String) -> Data { Data(("trust " + trust + "\n").utf8) }
+
+  /// One way digest that binds a remembered pointer approval to one trust key.
+  static func pointerDigest(_ trust: String) -> String {
+    SHA256.hash(data: Data(("pairhop-remember-pointer " + trust).utf8))
+      .map { String(format: "%02x", $0) }.joined()
+  }
 
   /// A digest of a wake the helper accepted: 64 lowercase hex characters.
   static func validDigest(_ value: String) -> Bool {

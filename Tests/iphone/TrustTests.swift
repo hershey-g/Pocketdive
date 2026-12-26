@@ -130,6 +130,7 @@ struct TrustTests {
     background()
     backgroundFixes()
     backgroundWinddown()
+    switchGrace()
     entry()
     entryFix()
     pairedCard()

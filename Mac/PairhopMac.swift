@@ -167,6 +167,14 @@ func makeCode(_ invitation: String) -> NSImage? {
   var pairhopStatusInterval: Duration = .seconds(1)
   private var pairhopSharedDisplay: CGDirectDisplayID?
   private var pairhopVirtualDisplay: PairhopVirtualDisplay?
+  static let rememberedPointerKey = "rememberedPointerDigest"
+  /// The person chose "Allow and remember": the digest of that iPhone's trust key,
+  /// never the key itself. Missing means no remembered approval.
+  @Published private(set) var rememberedPointer: String? {
+    didSet { defaults.set(rememberedPointer, forKey: Self.rememberedPointerKey) }
+  }
+  /// The digest of the trust key the running helper holds. Cleared by stop().
+  private var helperPointerDigest: String?
   // The self-test checks pointer dispatch without posting any desktop events.
   var testPairhopPointer: ((PairhopPointer) -> Void)?
   private var privateXrClient: String?
@@ -417,6 +425,9 @@ func makeCode(_ invitation: String) -> NSImage? {
   init(defaults: UserDefaults = .standard) {
     self.defaults = defaults
     forgetPending = defaults.bool(forKey: Self.forgetPendingKey)
+    rememberedPointer = defaults.string(forKey: Self.rememberedPointerKey).flatMap {
+      Model.validDigest($0) ? $0 : nil
+    }
     // Assigned here, not in the declarations: the observers above write to `defaults`.
     autoListen = defaults.object(forKey: "autoListen") as? Bool ?? true
     automatic = defaults.object(forKey: "automatic") as? Bool ?? true
@@ -637,6 +648,7 @@ func makeCode(_ invitation: String) -> NSImage? {
     trustedListening = true
     // A failed write stops the helper. Without a retry nothing would listen.
     guard send(Model.trustLine(trust)) else { scheduleTrustedRestart(); return }
+    helperPointerDigest = Model.pointerDigest(trust)
     if let seen = lastSeen, !send(Data(("seen " + seen + "\n").utf8)) { scheduleTrustedRestart() }
   }
   /// Forget this iPhone. Any helper that holds or may hold T goes first (the
@@ -667,6 +679,7 @@ func makeCode(_ invitation: String) -> NSImage? {
   }
   /// Deletes T. Only a delete that worked clears the row and the notice.
   private func finishForget() {
+    rememberedPointer = nil
     trustedRetry?.cancel()
     trustedRetry = nil
     guard trustStore.clear() else {
@@ -1116,6 +1129,7 @@ func makeCode(_ invitation: String) -> NSImage? {
     pocket = false
     trustedListening = false
     pairedHoldsTrust = false
+    helperPointerDigest = nil
     trustedBusyUntil = .distantPast
     candidateTrust = nil
     pendingPhoneName = nil
@@ -1160,6 +1174,7 @@ func makeCode(_ invitation: String) -> NSImage? {
   }
   private func launch(_ arguments: [String], key: String? = nil) {
     pairhopLastSession = 0
+    helperPointerDigest = nil
     let mode = arguments.contains("-trusted") ? "trusted" : arguments.contains("-pocket") ? "pocket"
       : arguments.contains("-web-voice") ? "browser" : "remote"
     var count = 0
@@ -1329,7 +1344,31 @@ func makeCode(_ invitation: String) -> NSImage? {
     updateIcon?()
   }
 
-  func decidePairhop(_ allow: Bool) {
+  /// The trust digest a pointer approval may be remembered for, or matched against,
+  /// right now. Nil unless the running helper holds the stored, confirmed key of
+  /// the paired iPhone. Never for an unconfirmed QR code, a browser or a private viewer.
+  private var pointerTrustDigest: String? {
+    guard paired, child != nil, !browser, !running, !privateMode,
+      trustedListening || (pocket && pairedHoldsTrust),
+      let held = helperPointerDigest, let trust = trustStore.load(), Model.pointerDigest(trust) == held
+    else { return nil }
+    return held
+  }
+  var canRememberPointer: Bool { pairhopConsent == .control && pointerTrustDigest != nil }
+
+  /// The permanent revoke: drops the remembered approval and the saved iPhone's live
+  /// control. A private viewer's grant is separate and stays.
+  func forgetRememberedPointer() {
+    rememberedPointer = nil
+    if !privatePairhopViewer { revokePairhopControl() }
+  }
+
+  private func grantPairhopControl(_ session: UInt64) {
+    pairhopControlActive = sendPairhopDecision(session, .control, allow: true) && pairhopSession == session
+    updateIcon?()
+  }
+
+  func decidePairhop(_ allow: Bool, remember: Bool = false) {
     guard testMode || PairhopPointer.localConsentEvent else { return }
     guard let kind = pairhopConsent, let session = pairhopSession else { return }
     pairhopConsent = nil
@@ -1344,8 +1383,8 @@ func makeCode(_ invitation: String) -> NSImage? {
         notice = "Allow Screen Recording and Accessibility on this Mac before approving control."
         return
       }
-      pairhopControlActive = sendPairhopDecision(session, .control, allow: true) && pairhopSession == session
-      updateIcon?()
+      grantPairhopControl(session)
+      if remember, pairhopControlActive, let digest = pointerTrustDigest { rememberedPointer = digest }
     case .second:
       guard privatePairhopViewer, let display = firstExtendedDisplay else {
         _ = sendPairhopDecision(session, .second, allow: false)
@@ -1408,6 +1447,12 @@ func makeCode(_ invitation: String) -> NSImage? {
       }
       revokePairhopControl()
       guard pairhopSession == session else { return }
+      // Only an explicit request from the remembered iPhone skips the prompt.
+      // Anything that fails a check falls through to the prompt.
+      if kind == .control, let digest = pointerTrustDigest, digest == rememberedPointer, canPostPairhopPointer {
+        grantPairhopControl(session)
+        return
+      }
       pairhopConsent = kind
       showSetup?()
     case "ph-release":
@@ -1421,6 +1466,8 @@ func makeCode(_ invitation: String) -> NSImage? {
         let pointer = PairhopPointer.parse(words.dropFirst(2)), pairhopActiveDisplays.contains(pointer.display)
       else { return }
       if privatePairhopViewer {
+        // Move is for the approved native menu viewer only.
+        if case .move = pointer.action { return }
         let secondary = pairhopSharedDisplay ?? (shareSecondDisplay ? firstExtendedDisplay : nil)
         guard pointer.display == pairhopMainDisplay || pointer.display == secondary else { return }
       } else if !launchedDisplays.contains(pointer.display) { return }
@@ -1637,8 +1684,14 @@ func makeCode(_ invitation: String) -> NSImage? {
       // The iPhone app confirmed it saved T on this code-approved session. Only
       // then does the candidate become the trusted key. A browser never confirms.
       guard pocket, connected, !trustedListening, let candidate = candidateTrust else { return }
+      // A new pairing replaces the old one, and its remembered approval.
+      rememberedPointer = nil
+      helperPointerDigest = nil
       trustStore.save(candidate)
-      if trustStore.load() == candidate { forgetPending = false }
+      if trustStore.load() == candidate {
+        forgetPending = false
+        helperPointerDigest = Model.pointerDigest(candidate)
+      }
       pairedHoldsTrust = true
       candidateTrust = nil
       lastSeen = nil
@@ -1655,6 +1708,7 @@ func makeCode(_ invitation: String) -> NSImage? {
     }
   }
   private func revokeTrust() {
+    rememberedPointer = nil
     stop("revoke")
     trustedRetry?.cancel()
     trustedRetry = nil

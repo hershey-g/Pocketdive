@@ -27,6 +27,7 @@ type pairhopSession struct {
 	secondKind               string
 	shared                   map[int]uint32
 	lastRequest, lastPointer time.Time
+	lastMove                 time.Time
 	reply                    func(string)
 	event                    func(string, any)
 	activeDisplay            func(uint32) bool
@@ -69,6 +70,7 @@ func (p *pairhopSession) end() {
 		p.shared = nil
 		p.lastRequest = time.Time{}
 		p.lastPointer = time.Time{}
+		p.lastMove = time.Time{}
 	}
 }
 
@@ -134,7 +136,7 @@ func parsePairhopPointer(fields []string) (pairhopPointer, bool) {
 	p.action = fields[0]
 	want := 0
 	switch p.action {
-	case "tap":
+	case "tap", "move":
 		want = 4
 	case "scroll":
 		want = 5
@@ -206,11 +208,23 @@ func (p *pairhopSession) command(text string, now time.Time) {
 		return
 	}
 	point, ok := parsePairhopPointer(fields)
-	id := p.shared[point.index]
-	if !ok || !p.control || p.demo || id == 0 || !p.activeDisplay(id) || now.Sub(p.lastPointer) < time.Second/30 {
+	// Move is for the approved native menu viewer only, never private R1.
+	if point.action == "move" && p.private {
 		return
 	}
-	p.lastPointer = now
+	id := p.shared[point.index]
+	if !ok || !p.control || p.demo || id == 0 || !p.activeDisplay(id) {
+		return
+	}
+	// Moves are limited on their own so a stream of them never drops a click.
+	last := &p.lastPointer
+	if point.action == "move" {
+		last = &p.lastMove
+	}
+	if now.Sub(*last) < time.Second/30 {
+		return
+	}
+	*last = now
 	message := fmt.Sprintf("%d %s %d", p.id, point.action, id)
 	for _, v := range point.values {
 		message += " " + strconv.Itoa(v)

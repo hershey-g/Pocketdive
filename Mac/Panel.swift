@@ -95,9 +95,18 @@ struct Panel: View {
           VStack(alignment: .leading, spacing: 8) {
             heading(consent.title, "lock.shield")
             detail(consent.detail)
-            HStack(spacing: 14) {
-              Button("Deny") { m.decidePairhop(false) }
-              Button("Allow") { m.decidePairhop(true) }
+            if m.canRememberPointer {
+              detail("Remembering lets this paired iPhone get pointer control when it asks, without this prompt, until you revoke it.")
+              Button("Allow and remember this iPhone") { m.decidePairhop(true, remember: true) }
+              HStack(spacing: 14) {
+                Button("Deny") { m.decidePairhop(false) }
+                Button("Allow once") { m.decidePairhop(true) }
+              }
+            } else {
+              HStack(spacing: 14) {
+                Button("Deny") { m.decidePairhop(false) }
+                Button("Allow") { m.decidePairhop(true) }
+              }
             }
           }
         }
@@ -105,6 +114,11 @@ struct Panel: View {
           Divider()
           Label("Remote pointer active", systemImage: "cursorarrow").foregroundStyle(.orange)
           action("Stop remote control", "stop.circle") { m.revokePairhopControl() }
+        }
+        if m.rememberedPointer != nil {
+          Divider()
+          detail("Remote pointer is remembered for your paired iPhone.")
+          action("Revoke remembered pointer", "xmark.shield") { m.forgetRememberedPointer() }
         }
         if let recovery = m.micRecoveryNotice {
           detail(recovery)

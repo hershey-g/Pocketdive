@@ -18,6 +18,20 @@ enum TalkState: Equatable {
   case notice(String)
 }
 
+/// Decides whether a camera start that finishes late may still turn the camera on.
+struct MenuCameraGate {
+  struct Ticket: Equatable { let stops, backgrounds: Int }
+  private var stops = 0
+  private var backgrounds = 0
+  var ticket: Ticket { Ticket(stops: stops, backgrounds: backgrounds) }
+  mutating func stop() { stops += 1 }
+  mutating func background() { backgrounds += 1 }
+  /// The permission prompt makes the scene inactive, which stops capture. Only a real background voids it.
+  func survivesPrompt(_ old: Ticket) -> Bool { old.backgrounds == backgrounds }
+  /// Capture itself needs an active scene and no stop since the start was asked.
+  func allows(_ old: Ticket, active: Bool) -> Bool { active && old == ticket }
+}
+
 @MainActor
 final class MenuViewer: NSObject, ObservableObject, WKNavigationDelegate {
   enum Phase {
@@ -36,7 +50,16 @@ final class MenuViewer: NSObject, ObservableObject, WKNavigationDelegate {
   @Published private(set) var capabilities = MenuCapabilities()
   @Published private(set) var display = 0
   @Published private(set) var touchControlAvailable = false
-  @Published private(set) var touchControl = TouchControlMode.viewOnly
+  @Published private(set) var touchControl = TouchControlMode.viewOnly {
+    didSet {
+      // Any end of the grant, including the Mac's own, drops what was waiting to go out.
+      guard !touchControl.isGranted else { return }
+      pacer.clear()
+      pacerTimer?.cancel()
+    }
+  }
+  private var pacer = PointerPacer()
+  private var pacerTimer: Task<Void, Never>?
   @Published private(set) var talking = false
   @Published private(set) var startingMic = false
   private var micOnFirstFrame = SessionMicStart()
@@ -60,6 +83,7 @@ final class MenuViewer: NSObject, ObservableObject, WKNavigationDelegate {
   @Published private(set) var cameraBusy = false
   @Published private(set) var cameraNotice: String?
   private var camera: MenuCamera?
+  private var cameraGate = MenuCameraGate()
   private var cameraNoticeTimer: Task<Void, Never>?
   @Published private(set) var level: Double = 0
   private var voice: Voice?
@@ -99,12 +123,42 @@ final class MenuViewer: NSObject, ObservableObject, WKNavigationDelegate {
       let finish = { UIApplication.shared.endBackgroundTask(UIBackgroundTaskIdentifier(rawValue: token)) }
       if Thread.isMainThread { finish() } else { DispatchQueue.main.async(execute: finish) }
     })
+  /// Keeps an approved session's connection through a short visit to another app (see MenuSwitchGrace).
+  private let grace: MenuSwitchGrace = {
+    let start = ContinuousClock.now
+    return MenuSwitchGrace(
+      begin: { onExpiry in
+        let id = UIApplication.shared.beginBackgroundTask(withName: "PairhopSwitch") { onExpiry() }
+        return id == .invalid ? nil : id.rawValue
+      },
+      end: { token, flush in
+        let finish = { UIApplication.shared.endBackgroundTask(UIBackgroundTaskIdentifier(rawValue: token)) }
+        // A short delay lets the page's last message (release, mute, bye) leave first.
+        if flush || !Thread.isMainThread {
+          DispatchQueue.main.asyncAfter(deadline: .now() + (flush ? MenuSwitchGrace.flushSeconds : 0), execute: finish)
+        } else {
+          finish()
+        }
+      },
+      schedule: { seconds, fire in
+        let item = DispatchWorkItem(block: fire)
+        DispatchQueue.main.asyncAfter(deadline: .now() + seconds, execute: item)
+        return { item.cancel() }
+      },
+      now: { (ContinuousClock.now - start) / .seconds(1) })
+  }()
   /// The app's scene, told by the home screen. A pairing that finishes while this is `.background`
   /// suspends the viewer (see syncHold).
   var scene = MenuScene.active {
     didSet {
+      if scene == .background { cameraGate.background() }
       micPermission.move(to: scene == .active ? .active : scene == .background ? .background : .inactive)
+      if MenuSwitchGrace.releasesControl(from: oldValue, to: scene, granted: touchControl.isGranted) {
+        stopTouchControl()
+      }
       if scene == .active {
+        // Back too late (the timer could not run): drop the old connection, resume() rebuilds it.
+        if !grace.comeBack() { suspend() }
         cancelWinddown()
         startApprovedMic()
       }
@@ -389,10 +443,26 @@ final class MenuViewer: NSObject, ObservableObject, WKNavigationDelegate {
     reconnect()
   }
 
+  /// The app went to the background. An approved session keeps its connection for a moment, so
+  /// approving Control in a remote desktop app, or a quick switch, needs no reconnect. A pending
+  /// Control request stays pending. Anything else suspends at once.
+  func enterBackground() {
+    var approved = false
+    if case .approved = phase { approved = true }
+    if MenuSwitchGrace.eligible(active: active, closed: closed, approved: approved, resumable: recovery != nil),
+      grace.leave(onTimeout: { [weak self] in self?.suspend() })
+    {
+      micOnFirstFrame.cancel()
+      return
+    }
+    suspend()
+  }
+
   func suspend() {
     #if DEBUG
       menuTrace("suspend")
     #endif
+    grace.cancel()
     active = false
     micOnFirstFrame.cancel()
     cancelWinddown()
@@ -850,6 +920,8 @@ final class MenuViewer: NSObject, ObservableObject, WKNavigationDelegate {
       menuTrace("interrupted: \(message) failures=\(self.failures)")
     #endif
     guard active, !closed else { return }
+    // Lost while away: no reconnecting in the background. resume() retries on return.
+    if grace.isHolding { return suspend() }
     guard recovery != nil else {
       guard lost else { return fail(message) }
       let said = MenuPairingLifecycle.lossMessage(
@@ -919,10 +991,36 @@ final class MenuViewer: NSObject, ObservableObject, WKNavigationDelegate {
     webView?.evaluateJavaScript("touchMode(false)", completionHandler: nil)
   }
 
+  private var canSendTouch: Bool {
+    guard active, scene == .active, case .approved = phase, image != nil else { return false }
+    return touchControl.isGranted
+  }
+
   func sendTouch(_ action: TouchAction) {
-    guard active, case .approved = phase, image != nil, touchControl.isGranted else { return }
-    webView?.callAsyncJavaScript("touchCommand(command)", arguments: ["command": action.command(display: display)],
-      in: nil, in: .page, completionHandler: nil)
+    guard canSendTouch else { return }
+    let isMove: Bool
+    if case .move = action { isMove = true } else { isMove = false }
+    pacer.offer(action.command(display: display), isMove: isMove, now: ProcessInfo.processInfo.systemUptime)
+    pumpTouch()
+  }
+
+  func cancelTouchMove() { pacer.cancelMove() }
+
+  private func pumpTouch() {
+    pacerTimer?.cancel()
+    // Checked again after every wait, so nothing stale goes out later.
+    guard canSendTouch else { return pacer.clear() }
+    let now = ProcessInfo.processInfo.systemUptime
+    if let command = pacer.take(now: now) {
+      webView?.callAsyncJavaScript("touchCommand(command)", arguments: ["command": command],
+        in: nil, in: .page, completionHandler: nil)
+    }
+    guard let wait = pacer.wait(now: now) else { return }
+    pacerTimer = Task { [weak self] in
+      try? await Task.sleep(for: .seconds(wait))
+      guard !Task.isCancelled else { return }
+      self?.pumpTouch()
+    }
   }
 
   // MARK: Display picker
@@ -1095,6 +1193,7 @@ final class MenuViewer: NSObject, ObservableObject, WKNavigationDelegate {
     cameraBusy = true
     defer { cameraBusy = false }
     do {
+      guard try await settleCameraPermission() else { return }
       try await startCamera(.back)
     } catch let failure as MenuCamera.Failure {
       endCamera(notice: failure.message, tellMac: false)
@@ -1114,12 +1213,30 @@ final class MenuViewer: NSObject, ObservableObject, WKNavigationDelegate {
     }
   }
 
+  /// First use: asks for camera access, then gives the scene a moment to become active again.
+  /// False if the app went to the background or the connection changed meanwhile.
+  private func settleCameraPermission() async throws -> Bool {
+    guard AVCaptureDevice.authorizationStatus(for: .video) == .notDetermined else { return true }
+    let ticket = cameraGate.ticket
+    let generation = connectionGeneration
+    guard await AVCaptureDevice.requestAccess(for: .video) else { throw MenuCamera.Failure.denied }
+    for _ in 0..<40 where scene != .active && cameraGate.survivesPrompt(ticket) {
+      try? await Task.sleep(for: .milliseconds(50))
+    }
+    return cameraGate.survivesPrompt(ticket) && generation == connectionGeneration
+  }
+
   private func startCamera(_ position: AVCaptureDevice.Position) async throws {
+    guard case .approved = phase, active, scene == .active, webView != nil else { return }
+    let ticket = cameraGate.ticket
+    let generation = connectionGeneration
     let shooter = camera ?? MenuCamera()
     shooter.setMicOn(talking)
     shooter.onFrame = { [weak self] packet, done in
       Task { @MainActor in
-        guard let self, self.camera === shooter, let view = self.webView else { return done() }
+        guard let self, self.camera === shooter, self.scene == .active, let view = self.webView else {
+          return done()
+        }
         view.callAsyncJavaScript(
           "return sendPhoto(packet)", arguments: ["packet": packet], in: nil, in: .page
         ) { _ in done() }
@@ -1132,7 +1249,12 @@ final class MenuViewer: NSObject, ObservableObject, WKNavigationDelegate {
       }
     }
     try await shooter.start(position: position)
-    guard case .approved = phase, active, webView != nil else { return shooter.stop() }
+    guard cameraGate.allows(ticket, active: scene == .active), generation == connectionGeneration,
+      case .approved = phase, active, webView != nil
+    else {
+      if camera === shooter { endCamera(notice: nil, tellMac: true) }
+      return shooter.stop()
+    }
     camera = shooter
     cameraOn = true
     cameraNotice = nil
@@ -1140,6 +1262,7 @@ final class MenuViewer: NSObject, ObservableObject, WKNavigationDelegate {
 
   /// Camera off. `tellMac` closes the camera window on the Mac.
   func endCamera(notice: String?, tellMac: Bool) {
+    cameraGate.stop()
     let was = camera != nil
     camera?.onFrame = nil
     camera?.onStopped = nil
@@ -1162,6 +1285,7 @@ final class MenuViewer: NSObject, ObservableObject, WKNavigationDelegate {
       menuTrace("close")
     #endif
     guard !closed else { return }
+    grace.cancel()
     recordTrustedDetails()
     closed = true
     setPaused(false)
@@ -1289,6 +1413,8 @@ struct MenuScreen: View {
     }
   }
 
+  private static let approvePrompt = "Approve once on your Mac to start control"
+
   // MARK: Upright, like the web app
 
   private func canvas(_ frame: UIImage, zoom: Int = 0) -> some View {
@@ -1299,7 +1425,9 @@ struct MenuScreen: View {
       touch = nil
     }
     return RemoteCanvas(frame: frame, zoomTick: zoom, screen: viewer.display,
-      onDetail: viewer.setScreenDetail, onTouch: touch)
+      onDetail: viewer.setScreenDetail, onTouch: touch, onMove: { point in
+        if let point { viewer.sendTouch(.move(point)) } else { viewer.cancelTouchMove() }
+      })
   }
 
   private func upright(_ frame: UIImage) -> some View {
@@ -1375,7 +1503,7 @@ struct MenuScreen: View {
       }
       if viewer.touchControlAvailable {
         if viewer.touchControl == .requesting {
-          Text("Approve control on your Mac").font(.footnote).foregroundStyle(.secondary)
+          Text(Self.approvePrompt).font(.footnote).foregroundStyle(.secondary)
         }
         TouchControlButton(mode: viewer.touchControl, toggle: viewer.toggleTouchControl)
       }
@@ -1468,6 +1596,11 @@ struct MenuScreen: View {
               .padding(.horizontal, 14).padding(.vertical, 8)
               .background(.black.opacity(0.72), in: Capsule())
               .accessibilityAddTraits(.updatesFrequently)
+          }
+          if viewer.touchControl == .requesting {
+            Text(Self.approvePrompt).font(.footnote.weight(.semibold)).foregroundStyle(.white)
+              .padding(.horizontal, 14).padding(.vertical, 8)
+              .background(.black.opacity(0.72), in: Capsule())
           }
           HStack(alignment: .center, spacing: 14) {
             round(46) {
