@@ -137,7 +137,7 @@ func TestTrustedWakeBurstsTheNextWaitOnly(t *testing.T) {
 	})
 }
 
-func TestConnectedAndRotatingWakesDoNotBurst(t *testing.T) {
+func TestRotatingWakeBurstsAndConnectedClears(t *testing.T) {
 	synctest.Test(t, func(t *testing.T) {
 		l := &pollLog{}
 		r := idleTrusted(l)
@@ -147,10 +147,19 @@ func TestConnectedAndRotatingWakesDoNotBurst(t *testing.T) {
 		wantGaps(t, pollsFor(r, l, 9*time.Second), 4*time.Second, 4*time.Second)
 
 		rotating := roomForKey(r.trust.origin, keyFrom(40))
-		if next, _ := r.request(rotating, pocketReply{Box: sealWake(rotating, keyFrom(41))}); next == nil {
-			t.Fatal("rotating wake refused")
-		}
 		(&pollLog{}).serve(rotating)
+		acceptRotating := func(seed byte) {
+			t.Helper()
+			if next, err := r.request(rotating, pocketReply{Box: sealWake(rotating, keyFrom(seed))}); next == nil || err != nil {
+				t.Fatalf("rotating wake refused: %v", err)
+			}
+		}
+		acceptRotating(41)
+		r.began = time.Now().Add(-time.Hour)
+		wantGaps(t, pollsFor(r, l, 25*time.Second), append(slices.Clone(burstGaps), 12*time.Second)...)
+
+		acceptRotating(42)
+		r.connected()
 		r.began = time.Now().Add(-time.Hour)
 		wantGaps(t, pollsFor(r, l, 25*time.Second), 12*time.Second, 12*time.Second)
 	})

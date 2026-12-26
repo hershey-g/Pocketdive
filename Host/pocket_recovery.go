@@ -24,8 +24,8 @@ type pocketRecovery struct {
 	// Back-off survives failed attempts in one helper. See nextPause.
 	began    time.Time
 	errPause time.Duration
-	// An accepted trusted wake arms one short fast-poll burst for the next
-	// wait, to catch the phone's followup if the attempt fails.
+	// An accepted authenticated wake, trusted or rotating, arms one short
+	// fast-poll burst for the next wait, to catch the phone's followup if the attempt fails.
 	burst      bool
 	burstUntil time.Time
 }
@@ -136,11 +136,11 @@ func (r *pocketRecovery) request(mailbox *pocketRoom, reply pocketReply) (*pocke
 		return nil, nil
 	}
 	r.last = value
+	r.burst = true
 	trace("wake accepted trusted=%t", trust)
 	if trust {
 		// The trust mailbox never replaces the rotating one.
 		r.seen = digest
-		r.burst = true
 		if r.onSeen != nil {
 			r.onSeen(digest)
 		}
