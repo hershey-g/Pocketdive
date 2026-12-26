@@ -22,7 +22,38 @@ import Foundation
     microphonePermission()
     visibleCrop()
     lensSize()
+    aimingAids()
     print("Private viewer protocol and crop checks passed")
+  }
+
+  private static func aimingAids() {
+    let image = CGRect(x: 0, y: 0, width: 400, height: 200)
+    func spot(_ x: CGFloat, _ y: CGFloat, touches: Int = 1, controlled: Bool = false) -> CGPoint? {
+      AimRing.spot(CGPoint(x: x, y: y), image: image, touches: touches, controlled: controlled)
+    }
+    // Placed exactly under the finger, including at the image edges.
+    precondition(spot(123.5, 45) == CGPoint(x: 123.5, y: 45))
+    precondition(spot(0, 0) == .zero)
+    precondition(spot(400, 200) == CGPoint(x: 400, y: 200))
+    // Hidden in the letterbox, for two fingers, with no finger, under control and with no image.
+    precondition(spot(10, -1) == nil)
+    precondition(spot(401, 10) == nil)
+    precondition(spot(10, 10, touches: 2) == nil)
+    precondition(spot(10, 10, touches: 0) == nil)
+    precondition(spot(10, 10, controlled: true) == nil)
+    precondition(AimRing.spot(.zero, image: .zero, touches: 1, controlled: false) == nil)
+    // Visible around a fingertip and long enough to see after a tap.
+    precondition(AimRing.diameter >= 80)
+    precondition(AimRing.linger >= 0.3 && AimRing.fade > 0)
+
+    let tip = CGPoint(x: 220, y: 115)
+    let frame = PointerArrow.frame(tip: tip)
+    precondition(frame.origin == tip && frame.size == PointerArrow.size)
+    precondition(PointerArrow.points.first == .zero)
+    precondition(PointerArrow.points.allSatisfy {
+      $0.x >= 0 && $0.y >= 0 && $0.x <= PointerArrow.size.width && $0.y <= PointerArrow.size.height
+    })
+    precondition(PointerArrow.size.height >= 32 && PointerArrow.outline >= 2)
   }
 
   private static func trackpad() {

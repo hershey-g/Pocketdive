@@ -2,6 +2,7 @@
 import AVFoundation
 import SwiftUI
 import UIKit
+import UIKit.UIGestureRecognizerSubclass
 import VisionKit
 
 let ocean = Color(red: 0.32, green: 0.68, blue: 1)
@@ -872,6 +873,30 @@ enum TouchAction {
   }
 }
 
+// Aiming aids are drawn on this phone only. Neither one sends input.
+enum AimRing {
+  /// Wide enough to show around a fingertip.
+  static let diameter: CGFloat = 88
+  static let linger = 0.6
+  static let fade = 0.35
+
+  /// The ring's spot in image coordinates, or nil when it must stay hidden.
+  static func spot(_ point: CGPoint, image: CGRect, touches: Int, controlled: Bool) -> CGPoint? {
+    guard !controlled, touches == 1, TouchPoint(point, within: image) != nil else { return nil }
+    return point
+  }
+}
+
+enum PointerArrow {
+  static let size = CGSize(width: 24, height: 36)
+  static let outline: CGFloat = 3
+  /// The tip is at the origin, so it lands on the aimed point.
+  static let points = [(0, 0), (0, 30), (7, 24), (13, 36), (19, 33), (13, 22), (24, 22)]
+    .map { CGPoint(x: $0.0, y: $0.1) }
+
+  static func frame(tip: CGPoint) -> CGRect { CGRect(origin: tip, size: size) }
+}
+
 // Local navigation is the default. Touch input requires explicit control in this live session.
 @MainActor
 private final class Trackpad {
@@ -977,6 +1002,98 @@ private struct DesktopSurface: UIViewRepresentable {
     }
   }
 }
+/// Watches fingers without ever recognizing, so pan, pinch and double tap behave as before.
+private final class TouchWatcher: UIGestureRecognizer {
+  /// The finger and the most that have been down. After a second finger that stays above one.
+  var onTouch: ((UITouch?, Int) -> Void)?
+  var onLift: (() -> Void)?
+  private var down = Set<UITouch>()
+  private var most = 0
+
+  init() {
+    super.init(target: nil, action: nil)
+    cancelsTouchesInView = false
+    delaysTouchesBegan = false
+    delaysTouchesEnded = false
+  }
+  override func canPrevent(_ other: UIGestureRecognizer) -> Bool { false }
+  override func canBePrevented(by other: UIGestureRecognizer) -> Bool { false }
+  override func touchesBegan(_ touches: Set<UITouch>, with event: UIEvent) {
+    down.formUnion(touches)
+    most = max(most, down.count)
+    report()
+  }
+  override func touchesMoved(_ touches: Set<UITouch>, with event: UIEvent) { report() }
+  override func touchesEnded(_ touches: Set<UITouch>, with event: UIEvent) { lift(touches) }
+  override func touchesCancelled(_ touches: Set<UITouch>, with event: UIEvent) { lift(touches) }
+  override func reset() {
+    down = []
+    most = 0
+  }
+  private func report() { onTouch?(most == 1 ? down.first : nil, most) }
+  private func lift(_ touches: Set<UITouch>) {
+    down.subtract(touches)
+    guard down.isEmpty else { return }
+    onLift?()
+    state = .failed
+  }
+}
+
+/// A yellow ring edged in black, readable on light and dark screens.
+private final class AimRingView: UIView {
+  init() {
+    super.init(frame: CGRect(x: 0, y: 0, width: AimRing.diameter, height: AimRing.diameter))
+    isUserInteractionEnabled = false
+    alpha = 0
+    for (color, width) in [(UIColor.black, CGFloat(8)), (UIColor.systemYellow, CGFloat(4))] {
+      let stroke = CAShapeLayer()
+      stroke.path = UIBezierPath(ovalIn: bounds.insetBy(dx: 4, dy: 4)).cgPath
+      stroke.fillColor = nil
+      stroke.strokeColor = color.cgColor
+      stroke.lineWidth = width
+      layer.addSublayer(stroke)
+    }
+  }
+  required init?(coder: NSCoder) { fatalError() }
+
+  func show() {
+    layer.removeAllAnimations()
+    alpha = 1
+  }
+  func hide() {
+    layer.removeAllAnimations()
+    alpha = 0
+  }
+  func fadeAway() {
+    guard alpha > 0 else { return }
+    UIView.animate(withDuration: AimRing.fade, delay: AimRing.linger,
+      options: [.beginFromCurrentState, .allowUserInteraction]) { self.alpha = 0 }
+  }
+}
+
+private final class PointerArrowView: UIView {
+  init() {
+    super.init(frame: PointerArrow.frame(tip: .zero))
+    isUserInteractionEnabled = false
+    let path = UIBezierPath()
+    path.move(to: PointerArrow.points[0])
+    PointerArrow.points.dropFirst().forEach { path.addLine(to: $0) }
+    path.close()
+    // The white fill goes over the stroke, leaving a black edge outside it.
+    let edge = CAShapeLayer()
+    edge.path = path.cgPath
+    edge.strokeColor = UIColor.black.cgColor
+    edge.lineWidth = PointerArrow.outline * 2
+    edge.lineJoin = .round
+    let fill = CAShapeLayer()
+    fill.path = path.cgPath
+    fill.fillColor = UIColor.white.cgColor
+    layer.addSublayer(edge)
+    layer.addSublayer(fill)
+  }
+  required init?(coder: NSCoder) { fatalError() }
+}
+
 final class DesktopScroll: UIScrollView, UIScrollViewDelegate {
   let picture = UIImageView()
   var source = CGSize.zero
@@ -990,8 +1107,12 @@ final class DesktopScroll: UIScrollView, UIScrollViewDelegate {
   private var restoringFraming = false
   private var controlled = false
   private var cursor: CGPoint?
-  private let arrow = UIImageView(image: UIImage(systemName: "cursorarrow",
-    withConfiguration: UIImage.SymbolConfiguration(pointSize: 24, weight: .bold)))
+  private let arrow = PointerArrowView()
+  private let ring = AimRingView()
+  private let watcher = TouchWatcher()
+  private var aimTouch: UITouch?
+  /// Where the ring is, in image coordinates, so it follows the picture while it lingers.
+  private var aimSpot: CGPoint?
   private lazy var zoomTap = UITapGestureRecognizer(target: self, action: #selector(fitOrFill(_:)))
   private lazy var move = UIPanGestureRecognizer(target: self, action: #selector(moveCursor(_:)))
   private let gestures = CursorGestures()
@@ -1021,14 +1142,15 @@ final class DesktopScroll: UIScrollView, UIScrollViewDelegate {
     move.delegate = gestures
     move.isEnabled = false
     addGestureRecognizer(move)
-    arrow.tintColor = .white
-    arrow.layer.shadowColor = UIColor.black.cgColor
-    arrow.layer.shadowOpacity = 1
-    arrow.layer.shadowRadius = 2
-    arrow.layer.shadowOffset = .zero
     arrow.isHidden = true
-    arrow.isUserInteractionEnabled = false
     addSubview(arrow)
+    addSubview(ring)
+    watcher.onTouch = { [weak self] touch, count in self?.aim(touch, count: count) }
+    watcher.onLift = { [weak self] in
+      self?.aimTouch = nil
+      self?.ring.fadeAway()
+    }
+    addGestureRecognizer(watcher)
   }
   required init?(coder: NSCoder) { fatalError() }
 
@@ -1038,7 +1160,29 @@ final class DesktopScroll: UIScrollView, UIScrollViewDelegate {
     cursor = nil
     panGestureRecognizer.minimumNumberOfTouches = enabled ? 2 : 1
     move.isEnabled = enabled
+    clearAim()
     updateCursor()
+  }
+
+  private func aim(_ touch: UITouch?, count: Int) {
+    aimTouch = touch
+    if count == 1 { followAim() } else { clearAim() }
+  }
+
+  /// Runs again after a scroll or zoom, which move the content under a still finger.
+  private func followAim() {
+    if let touch = aimTouch {
+      aimSpot = picture.image == nil ? nil : AimRing.spot(
+        touch.location(in: picture), image: picture.bounds, touches: 1, controlled: controlled)
+      if aimSpot == nil { ring.hide() } else { ring.show() }
+    }
+    if let aimSpot { ring.center = picture.convert(aimSpot, to: self) }
+  }
+
+  private func clearAim() {
+    aimTouch = nil
+    aimSpot = nil
+    ring.hide()
   }
 
   var target: TouchPoint? {
@@ -1065,8 +1209,7 @@ final class DesktopScroll: UIScrollView, UIScrollViewDelegate {
       return
     }
     cursor = next
-    let tip = picture.convert(next, to: self)
-    arrow.frame.origin = CGPoint(x: tip.x - 1, y: tip.y - 1)
+    arrow.frame = PointerArrow.frame(tip: picture.convert(next, to: self))
     arrow.isHidden = false
   }
 
@@ -1081,7 +1224,7 @@ final class DesktopScroll: UIScrollView, UIScrollViewDelegate {
     }
   }
   /// The next frame starts at the fit view, even when it has the same aspect ratio.
-  func refit() { source = .zero; cursor = nil }
+  func refit() { source = .zero; cursor = nil; clearAim() }
   override func layoutSubviews() {
     super.layoutSubviews()
     guard source.width > 0, source.height > 0, bounds.width > 0, bounds.height > 0,
@@ -1089,6 +1232,7 @@ final class DesktopScroll: UIScrollView, UIScrollViewDelegate {
     else { return }
     let previous = framingKey.flatMap { framing?.positions[$0] }
     let oldBounds = picture.bounds
+    clearAim()
     restoringFraming = true
     viewport = bounds.size
     setZoomScale(1, animated: false)
@@ -1116,11 +1260,13 @@ final class DesktopScroll: UIScrollView, UIScrollViewDelegate {
   func scrollViewDidZoom(_ scrollView: UIScrollView) {
     centerImage()
     updateCursor()
+    followAim()
     rememberFraming()
     if !restoringFraming { reportDetail() }
   }
   func scrollViewDidScroll(_ scrollView: UIScrollView) {
     updateCursor()
+    followAim()
     rememberFraming()
   }
 
