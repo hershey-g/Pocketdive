@@ -48,6 +48,9 @@ type pocketRoom struct {
 	// The six digits minted for this fresh pairing. Shown only on the Mac
 	// (pipe event `code`), never in the link, the QR, the Worker or a trace.
 	code string
+	// Both sides agreed, on a saved reconnect, to give up early on ICE that
+	// never leaves new or checking. Set by negotiate. Never set for a QR.
+	fastRetry bool
 	// This attempt resumes a saved pairing (no QR). Set by negotiate, it
 	// shortens the first few empty reads.
 	resume bool
@@ -73,6 +76,8 @@ type pocketAnswer struct {
 	Native  bool `json:"native"`
 	Repeats bool `json:"repeats"`
 	Entry   bool `json:"entry"`
+	// Honoured only on a saved reconnect, where the offer advertised it.
+	FastRetry bool `json:"fastRetry"`
 	// Display name of the phone (UIDevice name). Untrusted text: cleaned on receipt, never traced.
 	Device string `json:"device"`
 }
@@ -196,10 +201,13 @@ func (r *pocketRoom) seal(slot string, value any) (string, error) {
 	data := r.box.Seal(iv, iv, raw, []byte(slot))
 	return base64.StdEncoding.EncodeToString(data), nil
 }
-func (r *pocketRoom) offer(ctx context.Context, nonce string, desc *webrtc.SessionDescription, ice []webrtc.ICEServer) error {
+func (r *pocketRoom) offer(ctx context.Context, nonce string, desc *webrtc.SessionDescription, ice []webrtc.ICEServer, resume bool) error {
 	value := map[string]any{"nonce": nonce, "offer": desc}
 	if len(ice) > 0 {
 		value["iceServers"] = ice
+	}
+	if resume {
+		value["fastRetry"] = true
 	}
 	ciphertext, err := r.seal("offer", value)
 	if err != nil {
@@ -510,7 +518,7 @@ func (r *pocketRoom) negotiate(ctx context.Context, qr string, bind func(*webrtc
 	if e = awaitGather(ctx, gathered, tally, gatherMaxWait); e != nil {
 		return nil, e
 	}
-	if e = r.offer(ctx, nonce, pc.LocalDescription(), extra); e != nil {
+	if e = r.offer(ctx, nonce, pc.LocalDescription(), extra, qr == ""); e != nil {
 		return nil, e
 	}
 	trace("pairing offer posted")
@@ -525,6 +533,7 @@ func (r *pocketRoom) negotiate(ctx context.Context, qr string, bind func(*webrtc
 	r.native = answer.Native
 	r.repeats = answer.Repeats
 	r.entry = answer.Entry
+	r.fastRetry = qr == "" && answer.FastRetry
 	r.device = cleanName(answer.Device)
 	success = true
 	return pc, nil

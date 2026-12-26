@@ -67,7 +67,7 @@ func TestRetryOffer(t *testing.T) {
 				}
 				return &http.Response{StatusCode: code, Body: io.NopCloser(strings.NewReader("{}"))}, nil
 			})
-			err := room.offer(context.Background(), "test", nil, nil)
+			err := room.offer(context.Background(), "test", nil, nil, false)
 			if status == 410 || status == 503 {
 				if err != nil || calls != 3 {
 					t.Fatalf("temporary %d did not recover", status)
