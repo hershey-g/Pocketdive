@@ -1036,8 +1036,10 @@ class MainActivity : ComponentActivity() {
                 }
             }
             microphone = mic
-            waitingForSkydive = true
-            root.postDelayed(finishSkydiveStartup, SKYDIVE_STARTUP_MS)
+            if (skydiveState != PairhopEvent.SKYDIVE_LISTENING) {
+                waitingForSkydive = true
+                root.postDelayed(finishSkydiveStartup, SKYDIVE_STARTUP_MS)
+            }
             updateMicStatus()
         } catch (_: Exception) {
             notice("Microphone unavailable. This device must support 24 kHz recording.")

@@ -35,8 +35,10 @@ internal const val SKYDIVE_STARTUP_MS = 20_000L
 
 // Sending audio is not the same as Skydive hearing it, so say which one is true.
 internal fun skydiveLabel(state: PairhopEvent?, sending: Boolean, starting: Boolean = false): String {
-    if (sending && starting && state == PairhopEvent.SKYDIVE_UNCONFIRMED) return "Starting Skydive…"
-    return when (state) {
+    val status = if (sending && starting && state == PairhopEvent.SKYDIVE_UNCONFIRMED) {
+        PairhopEvent.SKYDIVE_STARTING
+    } else state
+    return when (status) {
         PairhopEvent.SKYDIVE_IDLE -> if (sending) "Skydive not listening" else "Skydive idle"
         PairhopEvent.SKYDIVE_STARTING -> if (sending) "Starting Skydive… not listening yet" else "Starting Skydive…"
         PairhopEvent.SKYDIVE_LISTENING -> "Skydive listening"
