@@ -22,9 +22,14 @@ import AppKit
       if let url = NSWorkspace.shared.urlForApplication(withBundleIdentifier: id) { return url }
     }
     // Skydive can ship inside ChatGPT without being registered on its own yet.
-    guard app == .skydive, let chat = installed(.chatGPT) else { return nil }
-    let nested = chat.appendingPathComponent("Contents/Resources/Skydive.app")
-    return FileManager.default.fileExists(atPath: nested.path) ? nested : nil
+    guard app == .skydive else { return nil }
+    return nested(in: ids(.chatGPT).compactMap { NSWorkspace.shared.urlForApplication(withBundleIdentifier: $0) })
+  }
+  /// The first ChatGPT bundle that carries Skydive, whichever of the two apps that is.
+  static func nested(
+    in apps: [URL], exists: (String) -> Bool = { FileManager.default.fileExists(atPath: $0) }
+  ) -> URL? {
+    apps.map { $0.appendingPathComponent("Contents/Resources/Skydive.app") }.first { exists($0.path) }
   }
   static let live = SkydiveApps(
     url: { SkydiveApps.installed($0) },

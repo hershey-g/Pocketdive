@@ -954,7 +954,9 @@ func makeCode(_ invitation: String) -> NSImage? {
     guard micGlue, autoListen, automatic || !mic.holdsCable() else { return }
     listening.trace = { [weak self] in self?.trace($0) }
     // Only a connected iPhone or private viewer opens apps: never an idle listener or a browser.
-    listening.start(remote: true, open: connected && !browser && !recovering && !viewOnly)
+    // The view-only choice is the iPhone listener's: a private viewer's helper never runs with it.
+    let viewing = (pocket || trustedListening) && viewOnly
+    listening.start(remote: true, open: connected && !browser && !recovering && !viewing)
   }
   func route() {
     guard micGlue else { return }

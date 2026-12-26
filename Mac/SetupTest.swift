@@ -3538,9 +3538,19 @@ private func b64(_ text: String) -> String { Data(text.utf8).base64EncodedString
       m.stop()
       return true
     }
-    // A private viewer, the same as the iPhone.
+    // Nested Skydive is found in whichever ChatGPT app carries it.
+    run {
+      let apps = [URL(fileURLWithPath: "/a/Codex.app"), URL(fileURLWithPath: "/b/ChatGPT.app")]
+      let found = SkydiveApps.nested(in: apps, exists: { $0.hasPrefix("/b/") })
+      guard found?.path == "/b/ChatGPT.app/Contents/Resources/Skydive.app",
+        SkydiveApps.nested(in: apps, exists: { _ in false }) == nil
+      else { return bad("nested lookup") }
+      return true
+    }
+    // A private viewer, the same as the iPhone, even after an earlier view-only choice.
     run {
       let (m, _, sky, _, apps) = harness()
+      m.viewOnly = true
       sky.button = .start
       m.event("session 192.0.2.5")
       m.event("voice 1")
