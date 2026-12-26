@@ -1004,7 +1004,7 @@ private struct DesktopSurface: UIViewRepresentable {
 }
 /// Watches fingers without ever recognizing, so pan, pinch and double tap behave as before.
 private final class TouchWatcher: UIGestureRecognizer {
-  /// The finger and the most that have been down. After a second finger that stays above one.
+  /// A finger and the most that have been down at once, which stays high until all lift.
   var onTouch: ((UITouch?, Int) -> Void)?
   var onLift: (() -> Void)?
   private var down = Set<UITouch>()
@@ -1030,7 +1030,7 @@ private final class TouchWatcher: UIGestureRecognizer {
     down = []
     most = 0
   }
-  private func report() { onTouch?(most == 1 ? down.first : nil, most) }
+  private func report() { onTouch?(down.first, most) }
   private func lift(_ touches: Set<UITouch>) {
     down.subtract(touches)
     guard down.isEmpty else { return }
@@ -1067,7 +1067,7 @@ private final class AimRingView: UIView {
   func fadeAway() {
     guard alpha > 0 else { return }
     UIView.animate(withDuration: AimRing.fade, delay: AimRing.linger,
-      options: [.beginFromCurrentState, .allowUserInteraction]) { self.alpha = 0 }
+      options: .allowUserInteraction) { self.alpha = 0 }
   }
 }
 
@@ -1111,6 +1111,7 @@ final class DesktopScroll: UIScrollView, UIScrollViewDelegate {
   private let ring = AimRingView()
   private let watcher = TouchWatcher()
   private var aimTouch: UITouch?
+  private var aimTouches = 0
   /// Where the ring is, in image coordinates, so it follows the picture while it lingers.
   private var aimSpot: CGPoint?
   private lazy var zoomTap = UITapGestureRecognizer(target: self, action: #selector(fitOrFill(_:)))
@@ -1166,14 +1167,15 @@ final class DesktopScroll: UIScrollView, UIScrollViewDelegate {
 
   private func aim(_ touch: UITouch?, count: Int) {
     aimTouch = touch
-    if count == 1 { followAim() } else { clearAim() }
+    aimTouches = count
+    followAim()
   }
 
   /// Runs again after a scroll or zoom, which move the content under a still finger.
   private func followAim() {
     if let touch = aimTouch {
       aimSpot = picture.image == nil ? nil : AimRing.spot(
-        touch.location(in: picture), image: picture.bounds, touches: 1, controlled: controlled)
+        touch.location(in: picture), image: picture.bounds, touches: aimTouches, controlled: controlled)
       if aimSpot == nil { ring.hide() } else { ring.show() }
     }
     if let aimSpot { ring.center = picture.convert(aimSpot, to: self) }
