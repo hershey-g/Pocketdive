@@ -2,6 +2,8 @@
 
 Pairhop is a private R1 display viewer for Android 10 and newer. On Android XR it opens in a resizable 2D Home Space window. Resize or move the window with the system controls. On phones and tablets, rotate to landscape for a wider view. Use trusted Wi-Fi or a private VPN to reach the native host directly on TCP 49721. Never port-forward the host.
 
+Away from home? Install Tailscale on your Mac and Android device and sign in to the same account. Pair once on the same Wi-Fi. After the first session the app knows the Mac's Tailscale address too, and tries it when the Wi-Fi address doesn't answer, so it works over cellular. The Mac listens only on its Wi-Fi and Tailscale addresses, never on every interface.
+
 ## View and talk
 
 - **Both** fits the main and second displays side by side when the Mac has **Share a second display** enabled. Choose **Main** or **Second** for one display. Second is available when the 0.4 Mac host reports a second display. Both and Main are also available on legacy hosts. If a second display cannot be captured, Pairhop shows Main until you select Second again.

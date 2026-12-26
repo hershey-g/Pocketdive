@@ -27,7 +27,8 @@ internal class LiveConnection(
     private val onStatus: (String) -> Unit,
     private val onAudioError: () -> Unit,
     private val onPairhop: (PairhopEvent) -> Unit,
-    private val onEnd: (String) -> Unit
+    private val onEnd: (String) -> Unit,
+    private val onPeerUpdate: (Peer) -> Unit = {}
 ) {
     private val main = Handler(Looper.getMainLooper())
     private var active: Session? = null
@@ -39,6 +40,10 @@ internal class LiveConnection(
     private var retries = 0
     private var deadline: Runnable? = null
     private var deviceProof: Future<*>? = null
+    // Addresses to try in order (last working, invite, Tailscale) and the one in use.
+    private var current = peer
+    private var order = peer.addresses
+    private var addressIndex = 0
     var reconnecting = false
         private set
 
@@ -70,6 +75,13 @@ internal class LiveConnection(
 
             override fun onOpen(webSocket: WebSocket, response: Response) = update {
                 upgraded = true
+                val next = current.withPreferred(order[addressIndex])
+                if (next !== current) {
+                    current = next
+                    onPeerUpdate(next)
+                }
+                order = current.addresses
+                addressIndex = 0
                 sendFrame()
             }
 
@@ -112,6 +124,14 @@ internal class LiveConnection(
                         if (!pairhopEvent.isSkydiveStatus || pairhopReady) onPairhop(pairhopEvent)
                     }
                     text.startsWith("PH1:") -> proveDevice(text)
+                    text.startsWith("XR1:via:") -> Peer.parseRoutes(text)?.let { learned ->
+                        val next = current.withRoutes(learned)
+                        if (next.routes != current.routes) {
+                            current = next
+                            order = next.addresses
+                            onPeerUpdate(next)
+                        }
+                    }
                     text == "XR1:2" -> metadata = 2
                     text == "XR1:1" -> metadata = 1
                     text.startsWith("Audio") -> onAudioError()
@@ -125,6 +145,15 @@ internal class LiveConnection(
             }
 
             override fun onFailure(webSocket: WebSocket, t: Throwable, response: Response?) = update {
+                val next = nextAddress(addressIndex, order.size, upgraded, response != null)
+                if (next != null) {
+                    releaseSession()
+                    addressIndex = next
+                    onStatus("Trying another address…")
+                    start()
+                    return@update
+                }
+                addressIndex = 0
                 when {
                     response?.code == 401 || response?.code == 403 -> end("Invitation rejected. Pair this computer again.")
                     permanentTlsFailure(t, upgraded) -> end("Secure connection failed. Pair again if the certificate changed.")
@@ -139,7 +168,8 @@ internal class LiveConnection(
             }
         }
         try {
-            active = Session(connect(peer, listener))
+            val address = order[addressIndex.coerceIn(0, order.lastIndex)]
+            active = Session(connect(current, listener, address, if (order.size > 1) 4L else 8L))
             onSession(active)
             watchFrame(detail = false)
         } catch (_: Exception) {
@@ -155,6 +185,7 @@ internal class LiveConnection(
     }
 
     private fun handleLoss(message: String, interruptedDetail: Boolean = false) {
+        addressIndex = 0
         if (interruptedDetail) {
             allowDetail = false
             extendedRetryWindow = true
@@ -206,6 +237,12 @@ internal class LiveConnection(
         return BitmapFactory.decodeByteArray(data, 0, data.size)
     }
 }
+
+// After a failure before the session opened with no HTTP reply (unreachable,
+// timed out, or some other device answering at a Wi-Fi address away from home),
+// try the next address. An HTTP reply means the right host answered: stop there.
+internal fun nextAddress(index: Int, count: Int, upgraded: Boolean, httpReply: Boolean): Int? =
+    if (!upgraded && !httpReply && index + 1 < count) index + 1 else null
 
 internal fun reconnectDelay(attempt: Int, extendedWindow: Boolean): Long? {
     // A host can hold a lost detail session until its 20-second read deadline.

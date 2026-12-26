@@ -42,7 +42,7 @@ internal class Vault(context: Context) {
         val cipher = Cipher.getInstance("AES/GCM/NoPadding")
         cipher.init(Cipher.DECRYPT_MODE, key(create = false), GCMParameterSpec(128, bytes, 0, 12))
         val text = cipher.doFinal(bytes, 12, bytes.size - 12).decodeToString()
-        return if (text.isEmpty()) emptyList() else text.lines().map(Peer::parse)
+        return if (text.isEmpty()) emptyList() else text.lines().map(Peer::restore)
     }
 
     fun reset() {
@@ -54,7 +54,7 @@ internal class Vault(context: Context) {
     fun save(peers: List<Peer>) {
         val cipher = Cipher.getInstance("AES/GCM/NoPadding")
         cipher.init(Cipher.ENCRYPT_MODE, key(create = true))
-        val bytes = cipher.iv + cipher.doFinal(peers.joinToString("\n") { it.invitation }.encodeToByteArray())
+        val bytes = cipher.iv + cipher.doFinal(peers.joinToString("\n") { it.saved }.encodeToByteArray())
         val stream = file.startWrite()
         try {
             stream.write(bytes)

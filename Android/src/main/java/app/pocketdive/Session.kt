@@ -8,23 +8,27 @@ import java.net.Proxy
 import java.util.concurrent.TimeUnit
 import javax.net.ssl.SSLContext
 
-internal fun connect(peer: Peer, listener: WebSocketListener): WebSocket {
+internal fun connect(
+    peer: Peer, listener: WebSocketListener,
+    address: String = peer.ip, timeoutSeconds: Long = 8
+): WebSocket {
+    require(address in peer.addresses)
     val trust = HostTrust(peer)
     val context = SSLContext.getInstance("TLSv1.3")
     context.init(null, arrayOf(trust), null)
     val client = OkHttpClient.Builder()
         .sslSocketFactory(context.socketFactory, trust)
         .hostnameVerifier { name, session ->
-            name == peer.ip && trust.matches(session.peerCertificates.first().encoded)
+            name == address && trust.matches(session.peerCertificates.first().encoded)
         }
         .proxy(Proxy.NO_PROXY)
         .followRedirects(false)
         .followSslRedirects(false)
         .retryOnConnectionFailure(false)
-        .connectTimeout(8, TimeUnit.SECONDS)
+        .connectTimeout(timeoutSeconds, TimeUnit.SECONDS)
         .webSocketCloseTimeout(2, TimeUnit.SECONDS)
         .build()
-    val request = Request.Builder().url("wss://${peer.ip}:49721/session")
+    val request = Request.Builder().url("wss://$address:49721/session")
         .header("Authorization", "Bearer ${peer.bearer}").build()
     return client.newWebSocket(request, listener)
 }
@@ -37,7 +41,7 @@ internal data class FrameRequest(val screen: Screen, val detail: Boolean, val se
     fun json(device: String): String {
         val platform = if (device == "axrpuck") "aura" else "android"
         val mode = screen.request + if (detail) "-detail" else ""
-        return """{"op":"frame","text":"$mode","xr":"$platform","pairhop":1}"""
+        return """{"op":"frame","text":"$mode","xr":"$platform","pairhop":1,"routes":1}"""
     }
 }
 

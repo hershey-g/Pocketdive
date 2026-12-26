@@ -27,6 +27,7 @@ import (
 	"math/big"
 	"net"
 	"net/http"
+	"net/netip"
 	"os"
 	"runtime"
 	"strings"
@@ -49,11 +50,13 @@ type Event struct {
 	Text    string
 	XR      string `json:"xr,omitempty"`
 	Pairhop int    `json:"pairhop,omitempty"`
+	Routes  int    `json:"routes,omitempty"`
 }
 type Host struct {
 	token         string
 	demo          bool
 	secondDisplay bool
+	routes        []netip.Addr
 	busy          atomic.Bool
 }
 
@@ -173,7 +176,8 @@ func main() {
 			os.Exit(0)
 		}()
 	}
-	if *demo {
+	// The demo stays on loopback unless a test names an address with -ip.
+	if *demo && *address == "" {
 		*address = "127.0.0.1"
 	}
 	ip := net.ParseIP(*address)
@@ -192,17 +196,18 @@ func main() {
 	id := identity(*demo, *reset)
 	key, e := x509.ParseECPrivateKey(id.Key)
 	check(e)
-	addr := net.JoinHostPort(ip.String(), "49721")
-	ln, e := tls.Listen("tcp4", addr, &tls.Config{MinVersion: tls.VersionTLS13, Certificates: []tls.Certificate{{Certificate: [][]byte{id.Cert}, PrivateKey: key}}})
+	primary, _ := netip.AddrFromSlice(ip.To4())
+	conf := &tls.Config{MinVersion: tls.VersionTLS13, Certificates: []tls.Certificate{{Certificate: [][]byte{id.Cert}, PrivateKey: key}}}
+	lns, listening, e := listenAll(listenAddrs(primary, interfaceAddrs()), "49721", conf)
 	check(e)
+	addr := lns[0].Addr().String()
 	name, _ := os.Hostname()
 	name = strings.TrimSuffix(name, ".local")
 	if *demo {
 		name = "Test Mac"
 	}
 	if *pair || *demo || panel {
-		sum := sha256.Sum256(id.Cert)
-		invite := strings.Join([]string{"R1", ip.String(), runtime.GOOS, b64.EncodeToString([]byte(name)), b64.EncodeToString(sum[:]), id.Token}, ":")
+		invite := r1Invite(primary, runtime.GOOS, name, sha256.Sum256(id.Cert), id.Token)
 		if !*demo && !panel {
 			q, e := qr.New(invite, qr.Medium)
 			check(e)
@@ -219,8 +224,12 @@ func main() {
 		}
 	}
 	log.Println("Pairhop on", addr, "· Ctrl+C to stop")
-	srv := http.Server{Handler: &Host{token: id.Token, demo: *demo, secondDisplay: *secondDisplay}, ReadHeaderTimeout: 5 * time.Second, IdleTimeout: 10 * time.Second, MaxHeaderBytes: 8192}
-	check(srv.Serve(ln))
+	srv := http.Server{Handler: &Host{token: id.Token, demo: *demo, secondDisplay: *secondDisplay, routes: listening}, ReadHeaderTimeout: 5 * time.Second, IdleTimeout: 10 * time.Second, MaxHeaderBytes: 8192}
+	for _, l := range lns[1:] {
+		log.Println("Pairhop also on", l.Addr(), "(Tailscale)")
+		go func(l net.Listener) { log.Print(srv.Serve(l)) }(l)
+	}
+	check(srv.Serve(lns[0]))
 }
 
 type displayMode int
@@ -435,6 +444,7 @@ func (h *Host) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		}
 	}()
 	speaking := false
+	routesSent := false
 	xrClient := ""
 	var meter, detailUntil time.Time
 	for {
@@ -491,6 +501,13 @@ func (h *Host) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		case "frame":
 			if pairhopSupported() && v.Pairhop == 1 {
 				ph.hello()
+			}
+			if v.Routes == 1 && !routesSent && len(h.routes) > 1 {
+				routesSent = true
+				select {
+				case notices <- encodeRoutes(h.routes):
+				default:
+				}
 			}
 			metadata, updatedClient := xrFrameClient(xrClient, v.XR)
 			if updatedClient != xrClient {

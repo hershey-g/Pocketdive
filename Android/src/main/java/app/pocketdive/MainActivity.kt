@@ -297,6 +297,18 @@ class MainActivity : ComponentActivity() {
         }
     }
 
+    // Saves a computer's learned addresses without leaving the viewer.
+    private fun remember(updated: Peer) {
+        if (computers.none { it.pin == updated.pin }) return
+        val next = computers.map { if (it.pin == updated.pin) updated else it }
+        try {
+            vault.save(next)
+            computers = next
+        } catch (_: Exception) {
+            // Keep using the saved invite. The next session learns the addresses again.
+        }
+    }
+
     private fun pair(error: String? = null, cameraSettings: Boolean = false) {
         pairing = true
         stopScan()
@@ -949,6 +961,7 @@ class MainActivity : ComponentActivity() {
         render()
 
         val connection = LiveConnection(
+            onPeerUpdate = ::remember,
             peer = peer,
             inForeground = { mainHasFocus() || side.hasFocus },
             chooseFrame = { detailAllowed ->

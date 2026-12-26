@@ -102,9 +102,9 @@ class ProtocolTest {
 
     @Test fun workspaceFrameRequestsIdentifyDeviceAndDetail() {
         for ((screen, label) in listOf(Screen.BOTH to "pair", Screen.MAIN to "main", Screen.SECOND to "second")) {
-            assertEquals("""{"op":"frame","text":"$label","xr":"android","pairhop":1}""",
+            assertEquals("""{"op":"frame","text":"$label","xr":"android","pairhop":1,"routes":1}""",
                 FrameRequest(screen, detail = false).json("phone"))
-            assertEquals("""{"op":"frame","text":"$label-detail","xr":"aura","pairhop":1}""",
+            assertEquals("""{"op":"frame","text":"$label-detail","xr":"aura","pairhop":1,"routes":1}""",
                 FrameRequest(screen, detail = true).json("axrpuck"))
         }
     }
