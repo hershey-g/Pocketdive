@@ -27,7 +27,7 @@ import androidx.core.view.WindowInsetsCompat
 import java.lang.ref.WeakReference
 import java.util.UUID
 
-// Main-thread bridge. The main viewer owns the connection and control grant.
+// Main-thread bridge. The main viewer owns the connection.
 internal class SideWindow(private val owner: Activity, private val onClosed: (userRequested: Boolean) -> Unit) {
     private val handler = Handler(Looper.getMainLooper())
     private var launchId: String? = null
@@ -36,15 +36,9 @@ internal class SideWindow(private val owner: Activity, private val onClosed: (us
 
     val active: Boolean get() = launchId != null
     val hasFocus: Boolean get() = activity?.canReceiveInput == true
-    val hasFrame: Boolean get() = activity?.hasFrame == true
     var onStateChanged: () -> Unit = {}
-    var onControl: () -> Unit = {}
     var viewport = Desktop.Viewport()
     var onViewportChanged: () -> Unit = {}
-    private var buttonLabel = "Control"
-    private var controlAvailable = false
-    private var controlActive = false
-    private var pointer: ((DesktopPointer) -> Unit)? = null
 
     fun open(): Boolean {
         if (active) return true
@@ -73,26 +67,11 @@ internal class SideWindow(private val owner: Activity, private val onClosed: (us
     }
 
     fun show(bitmap: Bitmap) {
-        val window = activity ?: return
-        val first = !window.hasFrame
-        window.show(bitmap)
-        if (first) onStateChanged()
+        activity?.show(bitmap)
     }
 
     fun clearFrame() {
         activity?.clearFrame()
-    }
-
-    fun updateControl(label: String, enabled: Boolean, active: Boolean, sender: ((DesktopPointer) -> Unit)?) {
-        buttonLabel = label
-        controlAvailable = enabled
-        controlActive = active
-        pointer = sender
-        updateWindowControl()
-    }
-
-    internal fun updateWindowControl() {
-        activity?.updateControl(buttonLabel, controlAvailable, controlActive, pointer)
     }
 
     fun close(userRequested: Boolean = false) {
@@ -148,10 +127,8 @@ class SideWindowActivity : Activity() {
     private var controller: SideWindow? = null
     private var desktop: Desktop? = null
     private var placeholder: TextView? = null
-    private var control: Button? = null
     private var resumed = false
     private var topResumed = false
-    internal val hasFrame get() = desktop?.visibility == View.VISIBLE
     internal val canReceiveInput get() = resumed && topResumed && hasWindowFocus() &&
         window.decorView.windowVisibility == View.VISIBLE && !isFinishing
 
@@ -171,7 +148,6 @@ class SideWindowActivity : Activity() {
             return
         }
         render()
-        controller?.updateWindowControl()
     }
 
     private fun render() {
@@ -212,25 +188,12 @@ class SideWindowActivity : Activity() {
                 text = "Fit"
                 setOnClickListener { canvas.reset() }
             })
-            val controlButton = Button(context).apply {
-                isAllCaps = false
-                setOnClickListener { controller?.onControl?.invoke() }
-            }
-            control = controlButton
-            addView(controlButton)
             addView(Button(context).apply {
                 text = "Close window"
                 setOnClickListener { controller?.close(userRequested = true) }
             })
         }
         root.addView(controls, MATCH_PARENT, WRAP_CONTENT)
-        root.addView(TrackpadControls(this, canvas) { label, action ->
-            Button(this).apply {
-                text = label
-                isAllCaps = false
-                setOnClickListener { action() }
-            }
-        }, MATCH_PARENT, WRAP_CONTENT)
         setContentView(root)
     }
 
@@ -241,18 +204,8 @@ class SideWindowActivity : Activity() {
     }
 
     internal fun clearFrame() {
-        desktop?.onPointer = null
         desktop?.visibility = View.INVISIBLE
         placeholder?.visibility = View.VISIBLE
-    }
-
-    internal fun updateControl(label: String, enabled: Boolean, active: Boolean, sender: ((DesktopPointer) -> Unit)?) {
-        desktop?.onPointer = sender
-        control?.apply {
-            text = label
-            isEnabled = enabled
-            isSelected = active
-        }
     }
 
     override fun onResume() {
@@ -282,7 +235,6 @@ class SideWindowActivity : Activity() {
         controller = null
         desktop = null
         placeholder = null
-        control = null
         setContentView(FrameLayout(this))
         if (isFinishing) return
         if (isTaskRoot) finishAndRemoveTask() else finish()

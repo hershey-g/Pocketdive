@@ -100,6 +100,29 @@ class ProtocolTest {
             """{"op":"mute"}""", """{"op":"mic"}""", """{"op":"mute"}""", "close 1000"), sent)
     }
 
+    @Test fun viewerNeverRequestsControlOrSendsPointerInput() {
+        val sent = mutableListOf<String>()
+        val session = Session(object : WebSocket {
+            override fun request() = error("unused")
+            override fun queueSize() = 0L
+            override fun send(text: String) = sent.add(text)
+            override fun send(bytes: ByteString) = error("unused")
+            override fun close(code: Int, reason: String?) = true
+            override fun cancel() = error("unused")
+        })
+        for (action in listOf("request control", "tap 0 5000 5000", "drag 1 0 0 1 1", "scroll 0 1 1 3",
+            "key a", "", "REQUEST CONTROL", "request control ", "proof a b\ntap 0 1 1",
+            "proof a b\",\"text\":\"request control", "proof a")) {
+            assertFalse(action, session.pairhop(action))
+        }
+        assertTrue(sent.isEmpty())
+        val allowed = listOf("request second", "request virtual", "release control", "proof Ab_-1 Cd_-2")
+        for (action in allowed) assertTrue(action, session.pairhop(action))
+        assertEquals(allowed.map { """{"op":"pairhop","text":"$it"}""" }, sent)
+        session.close()
+        assertFalse(session.pairhop("request second"))
+    }
+
     @Test fun workspaceFrameRequestsIdentifyDeviceAndDetail() {
         for ((screen, label) in listOf(Screen.BOTH to "pair", Screen.MAIN to "main", Screen.SECOND to "second")) {
             assertEquals("""{"op":"frame","text":"$label","xr":"android","pairhop":1,"routes":1}""",

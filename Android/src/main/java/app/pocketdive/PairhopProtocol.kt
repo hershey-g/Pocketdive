@@ -1,8 +1,6 @@
 // SPDX-License-Identifier: GPL-3.0-only
 package app.pocketdive
 
-import kotlin.math.roundToInt
-
 internal enum class PairhopEvent {
     READY, CONTROL_ON, CONTROL_OFF, SECOND_ON, SECOND_OFF, VIRTUAL_ON, VIRTUAL_OFF,
     SKYDIVE_IDLE, SKYDIVE_STARTING, SKYDIVE_LISTENING, SKYDIVE_UNCONFIRMED;
@@ -40,28 +38,4 @@ internal fun skydiveLabel(state: PairhopEvent?, sending: Boolean): String = when
     PairhopEvent.SKYDIVE_LISTENING -> "Skydive listening"
     PairhopEvent.SKYDIVE_UNCONFIRMED -> "Check Skydive on Mac"
     else -> ""
-}
-
-// In split view the user can move focus between the two visible solo canvases.
-internal fun controlCovers(requested: Screen?, target: Screen, split: Boolean): Boolean =
-    requested != null && requested != Screen.BOTH && target != Screen.BOTH && (split || requested == target)
-
-internal fun DesktopPointer.command(screen: Screen): String? {
-    val display = when (screen) {
-        Screen.MAIN -> 0
-        Screen.SECOND -> 1
-        Screen.BOTH -> return null
-    }
-    fun PointerPoint.wire() = "${(x * 10_000).roundToInt()} ${(y * 10_000).roundToInt()}"
-    return when (this) {
-        is DesktopPointer.Click -> "tap $display ${point.wire()}"
-        is DesktopPointer.Drag -> "drag $display ${from.wire()} ${to.wire()}"
-        is DesktopPointer.Scroll -> {
-            if (!vertical.isFinite() || vertical == 0f) return null
-            val lines = vertical.coerceIn(-10f, 10f).roundToInt().let {
-                if (it == 0) (if (vertical > 0f) 1 else -1) else it
-            }
-            "scroll $display ${point.wire()} $lines"
-        }
-    }
 }

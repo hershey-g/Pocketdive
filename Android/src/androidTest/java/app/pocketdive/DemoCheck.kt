@@ -9,7 +9,6 @@ import android.content.Intent
 import android.content.res.Configuration
 import android.graphics.Bitmap
 import android.graphics.Rect
-import android.graphics.RectF
 import android.os.Bundle
 import android.os.PersistableBundle
 import android.os.SystemClock
@@ -196,7 +195,9 @@ class DemoCheck : Instrumentation() {
             val allBounds = mutableListOf<Rect>()
             check(find(root, "Open second window")?.isShown == true)
             check(find(root, "Glance") == null)
-            check(find(root, "Choose control display")?.isShown == true)
+            check(listOf("Control", "Stop control", "Choose control display", "Request Mac control",
+                "Trackpad", "Click", "Drag").none { find(root, it)?.text?.startsWith(it) == true ||
+                find(root, it)?.contentDescription == it }) { "A remote control affordance is present" }
             for ((tag, labels) in rows) {
                 val group = checkNotNull(root.findViewWithTag<View>(tag)) { "Missing $tag group" }
                 var previous: Rect? = null
@@ -229,45 +230,6 @@ class DemoCheck : Instrumentation() {
                 }
             }
             listing.screen("live")
-        }
-    }
-
-    private fun checkTrackpadWithExpandedControls(activity: Activity) {
-        onMain {
-            val root = activity.window.decorView
-            val desktop = checkNotNull(find(root) { it as? Desktop })
-            val displays = checkNotNull(root.findViewWithTag<View>("displays"))
-            var parent = displays.parent
-            while (parent != null && parent !is ScrollView) parent = parent.parent
-            val tools = checkNotNull(parent as? ScrollView)
-            check(tools.isShown && tools.height > 0)
-            val visible = Desktop::class.java.getDeclaredMethod("visibleDesktop").apply { isAccessible = true }
-            val frameRect = Desktop::class.java.getDeclaredMethod("frameRect", RectF::class.java)
-                .apply { isAccessible = true }
-            val trackpad = Desktop::class.java.getDeclaredField("trackpad").apply { isAccessible = true }
-                .get(desktop) as Trackpad
-            val original = desktop.viewport
-            val gestures = mutableListOf<DesktopPointer>()
-            try {
-                desktop.setCinema(true)
-                desktop.restoreViewport(original.copy(zoom = 3f))
-                desktop.onPointer = { gestures.add(it) }
-                desktop.trackpadMode = true
-                val crop = checkNotNull(visible.invoke(desktop) as? VisibleDesktop)
-                trackpad.move(crop, 0f, -100f)
-                desktop.trackpadClick()
-                val click = gestures.single() as DesktopPointer.Click
-                val frame = RectF()
-                check(frameRect.invoke(desktop, frame) == true)
-                val clickY = frame.top + frame.height() * click.point.y
-                check(clickY + 0.01f >= tools.bottom - desktop.top) {
-                    "Trackpad clicked under the expanded controls"
-                }
-            } finally {
-                desktop.onPointer = null
-                desktop.setCinema(false)
-                desktop.restoreViewport(original)
-            }
         }
     }
 
@@ -467,7 +429,6 @@ class DemoCheck : Instrumentation() {
             startSession(activity, pairedName, expectedMic = false)
             checkDisplays(activity)
             checkLiveLayout(activity, listing)
-            checkTrackpadWithExpandedControls(activity)
             checkDisplayReplacementControls(activity)
             checkResizeAndToolsInteraction(activity)
             waitFor(activity, "Unmute", true)

@@ -195,7 +195,7 @@ class MainActivity : ComponentActivity() {
                 addView(button("Reset saved computers") { confirmVaultReset() })
             } else if (computers.isEmpty()) {
                 addView(label("View your computer", 21, Color.WHITE))
-                addView(label("Connect over trusted Wi-Fi or a private VPN. Mac control requires approval. Your microphone starts muted."))
+                addView(label("Connect over trusted Wi-Fi or a private VPN. This app only views the Mac. Your microphone starts muted."))
             } else {
                 addView(label("YOUR COMPUTERS", 13, accent))
                 for (peer in computers) {
@@ -462,9 +462,6 @@ class MainActivity : ComponentActivity() {
         var displayedFrame = false
         var connected = false
         var pairhopReady = false
-        var requestedScreen: Screen? = null
-        var controlGranted = false
-        var releasingControl = false
         var requestingDisplay: String? = null
         var secondGeneration = 0
         var secondSource: SecondSource? = null
@@ -480,7 +477,6 @@ class MainActivity : ComponentActivity() {
         lateinit var qualityLabel: TextView
         lateinit var toolsButton: Button
         lateinit var cinema: Button
-        lateinit var remotelyControl: Button
         lateinit var displayHint: TextView
         lateinit var secondWindowButton: Button
         lateinit var secondDisplay: Button
@@ -527,20 +523,6 @@ class MainActivity : ComponentActivity() {
 
         side.onViewportChanged = { scheduleSave() }
 
-        fun mainCanPoint() = mainHasFocus() && displayedFrame && desktop.isShown && presented == frameScreen()
-        fun sideCanPoint() = side.active && side.hasFocus && side.hasFrame
-        fun canPointAt(target: Screen, sideWindow: Boolean) = connected && pairhopReady &&
-            requestingDisplay == null && if (sideWindow) target == Screen.SECOND && sideCanPoint()
-            else target != Screen.BOTH && target == frameScreen() && mainCanPoint()
-
-        fun forwardPointer(sideWindow: Boolean, gesture: DesktopPointer) {
-            val target = if (sideWindow) Screen.SECOND else frameScreen()
-            if (controlGranted && controlCovers(requestedScreen, target, side.active) &&
-                canPointAt(target, sideWindow)) session?.pointer(target, gesture)
-        }
-        val mainPointer: (DesktopPointer) -> Unit = { forwardPointer(false, it) }
-        val sidePointer: (DesktopPointer) -> Unit = { forwardPointer(true, it) }
-
         fun syncControls() {
             for ((option, control) in screenButtons) {
                 control.isSelected = option == frameScreen()
@@ -552,40 +534,9 @@ class MainActivity : ComponentActivity() {
             val toolsVisibility = if (toolsVisible) View.VISIBLE else View.GONE
             if (tools.visibility != toolsVisibility) {
                 tools.visibility = toolsVisibility
-                desktop.trackpadObstructionsChanged()
             }
             toolsButton.contentDescription = if (toolsVisible) "Hide controls" else "Show controls"
             qualityLabel.text = quality
-            val mainScreen = frameScreen()
-            desktop.onPointer = mainPointer.takeIf {
-                controlGranted && controlCovers(requestedScreen, mainScreen, side.active) &&
-                    canPointAt(mainScreen, sideWindow = false)
-            }
-            val localControlLabel = when {
-                controlGranted -> "Stop control"
-                requestedScreen != null -> "Cancel request"
-                frameScreen() == Screen.BOTH -> "Choose control display"
-                else -> "Control"
-            }
-            remotelyControl.text = localControlLabel
-            remotelyControl.isSelected = controlGranted
-            val controlAvailable = connected && requestingDisplay == null && !releasingControl
-            remotelyControl.isEnabled = controlAvailable
-            side.updateControl(
-                label = localControlLabel,
-                enabled = controlAvailable && (controlGranted || requestedScreen != null || side.hasFrame),
-                active = controlGranted,
-                sender = sidePointer.takeIf {
-                    controlGranted && controlCovers(requestedScreen, Screen.SECOND, side.active) &&
-                        canPointAt(Screen.SECOND, sideWindow = true)
-                }
-            )
-            remotelyControl.contentDescription = when {
-                controlGranted -> "Stop controlling the Mac"
-                requestedScreen != null -> "Cancel Mac control request"
-                frameScreen() == Screen.BOTH -> "Choose which Mac display to control"
-                else -> "Request Mac control"
-            }
             secondWindowButton.text = if (side.active) "Close second window" else "Open second window"
             secondWindowButton.isSelected = side.active
             secondWindowButton.isEnabled = connected || side.active
@@ -605,9 +556,9 @@ class MainActivity : ComponentActivity() {
                 else -> "Add virtual"
             }
             displayHint.text = when {
-                side.active -> "Main is here. Focus the Second window to control its display."
+                side.active -> "Main is here. The Second window shows your other display."
                 screen == Screen.BOTH && availability.count == 2 ->
-                    "Select Main or Second to control it. Use Open second window to give each display its own window."
+                    "Use Open second window to give each display its own window."
                 availability.count == 2 && virtualShared -> "Virtual display shared. Use physical to switch with Mac approval."
                 availability.count == 2 && pairhopReady -> "Use virtual to replace the shared second display with Mac approval."
                 availability.count == 2 -> ""
@@ -640,65 +591,26 @@ class MainActivity : ComponentActivity() {
             syncControls()
             refreshToolsTimeout()
         }
-        fun releaseControl(notifyHost: Boolean = true) {
-            val needsRelease = requestedScreen != null || controlGranted
-            requestedScreen = null
-            controlGranted = false
-            desktop.onPointer = null
-            if (needsRelease && notifyHost) releasingControl = session?.pairhop("release control") == true
-            if (!notifyHost) releasingControl = false
-            syncControls()
-        }
-
-        fun requestControl(target: Screen, sideWindow: Boolean) {
-            when {
-                if (sideWindow) !side.hasFocus else !mainHasFocus() -> return
-                controlGranted || requestedScreen != null -> releaseControl()
-                !pairhopReady -> notice("Update Pairhop on your Mac to use remote control.")
-                releasingControl -> return
-                canPointAt(target, sideWindow) && session?.pairhop("request control") == true -> {
-                    requestedScreen = target
-                    notice("Approve the control request on your Mac.")
-                    syncControls()
-                }
-                else -> notice("Wait for the ${target.label.lowercase()} display before requesting control.")
-            }
-        }
-
-        // A freeform focus change can report the old window losing focus before the new one gains it.
-        // Input is disabled immediately in the old window and the grant is revoked if neither gains focus.
-        val revokeWithoutFocus = Runnable {
-            if (!mainHasFocus() && !side.hasFocus) releaseControl()
-        }
         fun updateWindowFocus() {
-            root.removeCallbacks(revokeWithoutFocus)
-            // Unlike control, the mic never follows focus to the second window.
             if (mustMuteForFocus(microphone != null, mainHasFocus())) {
                 mutedForFocus = true
                 mute()
             }
             syncControls()
-            if (!mainHasFocus() && !side.hasFocus) {
-                if (side.active) root.postDelayed(revokeWithoutFocus, 350)
-                else revokeWithoutFocus.run()
-            }
         }
         side.onStateChanged = { updateWindowFocus() }
-        side.onControl = { requestControl(Screen.SECOND, sideWindow = true) }
 
         fun invalidateSecond() {
             ++secondGeneration
             side.clearFrame()
             if (presented == Screen.SECOND) {
                 displayedFrame = false
-                desktop.onPointer = null
                 desktop.visibility = View.INVISIBLE
             }
         }
 
         fun requestDisplay(kind: String) {
             if (!mainHasFocus() || !connected || !pairhopReady || requestingDisplay != null) return
-            releaseControl()
             if (session?.pairhop("request $kind") == true) {
                 requestingDisplay = kind
                 notice("Approve the display request on your Mac.")
@@ -708,7 +620,6 @@ class MainActivity : ComponentActivity() {
 
         fun choose(option: Screen) {
             if (side.active && option != Screen.MAIN) return
-            if (option != screen) releaseControl()
             screen = option
             if (screen == Screen.SECOND) availability.retrySecond()
             if (screen == Screen.BOTH && layout == Layout.CINEMA) layout = Layout.STANDARD
@@ -722,12 +633,11 @@ class MainActivity : ComponentActivity() {
                 scheduleSave()
             }
             splitFrames.reset()
-            releaseControl()
             setTools()
         }
         fun openSecondWindow(): Boolean {
             if (!side.open()) return false
-            releaseControl()
+            syncControls()
             splitFrames.reset()
             availability.retrySecond()
             if (presented != Screen.MAIN) desktop.visibility = View.INVISIBLE
@@ -880,24 +790,6 @@ class MainActivity : ComponentActivity() {
             toolsButton = compactButton("") { setTools(!toolsVisible) }.apply {
                 setActionIcon(R.drawable.ic_controls, "Controls")
             }
-            remotelyControl = compactButton("Control") {
-                val target = frameScreen()
-                if (target == Screen.BOTH) {
-                    setTools()
-                    val options = if (availability.secondUsable) listOf(Screen.MAIN, Screen.SECOND)
-                        else listOf(Screen.MAIN)
-                    AlertDialog.Builder(this)
-                        .setTitle("Choose a display to control")
-                        .setItems(options.map { it.label }.toTypedArray()) { _, i ->
-                            choose(options[i])
-                            notice("${options[i].label} selected. Tap Control to ask your Mac.")
-                        }
-                        .setNegativeButton("Cancel", null)
-                        .show()
-                } else {
-                    requestControl(target, sideWindow = false)
-                }
-            }
             val status = panel().apply {
                 setPadding(dp(12), 0, dp(12), dp(4))
                 setBackgroundColor(ColorUtils.setAlphaComponent(ink, 246))
@@ -906,26 +798,11 @@ class MainActivity : ComponentActivity() {
                         addView(micStatus.apply { setPadding(0, dp(5), 0, dp(6)) })
                         addView(skydiveStatus)
                     })
-                    addView(remotelyControl)
                 }, -1, -2)
                 val disconnectButton = compactButton("") { disconnect() }.apply {
                     setActionIcon(R.drawable.ic_disconnect, "Disconnect")
                 }
-                addView(TrackpadControls(context, desktop, ::compactButton), -1, -2)
                 addView(controlRow("session-actions", listOf(toolsButton, talk, disconnectButton), dp(48)))
-            }
-            val topOverlay = tools
-            desktop.trackpadVerticalInsets = {
-                val top = if (topOverlay.visibility == View.VISIBLE) {
-                    (topOverlay.bottom - desktop.top).coerceAtLeast(0)
-                } else 0
-                val bottom = (desktop.bottom - status.top).coerceAtLeast(0)
-                top to bottom
-            }
-            for (overlay in listOf(topOverlay, status)) {
-                overlay.addOnLayoutChangeListener { _, _, top, _, bottom, _, oldTop, _, oldBottom ->
-                    if (top != oldTop || bottom != oldBottom) desktop.trackpadObstructionsChanged()
-                }
             }
             (desktop.parent as? ViewGroup)?.removeView(desktop)
             show(FrameLayout(this).apply {
@@ -950,15 +827,12 @@ class MainActivity : ComponentActivity() {
         clearViewer = {
             sideClosed = {}
             side.onStateChanged = {}
-            side.onControl = {}
             side.close()
-            root.removeCallbacks(revokeWithoutFocus)
             root.removeCallbacks(saveLater)
             root.removeCallbacks(hideTools)
             saveView()
         }
         redrawLiveViewer = {
-            releaseControl()
             render()
         }
         updateViewerFocus = { updateWindowFocus() }
@@ -991,7 +865,7 @@ class MainActivity : ComponentActivity() {
                     desktop.visibility = View.INVISIBLE
                     requestingDisplay = null
                     secondSource = null
-                    releaseControl(notifyHost = false)
+                    syncControls()
                     side.clearFrame()
                     splitFrames.reset()
                     restoreAttempted = side.active
@@ -1023,7 +897,6 @@ class MainActivity : ComponentActivity() {
                     }
                 }
                 val target = frameScreen()
-                if (requestedScreen != null && !side.active && requestedScreen != target) releaseControl()
                 val changedCanvas = actual == target && (!displayedFrame || presented != target)
                 if (actual == target && !(side.active && request.screen == Screen.SECOND)) {
                     if (!displayedFrame || presented != target) {
@@ -1079,25 +952,9 @@ class MainActivity : ComponentActivity() {
                     PairhopEvent.READY -> pairhopReady = true
                     PairhopEvent.SKYDIVE_IDLE, PairhopEvent.SKYDIVE_STARTING,
                     PairhopEvent.SKYDIVE_LISTENING, PairhopEvent.SKYDIVE_UNCONFIRMED -> skydiveState = event
-                    PairhopEvent.CONTROL_ON -> {
-                        val target = requestedScreen
-                        val focusedDisplay = when {
-                            side.active && side.hasFocus -> Screen.SECOND
-                            mainHasFocus() -> frameScreen()
-                            else -> null
-                        }
-                        if (!releasingControl && focusedDisplay != null &&
-                            controlCovers(target, focusedDisplay, side.active) &&
-                            canPointAt(focusedDisplay, sideWindow = side.active && side.hasFocus)) {
-                            controlGranted = true
-                        } else if (!releasingControl) {
-                            releasingControl = session?.pairhop("release control") == true
-                        }
-                    }
-                    PairhopEvent.CONTROL_OFF -> {
-                        if (requestedScreen != null && !controlGranted) notice("Mac control wasn’t granted.")
-                        releaseControl(notifyHost = false)
-                    }
+                    // This viewer never asks for control. Give back anything the Mac reports as on.
+                    PairhopEvent.CONTROL_ON -> session?.pairhop("release control")
+                    PairhopEvent.CONTROL_OFF -> Unit
                     PairhopEvent.SECOND_ON, PairhopEvent.SECOND_OFF, PairhopEvent.VIRTUAL_ON, PairhopEvent.VIRTUAL_OFF -> {
                         val source = if (event == PairhopEvent.SECOND_ON || event == PairhopEvent.SECOND_OFF) {
                             SecondSource.PHYSICAL

@@ -82,45 +82,6 @@ internal class Listing(private val activity: Activity) {
         } finally {
             desktop.onSwitchScreen = callback
         }
-        checkRemoteClicks(desktop)
-    }
-
-    private fun checkRemoteClicks(desktop: Desktop) {
-        val events = mutableListOf<DesktopPointer>()
-        desktop.onPointer = { events.add(it) }
-        val props = MotionEvent.PointerProperties().apply { id = 0; toolType = MotionEvent.TOOL_TYPE_MOUSE }
-        val coords = MotionEvent.PointerCoords().apply {
-            x = desktop.width / 2f
-            y = desktop.height / 2f
-        }
-        fun click(button: Int) {
-            val start = SystemClock.uptimeMillis()
-            fun dispatch(action: Int, buttonState: Int) {
-                val event = MotionEvent.obtain(start, SystemClock.uptimeMillis(), action,
-                    1, arrayOf(props), arrayOf(coords), 0, buttonState,
-                    1f, 1f, 0, 0, InputDevice.SOURCE_MOUSE, 0)
-                try {
-                    check(desktop.dispatchTouchEvent(event))
-                } finally {
-                    event.recycle()
-                }
-            }
-            dispatch(MotionEvent.ACTION_DOWN, button)
-            dispatch(MotionEvent.ACTION_UP, 0)
-        }
-        try {
-            click(MotionEvent.BUTTON_SECONDARY)
-            click(MotionEvent.BUTTON_TERTIARY)
-            click(MotionEvent.BUTTON_BACK)
-            click(MotionEvent.BUTTON_PRIMARY or MotionEvent.BUTTON_TERTIARY)
-            check(events.isEmpty()) { "Non-primary buttons triggered Mac clicks" }
-            click(MotionEvent.BUTTON_PRIMARY)
-            click(0)
-            val expected = DesktopPointer.Click(PointerPoint(.5f, .5f))
-            check(events == listOf(expected, expected)) { "Primary or touch-style click did not reach the Mac sender" }
-        } finally {
-            desktop.onPointer = null
-        }
     }
 
     private fun testDesktop(): Bitmap =

@@ -45,6 +45,9 @@ internal data class FrameRequest(val screen: Screen, val detail: Boolean, val se
     }
 }
 
+private val viewerActions = setOf("request second", "request virtual", "release control")
+private val deviceProofAction = Regex("proof [A-Za-z0-9_-]+ [A-Za-z0-9_-]+")
+
 // Serialize mic, PCM and mute so a late read can't leak into a subsequent turn.
 internal class Session(private val socket: WebSocket) {
     private var turn: Any? = null
@@ -56,15 +59,10 @@ internal class Session(private val socket: WebSocket) {
 
     @Synchronized fun frame(request: FrameRequest) = !closed && socket.send(request.json(Build.DEVICE))
 
+    // View-only viewer: control requests and pointer commands never leave this boundary.
     @Synchronized fun pairhop(action: String) =
-        !closed && socket.send("""{"op":"pairhop","text":"$action"}""")
-
-    @Synchronized fun pointer(screen: Screen, gesture: DesktopPointer): Boolean {
-        if (closed) return false
-        val action = gesture.command(screen) ?: return true
-        if (socket.queueSize() > 3_840) return true
-        return pairhop(action)
-    }
+        !closed && (action in viewerActions || deviceProofAction.matches(action)) &&
+            socket.send("""{"op":"pairhop","text":"$action"}""")
 
     @Synchronized fun start(token: Any): Boolean {
         if (closed || turn != null || !socket.send("""{"op":"mic"}""")) return false

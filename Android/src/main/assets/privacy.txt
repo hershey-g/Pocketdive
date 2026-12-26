@@ -9,7 +9,7 @@ The camera reads a QR code only after you choose Scan QR code. Camera images are
 After you approve a computer, this device stores its name, address, platform, certificate fingerprint and access credential in encrypted, app-private storage excluded from backup. The app checks the pinned certificate before sending the access credential to that computer. Both devices can see the network address of the other.
 
 Viewing and voice
-Your computer sends live images of its main display or a combined image of the main and second displays to this device. After Unmute, this device sends microphone audio to your computer over the encrypted connection. Other apps on the computer may record audio or act on speech. In view mode, touch gestures stay on the device. If you request and approve remote control, completed pointer actions are sent over the session to your computer. Pairhop does not save recordings or desktop images.
+Your computer sends live images of its main display or a combined image of the main and second displays to this device. After Unmute, this device sends microphone audio to your computer over the encrypted connection. Other apps on the computer may record audio or act on speech. Touch gestures stay on the device. This version does not send pointer or keyboard input to your computer. Pairhop does not save recordings or desktop images.
 
 Controls and retention
 Mute stops sharing voice. Leaving the app ends the connection. Saved computers stay on the device until you forget them or remove the app. Use the menu next to a computer to forget it. To revoke other copies, stop sharing and reset the credential on the host.
