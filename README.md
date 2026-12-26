@@ -15,9 +15,9 @@ Pairhop is a fork of [Pocketdive](https://github.com/Samraaj/Pocketdive) by [Sam
 Pairhop is an app on both ends. You install it on your iPhone and on your Mac.
 
 - **iPhone:** the TestFlight beta invite is coming soon. Needs iOS 18 or later.
-- **Mac:** build it from source for now (below). A signed, one-click download is on the way.
+- **Mac:** [download Pairhop 0.8.1](https://github.com/hershey-g/pairhop/releases/download/v0.8.1-beta/Pairhop-0.8.1-Mac.zip), signed and notarized. Apple silicon, macOS 14 or later. Or build it from source (below).
 - **Windows:** coming soon.
-- **Android and XREAL Aura:** the Pairhop XR beta is coming soon. Android 10 or later, on the same Wi-Fi as your Mac.
+- **Android and XREAL Aura:** [download the Pairhop XR beta APK](https://github.com/hershey-g/pairhop/releases/download/v0.8.1-beta/Pairhop-XR-0.8.1-beta.apk). Android 10 or later, or XREAL Aura on Android XR.
 - **Coming soon:** Meta glasses.
 
 ## What you need
@@ -28,7 +28,7 @@ Pairhop is an app on both ends. You install it on your iPhone and on your Mac.
 
 No Skydive? You can still see your screens and share your camera. Only voice needs it.
 
-Away from home? Install [Tailscale](https://tailscale.com/download) on your Mac and iPhone, sign in to the same account, and Pairhop works over cellular. Pairhop XR on Android still needs the same Wi-Fi as your Mac for now.
+Away from home? Install [Tailscale](https://tailscale.com/download) on your Mac and your phone, sign in to the same account, and Pairhop works over cellular. Pairhop XR needs to pair once on the same Wi-Fi first.
 
 ## How it works
 
