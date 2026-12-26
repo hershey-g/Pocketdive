@@ -12,6 +12,16 @@ import javax.net.ssl.SSLHandshakeException
 import javax.net.ssl.SSLPeerUnverifiedException
 
 class LiveConnectionPolicyTest {
+    @Test fun delayOnlyTheUnconfirmedStartupWarning() {
+        assertEquals(20_000L, SKYDIVE_STARTUP_MS)
+        val warning = PairhopEvent.SKYDIVE_UNCONFIRMED
+        assertEquals("Starting Skydive…", skydiveLabel(warning, sending = true, starting = true))
+        assertEquals("Check Skydive on Mac", skydiveLabel(warning, sending = true, starting = false))
+        assertEquals("Check Skydive on Mac", skydiveLabel(warning, sending = false, starting = true))
+        assertEquals("Skydive listening", skydiveLabel(PairhopEvent.SKYDIVE_LISTENING, true, true))
+        assertEquals("", skydiveLabel(null, true, true))
+    }
+
     @Test fun establishedTlsIoErrorsCanReconnectWithoutRetryingCertificateFailures() {
         assertFalse(permanentTlsFailure(SSLException("Read error"), upgraded = true))
         assertTrue(permanentTlsFailure(SSLException("TLS protocol failure"), upgraded = false))

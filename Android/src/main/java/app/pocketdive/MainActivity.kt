@@ -39,6 +39,17 @@ class MainActivity : ComponentActivity() {
     private var pending: Session? = null
     private var micReadyAfterPermission: Session? = null
     private var skydiveState: PairhopEvent? = null
+    private var waitingForSkydive = false
+    private val finishSkydiveStartup = Runnable {
+        waitingForSkydive = false
+        updateMicStatus()
+    }
+
+    private fun cancelSkydiveStartup() {
+        root.removeCallbacks(finishSkydiveStartup)
+        waitingForSkydive = false
+    }
+
     private var missedMicStart = false
     private var mutedForFocus = false
     private lateinit var skydiveStatus: TextView
@@ -951,7 +962,10 @@ class MainActivity : ComponentActivity() {
                 when (event) {
                     PairhopEvent.READY -> pairhopReady = true
                     PairhopEvent.SKYDIVE_IDLE, PairhopEvent.SKYDIVE_STARTING,
-                    PairhopEvent.SKYDIVE_LISTENING, PairhopEvent.SKYDIVE_UNCONFIRMED -> skydiveState = event
+                    PairhopEvent.SKYDIVE_LISTENING, PairhopEvent.SKYDIVE_UNCONFIRMED -> {
+                        skydiveState = event
+                        if (event == PairhopEvent.SKYDIVE_LISTENING) cancelSkydiveStartup()
+                    }
                     // This viewer never asks for control. Give back anything the Mac reports as on.
                     PairhopEvent.CONTROL_ON -> session?.pairhop("release control")
                     PairhopEvent.CONTROL_OFF -> Unit
@@ -1022,6 +1036,8 @@ class MainActivity : ComponentActivity() {
                 }
             }
             microphone = mic
+            waitingForSkydive = true
+            root.postDelayed(finishSkydiveStartup, SKYDIVE_STARTUP_MS)
             updateMicStatus()
         } catch (_: Exception) {
             notice("Microphone unavailable. This device must support 24 kHz recording.")
@@ -1029,6 +1045,7 @@ class MainActivity : ComponentActivity() {
     }
 
     private fun mute() {
+        cancelSkydiveStartup()
         pending = null
         micReadyAfterPermission = null
         microphone?.stop()
@@ -1046,7 +1063,7 @@ class MainActivity : ComponentActivity() {
             else -> "Mic muted"
         }
         micStatus.setTextColor(if (sending) accent else muted)
-        skydiveStatus.text = skydiveLabel(skydiveState, sending)
+        skydiveStatus.text = skydiveLabel(skydiveState, sending, waitingForSkydive)
         skydiveStatus.visibility = if (skydiveStatus.text.isEmpty()) View.GONE else View.VISIBLE
         skydiveStatus.setTextColor(if (skydiveState == PairhopEvent.SKYDIVE_LISTENING) accent else muted)
     }
