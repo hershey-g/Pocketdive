@@ -61,7 +61,7 @@ private func isClosed(_ pipe: Pipe) -> Bool {
 @MainActor extension Model {
   // Exercise the QR gate without asking macOS for a permission or making a room.
   func testSetup() -> Bool {
-    guard testMode, child == nil, testStopListening(), testRemotePair(), testTrust(), testTrustLifecycle(), testFollowups(), testPairCode(), testRemoteCode(), testPairedCard(), testMainMenuXR(), testPairedXR(), testPairhopConsent(), testQAFixes(), testSkydiveLaunch() else { return false }
+    guard testMode, child == nil, testStopListening(), testRemotePair(), testTrust(), testTrustLifecycle(), testFollowups(), testPairCode(), testRemoteCode(), testPairedCard(), testMainMenuXR(), testPairedXR(), testPairhopConsent(), testRememberedPointer(), testQAFixes(), testSkydiveLaunch() else { return false }
     let sample = Model(defaults: testDefaults())
     sample.testMode = true
     sample.continueWithoutVoice()
@@ -2061,6 +2061,141 @@ private func b64(_ text: String) -> String { Data(text.utf8).base64EncodedString
     let bounds = CGRect(x: -500, y: 10, width: 100, height: 200)
     guard PairhopPointer.point(10_000, 10_000, in: bounds) == CGPoint(x: -401, y: 209)
     else { return bad("pointer transform leaves the display") }
+    return true
+  }
+
+  private func testRememberedPointer() -> Bool {
+    func bad(_ label: String) -> Bool { print("FAIL remembered pointer: " + label); return false }
+    let old = followupOld
+    let other = String(repeating: "D", count: 43)
+    let yes = "ph-decision 1 control 1\n"
+    let suite = testDefaults()
+    let (m, store, log) = followupHarness(defaults: suite)
+    defer { m.stop() }
+    m.displayProvider = { [701, 805] }
+    m.testPairhopPointer = { _ in }
+
+    func take(_ model: Model, _ line: String) {
+      guard let child = model.child else { return }
+      _ = model.take(line, from: child)
+    }
+    // A fresh trusted session with one pointer request. Returns what the request sent.
+    func request(_ model: Model, _ log: LaunchLog) -> String {
+      model.stop()
+      model.startTrustedListener()
+      take(model, "session trusted")
+      take(model, "ph-start 1")
+      guard !model.pairhopControlActive, let pipe = log.pipes.last else { return "not view only" }
+      _ = drained(pipe)
+      take(model, "ph-request 1 control")
+      return drained(pipe)
+    }
+    func remember() -> Bool {
+      _ = request(m, log)
+      guard m.canRememberPointer else { return false }
+      m.decidePairhop(true, remember: true)
+      return m.pairhopControlActive && m.rememberedPointer != nil
+    }
+
+    guard request(m, log) == "", m.rememberedPointer == nil, m.pairhopConsent == .control, m.canRememberPointer
+    else { return bad("an upgrade must still prompt") }
+    m.decidePairhop(true)
+    guard m.pairhopControlActive, m.rememberedPointer == nil, request(m, log) == "", m.pairhopConsent == .control
+    else { return bad("allow once persisted") }
+
+    guard remember(), let digest = m.rememberedPointer, digest != old, Model.validDigest(digest),
+      suite.string(forKey: Model.rememberedPointerKey) == digest
+    else { return bad("remember stores only a digest") }
+    guard request(m, log) == yes, m.pairhopControlActive, m.pairhopConsent == nil
+    else { return bad("remembered iPhone was not granted") }
+
+    let (again, _, againLog) = followupHarness(defaults: suite)
+    defer { again.stop() }
+    again.testPairhopPointer = { _ in }
+    guard request(again, againLog) == yes else { return bad("approval lost on relaunch") }
+
+    store.value = other
+    guard request(m, log) == "", m.pairhopConsent == .control else { return bad("another key was granted") }
+    store.value = old
+    _ = request(m, log)
+    take(m, "ph-release 1 control")
+    store.value = other
+    take(m, "ph-request 1 control")
+    guard !m.pairhopControlActive, m.pairhopConsent == .control, !m.canRememberPointer
+    else { return bad("vault changed under a running helper") }
+    store.value = old
+
+    m.testPairhopPointer = nil
+    guard request(m, log) == "", !m.pairhopControlActive else { return bad("granted without permission") }
+    m.testPairhopPointer = { _ in }
+    _ = request(m, log)
+    take(m, "ph-release 1 control")
+    m.lockProbe = { true }
+    take(m, "ph-request 1 control")
+    guard !m.pairhopControlActive else { return bad("granted while locked") }
+    m.lockProbe = nil
+
+    _ = request(m, log)
+    m.forgetRememberedPointer()
+    guard !m.pairhopControlActive, m.rememberedPointer == nil,
+      suite.object(forKey: Model.rememberedPointerKey) == nil, request(m, log) == ""
+    else { return bad("revoke of active control") }
+    guard remember() else { return bad("remember again") }
+    m.stop()
+    m.forgetRememberedPointer()
+    guard m.rememberedPointer == nil else { return bad("revoke while idle") }
+
+    guard remember() else { return bad("remember before phone revoke") }
+    take(m, "trust revoked")
+    guard m.rememberedPointer == nil else { return bad("phone revoke kept approval") }
+    store.value = old
+
+    for fails in [false, true] {
+      guard remember() else { return bad("remember before forget") }
+      store.failDelete = fails
+      m.forgetTrustedIPhone()
+      guard m.rememberedPointer == nil else { return bad("forget kept approval") }
+      store.failDelete = false
+      m.resumePendingForget()
+      store.value = old
+    }
+
+    // A code pairing is eligible only once the phone confirmed it stored the new key.
+    guard remember() else { return bad("remember before replacement") }
+    let stale = m.rememberedPointer
+    m.stop()
+    m.popoverOpen = true
+    m.startPocket()
+    guard m.pocket, let candidate = m.candidateTrust else { return bad("code pairing did not start") }
+    take(m, "verify entry")
+    take(m, "session pocket")
+    take(m, "ph-start 1")
+    take(m, "ph-request 1 control")
+    guard m.pairhopConsent == .control, !m.canRememberPointer else { return bad("unconfirmed QR eligible") }
+    m.decidePairhop(true, remember: true)
+    guard m.rememberedPointer == nil else { return bad("unconfirmed QR remembered") }
+    take(m, "ph-release 1 control")
+    take(m, "trust stored")
+    guard m.rememberedPointer == nil else { return bad("replacement kept the old approval") }
+    take(m, "ph-request 1 control")
+    guard !m.pairhopControlActive, m.canRememberPointer else { return bad("confirmed pairing not eligible") }
+    m.decidePairhop(true, remember: true)
+    guard m.rememberedPointer == Model.pointerDigest(candidate), m.rememberedPointer != stale
+    else { return bad("new pairing not bound to its own key") }
+
+    // A private viewer never uses or saves it.
+    m.stop()
+    m.pairXR()
+    m.share(true)
+    take(m, "ready R1:synthetic-self-test")
+    take(m, "session 127.0.0.1")
+    take(m, "ph-start 1")
+    take(m, "ph-request 1 control")
+    let saved = m.rememberedPointer
+    guard m.pairhopConsent == .control, !m.pairhopControlActive, !m.canRememberPointer
+    else { return bad("private viewer auto granted") }
+    m.decidePairhop(true, remember: true)
+    guard m.rememberedPointer == saved else { return bad("private viewer saved approval") }
     return true
   }
 
