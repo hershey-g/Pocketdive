@@ -353,6 +353,7 @@ import Carbon
       },
       done: { [weak self] in
         self?.managed = false
+        self?.locallyStoppingRemoteVoice = false
         self?.remoteStatus = .idle
         done()
       })

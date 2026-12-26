@@ -3068,9 +3068,50 @@ private func b64(_ text: String) -> String { Data(text.utf8).base64EncodedString
     return true
   }
 
+  private func testPrivateSkydiveHotkeyDuringRelease() -> Bool {
+    func bad(_ label: String) -> Bool { print("FAIL private Skydive hotkey during release: " + label); return false }
+    let (m, mic, sky, log) = micHarness(stored: nil)
+    defer { m.stop() }
+    m.displayProvider = { [701] }
+    m.popoverOpen = true
+    m.pairhopStatusInterval = .milliseconds(10)
+    m.listening.startStep = .milliseconds(20)
+    m.pairXR()
+    m.share(true)
+    guard let helper = m.child, let pipe = log.pipes.last else { return bad("fixture helper did not start") }
+    func take(_ line: String) { _ = m.take(line, from: helper) }
+    take("ready R1:synthetic-self-test")
+    take("session 127.0.0.1")
+    take("ph-start 1")
+    sky.button = .stop
+    sky.capture = .capturing
+    take("voice 1")
+    pump(0.4)
+    _ = drained(pipe)
+
+    sky.button = nil
+    sky.capture = .unknown
+    take("voice 0")
+    pump(0.6)
+    guard drained(pipe) == "ph-skydive 1 unconfirmed\n", m.listening.watch.active else { return bad("release did not wait") }
+    // The person's own start: the phone's ended turn never reports it.
+    m.listening.toggle()
+    sky.button = .stop
+    sky.capture = .capturing
+    pump(0.2)
+    guard drained(pipe).isEmpty else { return bad("own session reported to the viewer") }
+    m.listening.toggle()
+    sky.button = nil
+    sky.capture = .idle
+    pump(0.6)
+    guard drained(pipe) == "ph-skydive 1 idle\n", !mic.claimed else { return bad("status stayed stale after release") }
+    return true
+  }
+
   fileprivate func testQAFixes() -> Bool {
     func bad(_ label: String) -> Bool { print("FAIL qa fixes: " + label); return false }
     var passed = testPrivateSkydiveStatus() && testPrivateSkydiveLocalStop() && testPrivateSkydiveHotkeyRestart()
+      && testPrivateSkydiveHotkeyDuringRelease()
     func run(_ block: @MainActor () -> Bool) { if !block() { passed = false } }
     let site = pairhopSite.absoluteString
     let key = String(repeating: "B", count: 43)
