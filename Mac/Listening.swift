@@ -265,17 +265,10 @@ import Carbon
         if menuOwned && !menuStarted && control() == nil
           && (menuStopSent || startupCapture() == .idle && menuStopControl() != nil)
         {
-          var left = 40
-          while pressOwnedStop() || startupCapture() == .capturing {
-            left -= 1
-            guard left > 0 else {
-              report?("Check Skydive. Its voice session hasn’t stopped.")
-              return
-            }
-            do { try await Task.sleep(for: startStep) } catch { return }
+          guard await menuVoiceEnded(looks: 40, every: startStep) else {
+            if !Task.isCancelled { report?("Check Skydive. Its voice session hasn’t stopped.") }
+            return
           }
-          guard !Task.isCancelled else { return }
-          forgetMenuVoice()
         }
         requested = requested || menuStarted
       }
@@ -294,7 +287,8 @@ import Carbon
         {
           trace?("mic opening skydive")
           // Only a missing window brings Skydive to the front: it may not draw one behind.
-          let ok = await apps.open(.skydive, url, noControl)
+          // Not again for a repeated voice event: `requested` means this unmute already has its start.
+          let ok = await apps.open(.skydive, url, noControl && !requested)
           // Muted or disconnected while it was opening: press nothing.
           guard !Task.isCancelled else { return }
           guard ok else {
@@ -431,11 +425,25 @@ import Carbon
   /// can be enabled late, so look for a while. A later release looks again.
   private func abandonMenuVoice() async {
     if menuOwned && remoteStatus == .starting && !Task.isCancelled { remoteStatus = .unconfirmed }
-    for _ in 0..<32 {
-      guard menuOwned, !Task.isCancelled, runningReader(), control() == nil else { return }
-      if !pressOwnedStop() && menuStopSent { return }
-      do { try await Task.sleep(for: finishStep) } catch { return }
+    guard control() == nil else { return }
+    _ = await menuVoiceEnded(looks: 32, every: finishStep)
+  }
+  /// Stop our menu voice and give up ownership once it is gone on several looks in a row. One
+  /// missing item can be a slow AX read. False leaves it owned for a later release.
+  private func menuVoiceEnded(looks: Int, every: Duration) async -> Bool {
+    var clear = 0
+    for _ in 0..<looks {
+      guard menuOwned, !Task.isCancelled else { return false }
+      if !runningReader() { clear = 4 }
+      else if pressOwnedStop() || startupCapture() == .capturing { clear = 0 }
+      else if menuStopSent { clear += 1 }
+      if clear >= 4 {
+        forgetMenuVoice()
+        return true
+      }
+      do { try await Task.sleep(for: every) } catch { return false }
     }
+    return false
   }
   private func forgetMenuVoice() {
     menuOwned = false

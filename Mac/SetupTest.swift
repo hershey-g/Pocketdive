@@ -3948,6 +3948,7 @@ private func b64(_ text: String) -> String { Data(text.utf8).base64EncodedString
       guard apps.opened == [.chatGPT, .skydive], m.listening.menuPresses == 1, ready == 0 else { return bad("menu start") }
       m.event("voice 1")
       pump(0.3)
+      guard apps.activated == [.skydive] else { return bad("repeated voice event took focus again") }
       sky.button = .start
       pump(0.2)
       guard m.listening.menuPresses == 1, m.listening.presses == 0, ready == 0 else { return bad("pressed again after menu start") }
@@ -4093,12 +4094,25 @@ private func b64(_ text: String) -> String { Data(text.utf8).base64EncodedString
       return true
     }
     /// A windowless Skydive whose Stop Voice item is enabled while `menu.stop` is true.
-    final class Menu { var stop = false }
+    final class Menu {
+      var stop = false
+      /// Reads that fail although the item is there, like a slow AX call.
+      var blips = 0
+      /// The item goes away once pressed, until someone else starts a voice.
+      var endsOnPress = false
+    }
     func owned(_ timeout: Duration? = nil) -> (Model, FakeMic, FakeSkydive, Menu) {
       let (m, mic, sky, _, _) = harness()
       let menu = Menu()
       menuOnly(m)
-      m.listening.menuStopReader = { menu.stop ? AXUIElementCreateSystemWide() : nil }
+      m.listening.menuStopReader = { [weak m] in
+        if menu.blips > 0 {
+          menu.blips -= 1
+          return nil
+        }
+        if menu.endsOnPress && m?.listening.menuStopPresses != 0 { return nil }
+        return menu.stop ? AXUIElementCreateSystemWide() : nil
+      }
       m.listening.startStep = .milliseconds(20)
       if let timeout { m.listening.startLimit = timeout }
       sky.capture = .idle
@@ -4132,6 +4146,9 @@ private func b64(_ text: String) -> String { Data(text.utf8).base64EncodedString
       m.event("voice 1")
       pump(0.3)
       guard m.listening.menuStopPresses == 1, m.listening.menuPresses == 1 else { return bad("start during a menu stop") }
+      menu.blips = 1
+      pump(0.2)
+      guard menu.blips == 0, m.listening.menuPresses == 1 else { return bad("one missed read ended the menu stop") }
       menu.stop = false
       pump(0.6)
       guard m.listening.menuStopPresses == 1, m.listening.menuPresses == 2 else { return bad("restart after menu stop") }
@@ -4145,11 +4162,17 @@ private func b64(_ text: String) -> String { Data(text.utf8).base64EncodedString
         pump(0.5)
         guard m.listening.menuPresses == 1 else { return bad("menu start (\(routeLost))") }
         if routeLost { mic.cableCurrent = false }
+        menu.endsOnPress = true
         menu.stop = true
         pump(1)
         m.event("voice 1")
         pump(0.2)
         guard m.listening.menuStopPresses == 1, m.listening.menuPresses == 1 else { return bad("abandoned menu voice (\(routeLost))") }
+        // The person's own voice after ours ended is left alone.
+        menu.endsOnPress = false
+        m.event("voice 0")
+        pump(0.5)
+        guard m.listening.menuStopPresses == 1 else { return bad("stopped a later voice (\(routeLost))") }
         menu.stop = false
         m.stop()
         return true
