@@ -317,6 +317,7 @@ import Carbon
         }
       }
       var pressedStart = false
+      var menuUnsupported = false
       var stable = 0
       var sawControl = false
       var missing = 0
@@ -357,17 +358,23 @@ import Carbon
         if open && remote && !requested && !sawControl && !menuStarted && missing >= 8 && trusted
           && startupCapture() != .capturing, let item = menuControl()
         {
-          requested = true
-          menuStarted = true
-          // Owned even if the press reports failure: AX can time out after the action landed.
-          menuOwned = true
-          menuStopSent = false
-          guard pressMenu(item, count: &menuPresses) else {
-            trace?("mic startup menu press failed")
-            break
+          if !windowlessSupported {
+            // Never start what could not be confirmed. A window may still appear.
+            menuUnsupported = true
+          } else {
+            requested = true
+            menuStarted = true
+            // Owned even if the press reports failure: AX can time out after the action landed.
+            menuOwned = true
+            menuConfirmed = false
+            menuStopSent = false
+            guard pressMenu(item, count: &menuPresses) else {
+              trace?("mic startup menu press failed")
+              break
+            }
+            pressedStart = true
+            trace?("mic startup menu requested")
           }
-          pressedStart = true
-          trace?("mic startup menu requested")
         }
         if let state = current?.0, state != .start {
           // A pending or live connection returning to idle can be a manual mute.
@@ -391,6 +398,7 @@ import Carbon
           stable = active ? stable + 1 : 0
           if stable >= 4 {
             listening = true
+            if menuOwned { menuConfirmed = true }
             remoteStatus = .listening
             trace?(capture == .capturing ? "mic startup capture confirmed" : "mic startup control stable")
             if remote { ready?() }
@@ -403,7 +411,12 @@ import Carbon
         do { try await Task.sleep(for: startStep) } catch { return }
       }
       if remote { trace?("mic startup unconfirmed") }
-      if !Task.isCancelled, remote || !listening { report?("Check Skydive. Listening couldn’t be confirmed.") }
+      if !Task.isCancelled, remote || !listening {
+        report?(
+          menuUnsupported && !sawControl
+            ? "Open the Skydive window on your Mac, then unmute again. Starting voice without it needs macOS 14.2 or later."
+            : "Check Skydive. Listening couldn’t be confirmed.")
+      }
       if remote { await abandonMenuVoice() }
     }
   }
@@ -413,13 +426,21 @@ import Carbon
   }
   /// Press Stop Voice for a session Pairhop started, once unless the press fails.
   /// True while the item is still enabled, so the session has not ended.
-  private func pressOwnedStop() -> Bool {
+  private func pressOwnedStop(mayPress: Bool) -> Bool {
+    revokeConfirmedVoice(mayPress: mayPress)
     guard menuOwned, let item = menuStopControl() else { return false }
     if !menuStopSent {
       menuStopSent = pressMenu(item, count: &menuStopPresses)
       if menuStopSent { trace?("mic menu stop requested") }
     }
     return true
+  }
+  /// A confirmed voice whose input the person has since taken back is theirs: never stop it.
+  /// A start still unconfirmed stays ours to cancel.
+  private func revokeConfirmedVoice(mayPress: Bool) {
+    guard menuConfirmed && !mayPress else { return }
+    menuStarted = false
+    forgetMenuVoice()
   }
   /// Startup gave up or lost its route: end the voice Pairhop started from the menu. Stop Voice
   /// can be enabled late, so look for a while. A later release looks again.
@@ -435,7 +456,7 @@ import Carbon
     for _ in 0..<looks {
       guard menuOwned, !Task.isCancelled else { return false }
       if !runningReader() { clear = 4 }
-      else if pressOwnedStop() || startupCapture() == .capturing { clear = 0 }
+      else if pressOwnedStop(mayPress: cableCurrent()) || startupCapture() == .capturing { clear = 0 }
       else if menuStopSent { clear += 1 }
       if clear >= 4 {
         forgetMenuVoice()
@@ -447,6 +468,7 @@ import Carbon
   }
   private func forgetMenuVoice() {
     menuOwned = false
+    menuConfirmed = false
     menuStopSent = false
   }
   /// "Expand voice input" is the only extra control ever pressed, once, and only
@@ -492,6 +514,10 @@ import Carbon
   /// Pairhop started the menu voice and no stop is confirmed yet. Only then is Stop Voice pressed.
   private var menuOwned = false
   private var menuStopSent = false
+  /// The owned menu voice was confirmed listening at least once.
+  private var menuConfirmed = false
+  /// A menu start can only be confirmed through CoreAudio's process list. Tests set it.
+  var windowlessSupported: Bool = { if #available(macOS 14.2, *) { return true } else { return false } }()
   /// The longest a start keeps looking once the apps are open.
   var startLimit: Duration = .seconds(20)
   /// The person started Skydive themselves while a hand back was pending: the watch no longer
@@ -526,11 +552,12 @@ import Carbon
   private func sample(_ check: inout MicRelease, mayPress: Bool) -> Bool {
     let running = runningReader()
     guard running else { forgetMenuVoice(); return true }
+    revokeConfirmedVoice(mayPress: mayPress)
     let current = control()
     var capture = captureReader()
     // With no button, our menu voice needs Stop Voice. Idle audio alone does not end the
     // session, so it cannot confirm while that item is still enabled.
-    if current == nil, !quiet, pressOwnedStop() { capture = .unknown }
+    if current == nil, !quiet, pressOwnedStop(mayPress: mayPress) { capture = .unknown }
     var expand: AXUIElement?
     if current == nil, capture == .capturing, !check.expanded, !sandboxed, !quiet, mayPress { expand = expandButton() }
     switch check.check(

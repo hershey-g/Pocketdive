@@ -3936,7 +3936,10 @@ private func b64(_ text: String) -> String { Data(text.utf8).base64EncodedString
       return true
     }
     // A Skydive with no window has no button: one menu start, never a second press of anything.
-    func menuOnly(_ m: Model) { m.listening.menuReader = { AXUIElementCreateSystemWide() } }
+    func menuOnly(_ m: Model) {
+      m.listening.menuReader = { AXUIElementCreateSystemWide() }
+      m.listening.windowlessSupported = true  // Simulated, whatever the host runs.
+    }
     run {
       let (m, _, sky, _, apps) = harness()
       menuOnly(m)
@@ -4174,6 +4177,81 @@ private func b64(_ text: String) -> String { Data(text.utf8).base64EncodedString
         pump(0.5)
         guard m.listening.menuStopPresses == 1 else { return bad("stopped a later voice (\(routeLost))") }
         menu.stop = false
+        m.stop()
+        return true
+      }
+    }
+    // A confirmed menu voice: the person picks another input, then mutes the phone. That voice is
+    // theirs now. With the cable still held, the same mute stops it once.
+    for inputChanged in [true, false] {
+      run {
+        let (m, mic, sky, menu) = owned()
+        var ready = 0
+        m.listening.ready = { ready += 1 }
+        pump(0.5)
+        menu.stop = true
+        sky.capture = .capturing
+        pump(0.5)
+        guard ready == 1, m.listening.menuPresses == 1 else { return bad("confirmed menu voice (\(inputChanged))") }
+        if inputChanged { mic.cableCurrent = false }
+        m.event("voice 0")
+        pump(0.5)
+        guard m.listening.menuStopPresses == (inputChanged ? 0 : 1), m.listening.presses == 0 else {
+          return bad("mute after confirmed menu voice (\(inputChanged))")
+        }
+        if inputChanged {
+          // Ownership is gone, not just skipped once: a later turn on the cable leaves it alone.
+          m.event("voice 1")
+          pump(0.5)
+          m.event("voice 0")
+          pump(0.5)
+          guard m.listening.menuStopPresses == 0 else { return bad("revoked menu voice stopped later") }
+        }
+        menu.stop = false
+        m.stop()
+        return true
+      }
+    }
+    // A repeated voice event after the input changed finds no cable: the confirmed voice stays.
+    run {
+      let (m, mic, sky, menu) = owned()
+      var ready = 0
+      m.listening.ready = { ready += 1 }
+      pump(0.5)
+      menu.stop = true
+      sky.capture = .capturing
+      pump(0.5)
+      guard ready == 1 else { return bad("confirmed before repeated event") }
+      mic.cableCurrent = false
+      m.automatic = false
+      m.event("voice 1")
+      pump(0.8)
+      guard !mic.cableCurrent, m.listening.menuStopPresses == 0, m.listening.menuPresses == 1 else {
+        return bad("repeated event stopped a local voice")
+      }
+      menu.stop = false
+      m.stop()
+      m.automatic = true
+      return true
+    }
+    // macOS 14.0 and 14.1 cannot verify a windowless start: none is made, and the notice says what to do.
+    // A button that shows up late is pressed as usual.
+    for lateButton in [false, true] {
+      run {
+        let (m, _, sky, _, _) = harness()
+        menuOnly(m)
+        m.listening.windowlessSupported = false
+        m.listening.startStep = .milliseconds(20)
+        m.listening.startLimit = .milliseconds(800)
+        sky.capture = .unknown
+        trusted(m)
+        m.event("voice 1")
+        pump(0.4)
+        if lateButton { sky.button = .start }
+        pump(1)
+        guard m.listening.menuPresses == 0, m.listening.presses == (lateButton ? 1 : 0),
+          m.notice.contains("macOS 14.2") == !lateButton
+        else { return bad("unsupported windowless start (\(lateButton))") }
         m.stop()
         return true
       }
