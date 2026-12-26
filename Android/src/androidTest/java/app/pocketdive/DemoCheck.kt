@@ -373,10 +373,12 @@ class DemoCheck : Instrumentation() {
     // A dialog takes window focus while the activity stays resumed, like another window would.
     private fun checkFocusTransfer(activity: MainActivity) {
         val microphone = MainActivity::class.java.getDeclaredField("microphone").apply { isAccessible = true }
-        // A tap toggles the controls, so only tap while they are hidden.
+        // A tap toggles the controls. Hide then show so the auto-hide timer always restarts.
         fun revealControls() = onMain {
             val root = activity.window.decorView
-            if (find(root, "Disconnect")?.isShown != true) find(root) { it as? Desktop }?.performClick()
+            val desktop = checkNotNull(find(root) { it as? Desktop })
+            if (find(root, "Disconnect")?.isShown == true) desktop.performClick()
+            desktop.performClick()
         }
         revealControls()
         waitFor(activity, "Unmute", true)
