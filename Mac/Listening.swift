@@ -12,10 +12,26 @@ import Carbon
   private var locallyStoppingRemoteVoice = false
   /// Capture dropped after being confirmed. One sample back is not yet stable.
   private var captureLapsed = false
+  /// The last passive observation was not idle: keep looking until idle is verified.
+  private var unsettled = false
+  private var observedSamples = 0
+
+  /// A new voice turn or viewer session must prove capture again.
+  func resetObservation() {
+    unsettled = false
+    observedSamples = 0
+  }
 
   /// Recheck capture while a private viewer is sending voice. On supported
   /// systems a stale Mute button alone is insufficient evidence of capture.
-  func privateViewerStatus() -> RemoteStatus {
+  /// Phone voice that no start is tracking ("sync Skydive" off) is only observed: nothing is
+  /// opened or pressed. `poll` marks a timed sample, the only kind that counts toward stable.
+  func privateViewerStatus(voice: Bool, syncing: Bool, poll: Bool) -> RemoteStatus {
+    if unsettled || voice && (!syncing || remoteStatus == .idle) {
+      let seen = passiveStatus(poll: poll)
+      unsettled = seen != .idle
+      return seen
+    }
     if locallyStoppingRemoteVoice {
       guard control()?.0 == .start else { return .unconfirmed }
       if #available(macOS 14.2, *), startupCapture() != .idle { return .unconfirmed }
@@ -32,6 +48,31 @@ import Carbon
       return .unconfirmed
     }
     return .listening
+  }
+  private func passiveStatus(poll: Bool) -> RemoteStatus {
+    var idle = false
+    var capturing = false
+    if stopping || watch.active {
+      // A stop is still being confirmed.
+    } else if !runningReader() {
+      idle = true
+    } else {
+      let button = control()?.0
+      if #available(macOS 14.2, *) {
+        let capture = startupCapture()
+        idle = capture == .idle && button != .pending
+        capturing = capture == .capturing && button != .pending
+      } else {
+        idle = button == .start
+        capturing = button == .stop
+      }
+    }
+    guard capturing, cableCurrent() else {
+      observedSamples = 0
+      return idle ? .idle : .unconfirmed
+    }
+    if poll { observedSamples = min(observedSamples + 1, 2) }
+    return observedSamples == 2 ? .listening : .unconfirmed
   }
   private func observedStatus() -> RemoteStatus {
     guard cableCurrent() else { return .unconfirmed }
@@ -181,6 +222,7 @@ import Carbon
     // Not while an ended turn still waits for its release (`quiet`).
     let tracked = remote || (managed && !quiet)
     if tracked {
+      unsettled = false
       captureLapsed = false
       remoteStatus = .starting
     }

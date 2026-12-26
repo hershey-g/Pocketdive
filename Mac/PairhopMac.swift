@@ -1286,10 +1286,10 @@ func makeCode(_ invitation: String) -> NSImage? {
     return send(Data("ph-decision \(session) \(kind.rawValue) \(allow ? 1 : 0)\(suffix)\n".utf8))
   }
 
-  private func updatePrivateSkydiveStatus() {
+  private func updatePrivateSkydiveStatus(poll: Bool = false) {
     guard let session = pairhopSession, let input, privatePairhopViewer, pairhopViewerConnected,
           voice || pairhopSkydiveStatus != .idle else { return }
-    let status = listening.privateViewerStatus()
+    let status = listening.privateViewerStatus(voice: micGlue && voice, syncing: autoListen, poll: poll)
     guard status != pairhopSkydiveStatus else { return }
     pairhopSkydiveStatus = status
     // Advisory status. A write failure must not interrupt audio cleanup.
@@ -1304,7 +1304,7 @@ func makeCode(_ invitation: String) -> NSImage? {
       while !Task.isCancelled {
         do { try await Task.sleep(for: interval) } catch { return }
         guard !Task.isCancelled, let self else { return }
-        updatePrivateSkydiveStatus()
+        updatePrivateSkydiveStatus(poll: true)
       }
     }
   }
@@ -1313,6 +1313,7 @@ func makeCode(_ invitation: String) -> NSImage? {
     pairhopStatusTask?.cancel()
     pairhopStatusTask = nil
     pairhopSkydiveStatus = .idle
+    listening.resetObservation()
     pairhopSession = nil
     pairhopConsent = nil
     pairhopControlActive = false
@@ -1601,10 +1602,13 @@ func makeCode(_ invitation: String) -> NSImage? {
         updateIcon?()
       }
     case "voice":
+      if value == "1", !voice { listening.resetObservation() }
       voice = value == "1"
       level = 0
       route()
       if voice { startSkydiveForVoice() }
+      // Do not leave the helper's initial idle up until the next poll.
+      updatePrivateSkydiveStatus()
       updateIcon?()
     case "stop-listening":
       guard pocket || trustedListening, connected, !recovering, !viewOnly, micGlue, !voice, autoListen,
