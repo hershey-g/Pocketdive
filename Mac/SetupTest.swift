@@ -2173,7 +2173,7 @@ private func b64(_ text: String) -> String { Data(text.utf8).base64EncodedString
     take(m, "ph-request 1 control")
     guard m.pairhopConsent == .control, !m.canRememberPointer else { return bad("unconfirmed QR eligible") }
     m.decidePairhop(true, remember: true)
-    guard m.rememberedPointer == nil else { return bad("unconfirmed QR remembered") }
+    guard m.rememberedPointer == stale else { return bad("unconfirmed QR changed the remembered approval") }
     take(m, "ph-release 1 control")
     take(m, "trust stored")
     guard m.rememberedPointer == nil else { return bad("replacement kept the old approval") }
