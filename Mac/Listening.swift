@@ -233,6 +233,7 @@ import Carbon
             trace?("mic startup menu press failed")
             break
           }
+          pressedStart = true
           trace?("mic startup menu requested")
         }
         if let state = current?.0, state != .start {
@@ -240,14 +241,17 @@ import Carbon
           // Never press Start a second time during this request.
           requested = true
         }
-        if current?.0 == .stop {
+        // With no window there is no button to read: only CoreAudio showing Skydive capturing
+        // counts, never an unknown reading.
+        let windowless = open && remote && current == nil && !sawControl && startupCapture() == .capturing
+        if current?.0 == .stop || windowless {
           if !remote {
             listening = true
             report?("")
             return
           }
           // The Mute button can appear for a single tick on a failed cold start.
-          let capture = startupCapture()
+          let capture: Capture = windowless ? .capturing : startupCapture()
           let active: Bool
           if #available(macOS 14.2, *) { active = capture == .capturing }
           else { active = true }
