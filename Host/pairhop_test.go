@@ -247,3 +247,86 @@ func TestPairhopSkydiveStatusIsPrivateAndSessionScoped(t *testing.T) {
 		t.Fatalf("non-private session got Skydive status: %v", replies)
 	}
 }
+
+func TestPairhopMoveScopeAndIndependentLimit(t *testing.T) {
+	for _, text := range []string{"move 0 0 10000", "move 15 10000 0"} {
+		if _, ok := parsePairhopPointer(fieldsPairhop(text)); !ok {
+			t.Errorf("rejected %q", text)
+		}
+	}
+	for _, text := range []string{
+		"move 0 1", "move 0 1 2 3", "move 16 1 1", "move 0 10001 1", "move 0 1 -1", "move 0 01 1",
+	} {
+		if _, ok := parsePairhopPointer(fieldsPairhop(text)); ok {
+			t.Errorf("accepted %q", text)
+		}
+	}
+
+	var events []string
+	active := true
+	p := newPairhop(true, false, func(string) {})
+	p.event = func(event string, value any) {
+		if event == "ph-pointer" {
+			events = append(events, value.(string))
+		}
+	}
+	p.activeDisplay = func(uint32) bool { return active }
+	p.hello()
+	defer p.end()
+	now := time.Now()
+	none := func(label, command string) {
+		t.Helper()
+		now = now.Add(time.Second)
+		before := len(events)
+		p.command(command, now)
+		if len(events) != before {
+			t.Fatal("move accepted " + label)
+		}
+	}
+	grant := func() {
+		now = now.Add(time.Second)
+		p.command("request control", now)
+		p.decision(p.id, "control", true, 0)
+	}
+
+	p.markShared(0, 10)
+	none("without a grant", "move 0 1 2")
+	grant()
+	none("on an unshared display", "move 1 1 2")
+	active = false
+	none("on an inactive display", "move 0 1 2")
+	active = true
+	p.demo = true
+	none("in demo", "move 0 1 2")
+	p.demo = false
+
+	now = now.Add(time.Second)
+	for range 100 {
+		now = now.Add(time.Millisecond)
+		p.command("move 0 1 2", now)
+	}
+	if len(events) != 3 || events[0] != fmt.Sprintf("%d move 10 1 2", p.id) {
+		t.Fatalf("moves not limited: %q", events)
+	}
+	events = nil
+	p.command("tap 0 3 4", now)
+	p.command("tap 0 3 4", now.Add(time.Millisecond))
+	now = now.Add(50 * time.Millisecond)
+	p.command("tap 0 5 6", now)
+	p.command("move 0 7 8", now)
+	want := []string{
+		fmt.Sprintf("%d tap 10 3 4", p.id), fmt.Sprintf("%d tap 10 5 6", p.id), fmt.Sprintf("%d move 10 7 8", p.id),
+	}
+	if !slices.Equal(events, want) {
+		t.Fatalf("limits are not independent: %q", events)
+	}
+
+	p.command("release control", now)
+	none("after release", "move 0 1 2")
+	grant()
+	p.end()
+	none("after the session ended", "move 0 1 2")
+	p.hello()
+	p.markShared(0, 10)
+	none("in a new session without a grant", "move 0 1 2")
+}

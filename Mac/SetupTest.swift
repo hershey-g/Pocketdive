@@ -2027,7 +2027,16 @@ private func b64(_ text: String) -> String { Data(text.utf8).base64EncodedString
     take("ph-pointer 8 scroll 906 50 50 1")
     guard dispatched.count == 2, dispatched.last == .init(display: 805, action: .drag(0, 0, 10_000, 10_000))
     else { return bad("display grant leaked past exact selection") }
+    take("ph-pointer 8 move 906 5 6")
+    take("ph-pointer 8 move 805 10001 6")
+    take("ph-pointer 7 move 805 5 6")
+    take("ph-pointer 8 move 805 5")
+    take("ph-pointer 8 move 805 5 6")
+    guard dispatched.count == 3, dispatched.last == .init(display: 805, action: .move(5, 6))
+    else { return bad("move escaped the shared display, bounds or session") }
+    dispatched.removeLast()
     take("ph-release 8 control")
+    take("ph-pointer 8 move 805 5 6")
     take("ph-pointer 8 tap 701 5 6")
     take("ph-end 8")
     take("ph-start 8")
