@@ -131,7 +131,7 @@ final class MenuViewer: NSObject, ObservableObject, WKNavigationDelegate {
   /// One background task for the whole pairing (connecting until the Mac approves or it fails).
   private lazy var hold = MenuBackgroundHold(
     begin: { [weak self] onExpiry in
-      let id = UIApplication.shared.beginBackgroundTask(withName: "PairhopPairing") {
+      let id = UIApplication.shared.beginBackgroundTask(withName: "PairhopPairing") { [weak self] in
         // The app is about to be suspended, so the activity would go stale.
         MainActor.assumeIsolated { self?.endLive() }
         onExpiry()
