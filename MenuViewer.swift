@@ -427,6 +427,8 @@ final class MenuViewer: NSObject, ObservableObject, WKNavigationDelegate {
       stage: stage,
       fallback: "Your Mac didn’t answer. Open the Pairhop menu, keep it open and scan the new QR."))
     view.loadFileURL(document, allowingReadAccessTo: document)
+    // A resume joins while the viewer loads. A first pairing joins once it has finished.
+    if resuming { startJoin(invite, view: view, resuming: true) }
   }
 
   /// A trusted wake that was never answered gives up when the reconnect window ends, not a
@@ -628,8 +630,11 @@ final class MenuViewer: NSObject, ObservableObject, WKNavigationDelegate {
         pass(code)
       }
     }
-    guard active, !closed, webView === self.webView, let invite, attempt == nil else { return }
-    let resuming = recovery != nil
+    if let invite { startJoin(invite, view: webView, resuming: recovery != nil) }
+  }
+
+  private func startJoin(_ invite: MenuInvite, view webView: WKWebView, resuming: Bool) {
+    guard active, !closed, webView === self.webView, attempt == nil else { return }
     let savedMac = awaitingSavedMac
     attempt = Task { [weak self, weak webView] in
       do {
@@ -648,6 +653,7 @@ final class MenuViewer: NSObject, ObservableObject, WKNavigationDelegate {
             remaining: self.reconnectUntil.map { ($0 - .now) / .seconds(1) })
         }) { offer in
           guard let self, let webView else { throw CancellationError() }
+          if resuming { try await self.waitForPage(webView) }
           return try await self.answer(offer, view: webView, resuming: resuming)
         }
         try Task.checkCancellation()
@@ -662,6 +668,16 @@ final class MenuViewer: NSObject, ObservableObject, WKNavigationDelegate {
         self?.interrupted(known?.errorDescription ?? self?.failureText(.couldNotConnect) ?? MenuTrust.message(.couldNotConnect, canReconnect: false, pairing: true),
           lost: true, error: known)
       }
+    }
+  }
+
+  /// A resume's offer can arrive before its page has loaded. Stop, suspend or a new view ends the wait.
+  private func waitForPage(_ view: WKWebView) async throws {
+    while true {
+      try Task.checkCancellation()
+      guard active, !closed, view === webView else { throw CancellationError() }
+      if pageLoaded { return }
+      try await Task.sleep(for: .milliseconds(20))
     }
   }
 
