@@ -81,7 +81,11 @@ With the lens connected, tap **Mic off** to turn on the Bluetooth mic. On glasse
 
 Start in view-only mode. In Pairhop XR, choose **Main** or **Second** to focus one display. On iPhone, select the display you want. Request control from the viewer and approve the request on your Mac. Only approve a device you trust. The Mac needs Accessibility permission for this feature.
 
-On iPhone, slide one finger to position the cursor, then press **Click**. To move an item, press **Drag**, move the cursor and press **Drop**. Use the arrows to scroll. Pinch to zoom or pan with two fingers. On XR, tap to click, drag to move items and scroll to navigate. A new connection starts in view-only mode. This works independently of voice assistants. A spoken request does not approve control.
+On iPhone, slide one finger to position the cursor, then press **Click**. With the menu app pairing, sliding moves the Mac's real cursor once control is granted. With a private R1 invitation, it only positions the cursor in the viewer. To move an item, press **Drag**, move the cursor and press **Drop**. Use the arrows to scroll. Pinch to zoom or pan with two fingers. On XR, tap to click, drag to move items and scroll to navigate. A new connection starts in view-only mode. This works independently of voice assistants. A spoken request does not approve control.
+
+With the menu app pairing, you can approve control once or choose on the Mac to remember it. A remembered choice applies only to that confirmed paired iPhone key, never to a name, and lasts until you forget, replace or revoke it. Earlier approvals don't carry over. Each connection still starts view-only, so request control when you want it. Private R1 and XR viewers still need approval for each session.
+
+You can leave Pairhop briefly to approve at the Mac, for as long as iOS allows it to run in the background. No input, camera or mic is sent while you're away.
 
 ### Add a screen from Pairhop XR
 
