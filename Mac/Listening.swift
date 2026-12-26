@@ -4,6 +4,93 @@ import Carbon
 
 @MainActor final class Listening {
   enum Action { case start, stop, pending }
+  enum RemoteStatus: String { case idle, starting, listening, unconfirmed }
+  private var remoteStatus: RemoteStatus = .idle {
+    didSet { if remoteStatus != oldValue { remoteStatusChanged?() } }
+  }
+  var remoteStatusChanged: (() -> Void)?
+  private var locallyStoppingRemoteVoice = false
+  /// Capture dropped after being confirmed. One sample back is not yet stable.
+  private var captureLapsed = false
+  /// The last passive observation was not idle: keep looking until idle is verified.
+  private var unsettled = false
+  private var observedSamples = 0
+
+  /// A new voice turn or viewer session must prove capture again.
+  func resetObservation() {
+    unsettled = false
+    observedSamples = 0
+  }
+
+  /// Recheck capture while a private viewer is sending voice. On supported
+  /// systems a stale Mute button alone is insufficient evidence of capture.
+  /// Phone voice that no start is tracking ("sync Skydive" off) is only observed: nothing is
+  /// opened or pressed. `poll` marks a timed sample, the only kind that counts toward stable.
+  func privateViewerStatus(voice: Bool, syncing: Bool, poll: Bool) -> RemoteStatus {
+    // The turn is over and no stop is outstanding: a later session is not ours to report.
+    if !voice, !stopping, !watch.active, pendingCheck == nil { unsettled = false }
+    if unsettled || voice && (!syncing || remoteStatus == .idle) {
+      let seen = passiveStatus(poll: poll)
+      unsettled = seen != .idle
+      return seen
+    }
+    if locallyStoppingRemoteVoice {
+      guard control()?.0 == .start else { return .unconfirmed }
+      if #available(macOS 14.2, *), startupCapture() != .idle { return .unconfirmed }
+      return .idle
+    }
+    guard remoteStatus == .listening else { return remoteStatus }
+    let seen = observedStatus()
+    guard seen == .listening else {
+      captureLapsed = true
+      return seen
+    }
+    if captureLapsed {
+      captureLapsed = false
+      return .unconfirmed
+    }
+    return .listening
+  }
+  private func passiveStatus(poll: Bool) -> RemoteStatus {
+    var idle = false
+    var capturing = false
+    if stopping || watch.active {
+      // A stop is still being confirmed.
+    } else if !runningReader() {
+      idle = true
+    } else {
+      let button = control()?.0
+      if #available(macOS 14.2, *) {
+        let capture = startupCapture()
+        idle = capture == .idle && button != .pending
+        capturing = capture == .capturing && button != .pending
+      } else {
+        idle = button == .start
+        capturing = button == .stop
+      }
+    }
+    guard capturing, cableCurrent() else {
+      observedSamples = 0
+      return idle ? .idle : .unconfirmed
+    }
+    if poll { observedSamples = min(observedSamples + 1, 2) }
+    return observedSamples == 2 ? .listening : .unconfirmed
+  }
+  private func observedStatus() -> RemoteStatus {
+    guard cableCurrent() else { return .unconfirmed }
+    if #available(macOS 14.2, *) {
+      switch startupCapture() {
+      case .capturing: return .listening
+      case .idle: return .idle
+      case .unknown: return .unconfirmed
+      }
+    }
+    switch control()?.0 {
+    case .stop: return .listening
+    case .start: return .idle
+    default: return .unconfirmed
+    }
+  }
   var work: Task<Void, Never>?
   private(set) var managed = false
   private(set) var stopping = false
@@ -103,6 +190,10 @@ import Carbon
     if let (state, b) = control(), state != .start {
       work?.cancel()
       if !press(b) { report?("Couldn’t mute Skydive. Check its microphone.") }
+      if managed, remoteStatus != .idle {
+        locallyStoppingRemoteVoice = true
+        remoteStatus = .unconfirmed
+      }
       return
     }
     start(remote: false)
@@ -127,9 +218,21 @@ import Carbon
     work?.cancel()
     stopping = false
     listening = false
+    locallyStoppingRemoteVoice = false
     if remote { managed = true }
+    // The person's hotkey during a phone voice turn is verified like a phone start.
+    // Not while an ended turn still waits for its release (`quiet`).
+    let tracked = remote || (managed && !quiet)
+    if tracked {
+      unsettled = false
+      captureLapsed = false
+      remoteStatus = .starting
+    }
     work = Task { [weak self] in
       guard let self else { return }
+      defer {
+        if tracked, !Task.isCancelled, remoteStatus == .starting { remoteStatus = .unconfirmed }
+      }
       guard trusted else {
         report?("Allow Pairhop in Accessibility to operate Skydive’s microphone button.")
         return
@@ -248,18 +351,19 @@ import Carbon
           if !remote {
             listening = true
             report?("")
-            return
+            if !tracked { return }
           }
           // The Mute button can appear for a single tick on a failed cold start.
           let capture: Capture = windowless ? .capturing : startupCapture()
           let active: Bool
-          if #available(macOS 14.2, *) { active = capture == .capturing }
-          else { active = true }
+          if #available(macOS 14.2, *) { active = capture == .capturing && cableCurrent() }
+          else { active = cableCurrent() }
           stable = active ? stable + 1 : 0
           if stable >= 4 {
             listening = true
+            remoteStatus = .listening
             trace?(capture == .capturing ? "mic startup capture confirmed" : "mic startup control stable")
-            ready?()
+            if remote { ready?() }
             report?("")
             return
           }
@@ -269,7 +373,7 @@ import Carbon
         do { try await Task.sleep(for: startStep) } catch { return }
       }
       if remote { trace?("mic startup unconfirmed") }
-      if !Task.isCancelled { report?("Check Skydive. Listening couldn’t be confirmed.") }
+      if !Task.isCancelled, remote || !listening { report?("Check Skydive. Listening couldn’t be confirmed.") }
     }
   }
   private func pressMenu(_ item: AXUIElement) -> Bool {
@@ -388,6 +492,8 @@ import Carbon
       },
       done: { [weak self] in
         self?.managed = false
+        self?.locallyStoppingRemoteVoice = false
+        self?.remoteStatus = .idle
         done()
       })
   }
@@ -402,7 +508,9 @@ import Carbon
     guard !stopping else { return }
     quiet = false
     work?.cancel()
+    locallyStoppingRemoteVoice = false
     stopping = true
+    if remoteStatus != .idle { remoteStatus = .unconfirmed }
     // A menu start that never showed it was listening may still be connecting, with no control
     // to cancel it. Ask for a much longer quiet stretch before the Mac mic comes back.
     var check = MicRelease(
@@ -424,7 +532,10 @@ import Carbon
       listening = false
       pendingCheck = confirmed ? nil : check
       // The waiting notice is the Model's to show, and only while a release watch really runs.
-      if confirmed { report?("") }
+      if confirmed {
+        remoteStatus = .idle
+        report?("")
+      }
       completion(confirmed)
     }
   }

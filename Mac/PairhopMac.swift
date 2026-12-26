@@ -162,6 +162,9 @@ func makeCode(_ invitation: String) -> NSImage? {
   @Published private(set) var pairhopControlActive = false
   private var pairhopSession: UInt64?
   private var pairhopLastSession: UInt64 = 0
+  private var pairhopSkydiveStatus: Listening.RemoteStatus = .idle
+  private var pairhopStatusTask: Task<Void, Never>?
+  var pairhopStatusInterval: Duration = .seconds(1)
   private var pairhopSharedDisplay: CGDirectDisplayID?
   private var pairhopVirtualDisplay: PairhopVirtualDisplay?
   // The self-test checks pointer dispatch without posting any desktop events.
@@ -417,6 +420,7 @@ func makeCode(_ invitation: String) -> NSImage? {
     // Assigned here, not in the declarations: the observers above write to `defaults`.
     autoListen = defaults.object(forKey: "autoListen") as? Bool ?? true
     automatic = defaults.object(forKey: "automatic") as? Bool ?? true
+    listening.remoteStatusChanged = { [weak self] in self?.updatePrivateSkydiveStatus() }
   }
   /// How many empty-display looks the wait makes before it gives up. A later
   /// display change starts it again.
@@ -1282,7 +1286,34 @@ func makeCode(_ invitation: String) -> NSImage? {
     return send(Data("ph-decision \(session) \(kind.rawValue) \(allow ? 1 : 0)\(suffix)\n".utf8))
   }
 
+  private func updatePrivateSkydiveStatus(poll: Bool = false) {
+    guard let session = pairhopSession, let input, privatePairhopViewer, pairhopViewerConnected,
+          voice || pairhopSkydiveStatus != .idle else { return }
+    let status = listening.privateViewerStatus(voice: micGlue && voice, syncing: autoListen, poll: poll)
+    guard status != pairhopSkydiveStatus else { return }
+    pairhopSkydiveStatus = status
+    // Advisory status. A write failure must not interrupt audio cleanup.
+    try? input.fileHandleForWriting.write(contentsOf: Data("ph-skydive \(session) \(status.rawValue)\n".utf8))
+  }
+
+  private func watchPrivateSkydiveStatus() {
+    updatePrivateSkydiveStatus()
+    guard privatePairhopViewer else { return }
+    let interval = pairhopStatusInterval
+    pairhopStatusTask = Task { [weak self] in
+      while !Task.isCancelled {
+        do { try await Task.sleep(for: interval) } catch { return }
+        guard !Task.isCancelled, let self else { return }
+        updatePrivateSkydiveStatus(poll: true)
+      }
+    }
+  }
+
   private func clearPairhop() {
+    pairhopStatusTask?.cancel()
+    pairhopStatusTask = nil
+    pairhopSkydiveStatus = .idle
+    listening.resetObservation()
     pairhopSession = nil
     pairhopConsent = nil
     pairhopControlActive = false
@@ -1354,6 +1385,7 @@ func makeCode(_ invitation: String) -> NSImage? {
       guard pairhopViewerConnected, pairhopSession == nil, session > pairhopLastSession else { return }
       pairhopSession = session
       pairhopLastSession = session
+      watchPrivateSkydiveStatus()
       return
     }
     guard pairhopSession == session else { return }
@@ -1570,10 +1602,13 @@ func makeCode(_ invitation: String) -> NSImage? {
         updateIcon?()
       }
     case "voice":
+      if value == "1", !voice { listening.resetObservation() }
       voice = value == "1"
       level = 0
       route()
       if voice { startSkydiveForVoice() }
+      // Do not leave the helper's initial idle up until the next poll.
+      updatePrivateSkydiveStatus()
       updateIcon?()
     case "stop-listening":
       guard pocket || trustedListening, connected, !recovering, !viewOnly, micGlue, !voice, autoListen,

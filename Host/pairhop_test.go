@@ -42,7 +42,7 @@ func TestPairhopOptInConsentAndDisplayScope(t *testing.T) {
 	}
 	p.hello()
 	p.hello()
-	if !slices.Equal(replies, []string{"PH1:ready"}) || len(events) != 1 {
+	if !slices.Equal(replies, []string{"PH1:ready", "PH1:skydive:idle"}) || len(events) != 1 {
 		t.Fatal("hello should run once")
 	}
 	oldID := p.id
@@ -154,6 +154,9 @@ func TestPairhopExplicitReleaseAcknowledgesBothTransports(t *testing.T) {
 			}
 			p.hello()
 			defer p.end()
+			if transport.private {
+				replies = append(replies[:1], replies[2:]...)
+			}
 			p.command("release control", now)
 			p.command("request control", now)
 			p.command("release control", now)
@@ -190,6 +193,7 @@ func TestPairhopRejectsBusyAndThrottledRequests(t *testing.T) {
 	}
 	p.hello()
 	defer p.end()
+	replies = append(replies[:1], replies[2:]...)
 	p.command("request control", now)
 	p.command("request control", now.Add(100*time.Millisecond))
 	p.command("request virtual", now.Add(200*time.Millisecond))
@@ -204,5 +208,42 @@ func TestPairhopRejectsBusyAndThrottledRequests(t *testing.T) {
 	if len(requests) != 2 || !strings.HasSuffix(requests[0], " control") ||
 		!strings.HasSuffix(requests[1], " second") || p.pending != "second" {
 		t.Fatalf("requests = %q, pending = %q", requests, p.pending)
+	}
+}
+
+func TestPairhopSkydiveStatusIsPrivateAndSessionScoped(t *testing.T) {
+	var replies []string
+	p := newPairhop(true, false, func(s string) { replies = append(replies, s) })
+	p.event = func(string, any) {}
+	p.hello()
+	oldID := p.id
+	p.command(fmt.Sprintf("ph-skydive %d listening", oldID), time.Now())
+	if len(replies) != 2 || replies[1] != "PH1:skydive:idle" {
+		t.Fatalf("viewer status injection or missing initial status: %v", replies)
+	}
+	for _, state := range []string{"starting", "starting", "bogus", "listening", "unconfirmed", "idle"} {
+		acceptPairhopSkydiveStatus(fmt.Sprintf("ph-skydive %d %s", oldID, state))
+	}
+	expected := []string{"PH1:skydive:starting", "PH1:skydive:listening", "PH1:skydive:unconfirmed", "PH1:skydive:idle"}
+	if !slices.Equal(replies[2:], expected) {
+		t.Fatalf("unexpected statuses: %v", replies)
+	}
+	p.end()
+	p.hello()
+	defer p.end()
+	newCount := len(replies)
+	acceptPairhopSkydiveStatus(fmt.Sprintf("ph-skydive %d listening", oldID))
+	acceptPairhopSkydiveStatus(fmt.Sprintf("ph-skydive 0%d listening", p.id))
+	if len(replies) != newCount || replies[newCount-1] != "PH1:skydive:idle" {
+		t.Fatalf("new session got old or invalid status: %v", replies)
+	}
+
+	viewer := newPairhop(false, false, func(s string) { replies = append(replies, s) })
+	viewer.event = func(string, any) {}
+	viewer.hello()
+	defer viewer.end()
+	acceptPairhopSkydiveStatus(fmt.Sprintf("ph-skydive %d listening", viewer.id))
+	if len(replies) != newCount+1 || replies[newCount] != "PH1:ready" {
+		t.Fatalf("non-private session got Skydive status: %v", replies)
 	}
 }

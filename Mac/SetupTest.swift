@@ -2888,9 +2888,337 @@ private func b64(_ text: String) -> String { Data(text.utf8).base64EncodedString
     return (m, mic, sky, log)
   }
 
+  private func testPrivateSkydiveStatus() -> Bool {
+    func bad(_ label: String) -> Bool { print("FAIL private Skydive status: " + label); return false }
+    let (m, mic, sky, log) = micHarness(stored: nil)
+    defer { m.stop() }
+    m.displayProvider = { [701] }
+    m.popoverOpen = true
+    m.pairhopStatusInterval = .milliseconds(10)
+    m.pairXR()
+    m.share(true)
+    guard let helper = m.child, let pipe = log.pipes.last else { return bad("fixture helper did not start") }
+    func take(_ line: String) { _ = m.take(line, from: helper) }
+    take("ready R1:synthetic-self-test")
+    take("session 127.0.0.1")
+    take("ph-start 1")
+    guard drained(pipe).isEmpty else { return bad("helper supplies initial idle") }
+
+    sky.button = .stop
+    sky.capture = .capturing
+    take("voice 1")
+    pump(0.16)
+    guard drained(pipe) == "ph-skydive 1 starting\nph-skydive 1 listening\n" else {
+      return bad("start and listening did not follow stable capture")
+    }
+    if #available(macOS 14.2, *) {
+      sky.capture = .unknown
+      pump(0.04)
+      guard drained(pipe) == "ph-skydive 1 unconfirmed\n" else {
+        return bad("unavailable capture remained marked listening")
+      }
+      sky.capture = .idle
+      pump(0.04)
+      guard drained(pipe) == "ph-skydive 1 idle\n" else {
+        return bad("stale Mute button overrode inactive capture")
+      }
+      sky.capture = .capturing
+      pump(0.06)
+      guard drained(pipe) == "ph-skydive 1 unconfirmed\nph-skydive 1 listening\n" else {
+        return bad("regained capture was not rechecked")
+      }
+    }
+
+    take("ph-end 1")
+    take("session -")
+    guard mic.cableCurrent, drained(pipe).isEmpty else { return bad("status or input leaked on disconnect") }
+    sky.capture = .idle
+    sky.button = .start
+    pump(0.16)
+    guard !mic.claimed, !mic.cableCurrent, mic.restores == 1, drained(pipe).isEmpty else {
+      return bad("disconnect did not restore original input after verified stop")
+    }
+
+    take("session 127.0.0.1")
+    take("ph-start 2")
+    m.listening.startStep = .milliseconds(100)
+    let previousPresses = m.listening.presses
+    take("voice 1")
+    pump(0.12)
+    guard drained(pipe) == "ph-skydive 2 starting\n", mic.cableCurrent else {
+      return bad("second session must begin a new mic startup")
+    }
+    take("ph-end 2")
+    take("session -")
+    pump(0.55)
+    guard !mic.cableCurrent, !mic.claimed, m.listening.presses == previousPresses, drained(pipe).isEmpty else {
+      return bad("disconnect during route settling restarted Skydive or kept the input")
+    }
+    return true
+  }
+
+  private func testPrivateSkydiveLocalStop() -> Bool {
+    func bad(_ label: String) -> Bool { print("FAIL private Skydive local stop: " + label); return false }
+    for action: Listening.Action in [.pending, .stop] {
+      let (m, mic, sky, log) = micHarness(stored: nil)
+      defer { m.stop() }
+      m.displayProvider = { [701] }
+      m.popoverOpen = true
+      m.pairhopStatusInterval = .milliseconds(10)
+      m.listening.startStep = .milliseconds(100)
+      m.pairXR()
+      m.share(true)
+      guard let helper = m.child, let pipe = log.pipes.last else { return bad("fixture helper did not start") }
+      func take(_ line: String) { _ = m.take(line, from: helper) }
+      take("ready R1:synthetic-self-test")
+      take("session 127.0.0.1")
+      take("ph-start 1")
+      sky.button = action
+      sky.capture = .capturing
+      take("voice 1")
+      pump(0.12)
+      guard drained(pipe) == "ph-skydive 1 starting\n" else { return bad("fixture did not reach startup") }
+
+      m.listening.toggle()
+      guard drained(pipe) == "ph-skydive 1 unconfirmed\n", m.listening.presses == 1 else {
+        return bad("hotkey cancellation left startup active")
+      }
+      sky.button = .start
+      sky.capture = .idle
+      pump(0.16)
+      guard drained(pipe) == "ph-skydive 1 idle\n", m.voice, mic.cableCurrent, m.listening.presses == 1 else {
+        return bad("local stop did not settle to idle while keeping device voice on")
+      }
+    }
+    return true
+  }
+
+  private func testPrivateSkydiveHotkeyRestart() -> Bool {
+    func bad(_ label: String) -> Bool { print("FAIL private Skydive hotkey restart: " + label); return false }
+    let (m, mic, sky, log) = micHarness(stored: nil)
+    defer { m.stop() }
+    m.displayProvider = { [701] }
+    m.popoverOpen = true
+    m.pairhopStatusInterval = .milliseconds(10)
+    m.listening.startStep = .milliseconds(20)
+    m.pairXR()
+    m.share(true)
+    guard let helper = m.child, let pipe = log.pipes.last else { return bad("fixture helper did not start") }
+    func take(_ line: String) { _ = m.take(line, from: helper) }
+    take("ready R1:synthetic-self-test")
+    take("session 127.0.0.1")
+    take("ph-start 1")
+    _ = drained(pipe)
+
+    sky.button = .stop
+    sky.capture = .capturing
+    take("voice 1")
+    pump(0.4)
+    guard drained(pipe) == "ph-skydive 1 starting\nph-skydive 1 listening\n" else { return bad("initial listening") }
+    func hotkeyStop() -> Bool {
+      m.listening.toggle()
+      sky.button = .start
+      sky.capture = .idle
+      pump(0.1)
+      return drained(pipe) == "ph-skydive 1 unconfirmed\nph-skydive 1 idle\n"
+    }
+    guard hotkeyStop() else { return bad("hotkey stop") }
+
+    // A Mute button without capture (where CoreAudio can say) is not listening.
+    let presses = m.listening.presses
+    m.listening.toggle()
+    sky.button = .stop
+    if #available(macOS 14.2, *) {
+      sky.capture = .unknown
+      pump(0.2)
+      guard drained(pipe) == "ph-skydive 1 starting\n" else { return bad("unverified restart") }
+      sky.capture = .capturing
+      pump(0.3)
+      guard drained(pipe) == "ph-skydive 1 listening\n" else { return bad("verified restart") }
+    } else {
+      pump(0.4)
+      guard drained(pipe) == "ph-skydive 1 starting\nph-skydive 1 listening\n" else { return bad("verified restart") }
+    }
+    guard m.listening.presses == presses, mic.cableCurrent else { return bad("restart pressed or moved the input") }
+
+    // The hotkey again during the check cancels it.
+    guard hotkeyStop() else { return bad("second hotkey stop") }
+    m.listening.toggle()
+    sky.button = .stop
+    sky.capture = .capturing
+    pump(0.03)
+    guard drained(pipe) == "ph-skydive 1 starting\n" else { return bad("second restart") }
+    guard hotkeyStop() else { return bad("cancel during restart") }
+    pump(0.2)
+    guard drained(pipe).isEmpty else { return bad("cancelled restart came back") }
+
+    // A short pulse is not listening, and Start is pressed only once.
+    let before = m.listening.presses
+    m.listening.toggle()
+    pump(0.05)
+    sky.button = .stop
+    sky.capture = .capturing
+    pump(0.03)
+    sky.button = .start
+    sky.capture = .idle
+    pump(1.2)
+    guard drained(pipe) == "ph-skydive 1 starting\nph-skydive 1 unconfirmed\n", m.listening.presses == before + 1 else {
+      return bad("pulse reported listening or pressed twice")
+    }
+    return true
+  }
+
+  private func testPrivateSkydiveSyncOff() -> Bool {
+    func bad(_ label: String) -> Bool { print("FAIL private Skydive sync off: " + label); return false }
+    let (m, mic, sky, log) = micHarness(stored: nil)
+    defer { m.stop() }
+    m.displayProvider = { [701] }
+    m.popoverOpen = true
+    m.pairhopStatusInterval = .milliseconds(50)
+    m.listening.startStep = .milliseconds(5)
+    m.autoListen = false
+    m.pairXR()
+    m.share(true)
+    guard let helper = m.child, let pipe = log.pipes.last else { return bad("fixture helper did not start") }
+    func take(_ line: String) { _ = m.take(line, from: helper) }
+    take("ready R1:synthetic-self-test")
+    take("session 127.0.0.1")
+    take("ph-start 1")
+    sky.button = .stop
+    sky.capture = .capturing
+    pump(0.15)
+    guard drained(pipe).isEmpty else { return bad("reported a turn before voice") }
+
+    sky.button = .start
+    sky.capture = .unknown
+    take("voice 1")
+    if #available(macOS 14.2, *) {
+      guard drained(pipe) == "ph-skydive 1 unconfirmed\n" else { return bad("unverifiable was not unconfirmed at once") }
+      pump(0.15)
+      guard drained(pipe).isEmpty, m.listening.presses == 0, m.listening.menuPresses == 0 else {
+        return bad("unverifiable turn changed or pressed something")
+      }
+      sky.capture = .idle
+      pump(0.15)
+      guard drained(pipe) == "ph-skydive 1 idle\n" else { return bad("verified idle") }
+    } else {
+      pump(0.15)
+      guard drained(pipe).isEmpty, m.listening.presses == 0 else { return bad("initial idle button") }
+    }
+
+    // The person's own hotkey start: one Start press, listening only once capture is stable.
+    m.listening.toggle()
+    pump(0.02)
+    sky.button = .stop
+    sky.capture = .capturing
+    pump(0.25)
+    guard drained(pipe) == "ph-skydive 1 unconfirmed\nph-skydive 1 listening\n", m.listening.presses == 1 else {
+      return bad("hotkey start not reported")
+    }
+    // A menu-only Skydive has no button.
+    sky.button = nil
+    pump(0.15)
+    if #available(macOS 14.2, *) {
+      guard drained(pipe).isEmpty else { return bad("capture without a button dropped") }
+    } else {
+      _ = drained(pipe)
+    }
+    mic.cableCurrent = false
+    pump(0.15)
+    guard drained(pipe) == "ph-skydive 1 unconfirmed\n" else { return bad("route loss") }
+    mic.cableCurrent = true
+    sky.button = .stop
+    pump(0.25)
+    guard drained(pipe) == "ph-skydive 1 listening\n" else { return bad("route regained") }
+
+    // Voice off: never idle until the stop is verified.
+    sky.button = nil
+    sky.capture = .unknown
+    take("voice 0")
+    pump(0.3)
+    guard drained(pipe) == "ph-skydive 1 unconfirmed\n" else { return bad("idle before the stop was confirmed") }
+    sky.button = .start
+    sky.capture = .idle
+    pump(0.6)
+    guard drained(pipe) == "ph-skydive 1 idle\n" else { return bad("confirmed stop not reported") }
+
+    // A stop confirmed by the Start label alone still ends the turn.
+    if #available(macOS 14.2, *) {
+      sky.capture = .unknown
+      take("voice 1")
+      take("voice 0")
+      pump(0.6)
+      guard drained(pipe) == "ph-skydive 1 unconfirmed\nph-skydive 1 idle\n" else {
+        return bad("ended turn stayed unconfirmed")
+      }
+    }
+
+    // Sync turned off mid-voice with a stop that could not be confirmed, then listening again.
+    m.autoListen = true
+    sky.button = .stop
+    sky.capture = .capturing
+    take("voice 1")
+    pump(0.3)
+    guard drained(pipe) == "ph-skydive 1 starting\nph-skydive 1 listening\n" else { return bad("sync on start") }
+    sky.button = nil
+    sky.capture = .unknown
+    m.autoListen = false
+    pump(0.6)
+    guard drained(pipe) == "ph-skydive 1 unconfirmed\n", !m.listening.stopping else {
+      return bad("unfinished stop after sync off")
+    }
+    sky.button = .stop
+    sky.capture = .capturing
+    pump(0.3)
+    guard drained(pipe) == "ph-skydive 1 listening\n" else { return bad("no recovery after sync off") }
+    return true
+  }
+
+  private func testPrivateSkydiveHotkeyDuringRelease() -> Bool {
+    func bad(_ label: String) -> Bool { print("FAIL private Skydive hotkey during release: " + label); return false }
+    let (m, mic, sky, log) = micHarness(stored: nil)
+    defer { m.stop() }
+    m.displayProvider = { [701] }
+    m.popoverOpen = true
+    m.pairhopStatusInterval = .milliseconds(10)
+    m.listening.startStep = .milliseconds(20)
+    m.pairXR()
+    m.share(true)
+    guard let helper = m.child, let pipe = log.pipes.last else { return bad("fixture helper did not start") }
+    func take(_ line: String) { _ = m.take(line, from: helper) }
+    take("ready R1:synthetic-self-test")
+    take("session 127.0.0.1")
+    take("ph-start 1")
+    sky.button = .stop
+    sky.capture = .capturing
+    take("voice 1")
+    pump(0.4)
+    _ = drained(pipe)
+
+    sky.button = nil
+    sky.capture = .unknown
+    take("voice 0")
+    pump(0.6)
+    guard drained(pipe) == "ph-skydive 1 unconfirmed\n", m.listening.watch.active else { return bad("release did not wait") }
+    // The person's own start: the phone's ended turn never reports it.
+    m.listening.toggle()
+    sky.button = .stop
+    sky.capture = .capturing
+    pump(0.2)
+    guard drained(pipe).isEmpty else { return bad("own session reported to the viewer") }
+    m.listening.toggle()
+    sky.button = nil
+    sky.capture = .idle
+    pump(0.6)
+    guard drained(pipe) == "ph-skydive 1 idle\n", !mic.claimed else { return bad("status stayed stale after release") }
+    return true
+  }
+
   fileprivate func testQAFixes() -> Bool {
     func bad(_ label: String) -> Bool { print("FAIL qa fixes: " + label); return false }
-    var passed = true
+    var passed = testPrivateSkydiveStatus() && testPrivateSkydiveLocalStop() && testPrivateSkydiveHotkeyRestart()
+      && testPrivateSkydiveHotkeyDuringRelease()
+      && testPrivateSkydiveSyncOff()
     func run(_ block: @MainActor () -> Bool) { if !block() { passed = false } }
     let site = pairhopSite.absoluteString
     let key = String(repeating: "B", count: 43)

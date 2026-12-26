@@ -22,6 +22,7 @@ type pairhopSession struct {
 	private, demo            bool
 	control                  bool
 	pending                  string
+	skydive                  string
 	secondID                 uint32
 	secondKind               string
 	shared                   map[int]uint32
@@ -47,6 +48,10 @@ func (p *pairhopSession) hello() {
 	activePairhop.Store(p.id, p)
 	p.event("ph-start", p.id)
 	p.reply("PH1:ready")
+	if p.private {
+		p.skydive = "idle"
+		p.reply("PH1:skydive:idle")
+	}
 }
 
 func (p *pairhopSession) end() {
@@ -58,6 +63,7 @@ func (p *pairhopSession) end() {
 		p.id = 0
 		p.control = false
 		p.pending = ""
+		p.skydive = ""
 		p.secondID = 0
 		p.secondKind = ""
 		p.shared = nil
@@ -222,6 +228,39 @@ func (p *pairhopSession) releaseControl() bool {
 	p.control = false
 	p.event("ph-release", fmt.Sprintf("%d control", p.id))
 	return true
+}
+
+// Skydive state is reported by the Mac app, never accepted from a viewer.
+func acceptPairhopSkydiveStatus(line string) {
+	if !strings.HasPrefix(line, "ph-skydive ") {
+		return
+	}
+	fields := fieldsPairhop(line)
+	if len(fields) != 3 {
+		return
+	}
+	id, err := strconv.ParseUint(fields[1], 10, 64)
+	if err != nil || id == 0 || strconv.FormatUint(id, 10) != fields[1] {
+		return
+	}
+	state := fields[2]
+	switch state {
+	case "idle", "starting", "listening", "unconfirmed":
+	default:
+		return
+	}
+	session, exists := activePairhop.Load(id)
+	if !exists {
+		return
+	}
+	p := session.(*pairhopSession)
+	p.mu.Lock()
+	defer p.mu.Unlock()
+	if !p.private || p.id != id || p.skydive == state {
+		return
+	}
+	p.skydive = state
+	p.reply("PH1:skydive:" + state)
 }
 
 // Lines arrive only from the owning Mac app's stdin.
