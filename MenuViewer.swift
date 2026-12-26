@@ -18,6 +18,20 @@ enum TalkState: Equatable {
   case notice(String)
 }
 
+/// Decides whether a camera start that finishes late may still turn the camera on.
+struct MenuCameraGate {
+  struct Ticket: Equatable { let stops, backgrounds: Int }
+  private var stops = 0
+  private var backgrounds = 0
+  var ticket: Ticket { Ticket(stops: stops, backgrounds: backgrounds) }
+  mutating func stop() { stops += 1 }
+  mutating func background() { backgrounds += 1 }
+  /// The permission prompt makes the scene inactive, which stops capture. Only a real background voids it.
+  func survivesPrompt(_ old: Ticket) -> Bool { old.backgrounds == backgrounds }
+  /// Capture itself needs an active scene and no stop since the start was asked.
+  func allows(_ old: Ticket, active: Bool) -> Bool { active && old == ticket }
+}
+
 @MainActor
 final class MenuViewer: NSObject, ObservableObject, WKNavigationDelegate {
   enum Phase {
@@ -69,6 +83,7 @@ final class MenuViewer: NSObject, ObservableObject, WKNavigationDelegate {
   @Published private(set) var cameraBusy = false
   @Published private(set) var cameraNotice: String?
   private var camera: MenuCamera?
+  private var cameraGate = MenuCameraGate()
   private var cameraNoticeTimer: Task<Void, Never>?
   @Published private(set) var level: Double = 0
   private var voice: Voice?
@@ -136,6 +151,7 @@ final class MenuViewer: NSObject, ObservableObject, WKNavigationDelegate {
   /// suspends the viewer (see syncHold).
   var scene = MenuScene.active {
     didSet {
+      if scene == .background { cameraGate.background() }
       micPermission.move(to: scene == .active ? .active : scene == .background ? .background : .inactive)
       if MenuSwitchGrace.releasesControl(from: oldValue, to: scene, granted: touchControl.isGranted) {
         stopTouchControl()
@@ -1177,6 +1193,7 @@ final class MenuViewer: NSObject, ObservableObject, WKNavigationDelegate {
     cameraBusy = true
     defer { cameraBusy = false }
     do {
+      guard try await settleCameraPermission() else { return }
       try await startCamera(.back)
     } catch let failure as MenuCamera.Failure {
       endCamera(notice: failure.message, tellMac: false)
@@ -1196,12 +1213,30 @@ final class MenuViewer: NSObject, ObservableObject, WKNavigationDelegate {
     }
   }
 
+  /// First use: asks for camera access, then gives the scene a moment to become active again.
+  /// False if the app went to the background or the connection changed meanwhile.
+  private func settleCameraPermission() async throws -> Bool {
+    guard AVCaptureDevice.authorizationStatus(for: .video) == .notDetermined else { return true }
+    let ticket = cameraGate.ticket
+    let generation = connectionGeneration
+    guard await AVCaptureDevice.requestAccess(for: .video) else { throw MenuCamera.Failure.denied }
+    for _ in 0..<40 where scene != .active && cameraGate.survivesPrompt(ticket) {
+      try? await Task.sleep(for: .milliseconds(50))
+    }
+    return cameraGate.survivesPrompt(ticket) && generation == connectionGeneration
+  }
+
   private func startCamera(_ position: AVCaptureDevice.Position) async throws {
+    guard case .approved = phase, active, scene == .active, webView != nil else { return }
+    let ticket = cameraGate.ticket
+    let generation = connectionGeneration
     let shooter = camera ?? MenuCamera()
     shooter.setMicOn(talking)
     shooter.onFrame = { [weak self] packet, done in
       Task { @MainActor in
-        guard let self, self.camera === shooter, let view = self.webView else { return done() }
+        guard let self, self.camera === shooter, self.scene == .active, let view = self.webView else {
+          return done()
+        }
         view.callAsyncJavaScript(
           "return sendPhoto(packet)", arguments: ["packet": packet], in: nil, in: .page
         ) { _ in done() }
@@ -1214,7 +1249,12 @@ final class MenuViewer: NSObject, ObservableObject, WKNavigationDelegate {
       }
     }
     try await shooter.start(position: position)
-    guard case .approved = phase, active, scene != .background, webView != nil else { return shooter.stop() }
+    guard cameraGate.allows(ticket, active: scene == .active), generation == connectionGeneration,
+      case .approved = phase, active, webView != nil
+    else {
+      if camera === shooter { endCamera(notice: nil, tellMac: true) }
+      return shooter.stop()
+    }
     camera = shooter
     cameraOn = true
     cameraNotice = nil
@@ -1222,6 +1262,7 @@ final class MenuViewer: NSObject, ObservableObject, WKNavigationDelegate {
 
   /// Camera off. `tellMac` closes the camera window on the Mac.
   func endCamera(notice: String?, tellMac: Bool) {
+    cameraGate.stop()
     let was = camera != nil
     camera?.onFrame = nil
     camera?.onStopped = nil
