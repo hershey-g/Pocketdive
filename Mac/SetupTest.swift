@@ -3849,6 +3849,51 @@ private func b64(_ text: String) -> String { Data(text.utf8).base64EncodedString
       m.stop()
       return true
     }
+    // Skydive stays windowless: sustained capture alone confirms, and again after a quick re-unmute.
+    for capture in [Capture.capturing, .idle, .unknown] {
+      run {
+        let (m, _, sky, _, _) = harness()
+        menuOnly(m)
+        m.listening.startStep = .milliseconds(20)
+        var ready = 0
+        m.listening.ready = { ready += 1 }
+        sky.capture = .idle
+        trusted(m)
+        m.event("voice 1")
+        pump(0.5)
+        sky.capture = capture
+        pump(0.3)
+        let expected = capture == .capturing ? 1 : 0
+        guard ready == expected, m.listening.menuPresses == 1, m.listening.presses == 0 else { return bad("windowless start") }
+        if capture == .capturing {
+          m.event("voice 0")
+          pump(0.05)
+          m.event("voice 1")
+          pump(0.5)
+          guard ready == 2, m.listening.menuPresses == 1, m.listening.presses == 0 else { return bad("windowless re-unmute") }
+        }
+        m.stop()
+        return true
+      }
+    }
+    // The input changes after a menu start: the start is cancelled once.
+    run {
+      let (m, mic, sky, _, _) = harness()
+      menuOnly(m)
+      m.listening.startStep = .milliseconds(20)
+      var ready = 0
+      m.listening.ready = { ready += 1 }
+      trusted(m)
+      m.event("voice 1")
+      pump(0.5)
+      guard m.listening.menuPresses == 1 else { return bad("menu start before route change") }
+      mic.cableCurrent = false
+      sky.button = .pending
+      pump(0.2)
+      guard m.listening.presses == 1, ready == 0 else { return bad("route change after menu start") }
+      m.stop()
+      return true
+    }
     // Mute after a menu start that never captured: the Mac mic waits for a long quiet stretch.
     run {
       let (m, mic, sky, _, _) = harness()
