@@ -54,7 +54,7 @@ swiftc -parse-as-library "$scratch/CameraGate.swift" -o "$scratch/camera-gate-te
   {
     sed -n '/private var liveState: LiveState? {/,/^  }/p' "$root/MenuViewer.swift"
     sed -n '/private var privateLiveState: LiveState? {/,/^  }/p' "$root/Pairhop.swift"
-  } | grep -v '^ *//' | grep -o '"[^"]\+"' | sed 's/$/,/'
+  } | grep -v '^ *//' | grep -o '"[^"][^"]*"' | sed 's/$/,/'
   grep -o '\.notice("[^"]*")' "$root/MenuViewer.swift" | grep -o '"[^"]*"' | sed 's/$/,/'
   grep -A1 'stopTalking(' "$root/MenuViewer.swift" | grep -o 'notice: "[^"]*"' |
     sed 's/^notice: //; s/$/,/'

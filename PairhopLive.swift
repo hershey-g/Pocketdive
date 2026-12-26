@@ -108,8 +108,8 @@ struct LiveSessions<Target: AnyObject> {
     }
   }
 
-  // Returns before iOS has removed the activity. A background task keeps the
-  // app running until it has, or until iOS takes the time back.
+  // Returns before iOS has removed the activity. A background task asks iOS to
+  // keep the app running until it has, for a few seconds at most.
   func end() {
     Self.sessions[session] = nil
     onMute = nil
@@ -196,13 +196,19 @@ struct LiveSessions<Target: AnyObject> {
   }
 }
 
-/// One UIKit background task, released once: by the work or by expiry.
+/// One UIKit background task, released once: by the work, by expiry or after 5 seconds.
 @MainActor private final class BackgroundHold {
   private var id = UIBackgroundTaskIdentifier.invalid
 
   init(_ name: String) {
     id = UIApplication.shared.beginBackgroundTask(withName: name) { [weak self] in
       MainActor.assumeIsolated { self?.release() }
+    }
+    // A stalled ActivityKit call must not hold the task, and an expiry callback
+    // can't be counted on when this starts inside another task's expiry.
+    Task { [weak self] in
+      try? await Task.sleep(for: .seconds(5))
+      self?.release()
     }
   }
 
