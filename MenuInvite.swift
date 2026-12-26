@@ -122,13 +122,48 @@ struct MenuAnswer: Encodable {
   /// The phone's name, cleaned (see MenuNames). Display only on the Mac. Sent on EVERY join, a resume
   /// included, and absent only when the name is missing. Old helpers ignore it.
   var device: String?
+  /// True or absent. Asks a Mac that offered it to free its listener early if the connection is
+  /// still stuck, because this phone will retry. Only on an eligible attempt (see MenuFastRetry).
+  var fastRetry: Bool?
 
   /// The answer for one join. The three flags are first-join only; `device` is always included.
-  static func make(nonce: String, answer: MenuDescription, resuming: Bool, device: String?) -> MenuAnswer {
+  static func make(
+    nonce: String, answer: MenuDescription, resuming: Bool, device: String?, fastRetry: Bool = false
+  ) -> MenuAnswer {
     MenuAnswer(
       nonce: nonce, answer: answer, native: MenuTrust.nativeFlag(resuming: resuming),
       repeats: MenuTrust.repeatsFlag(resuming: resuming), entry: MenuTrust.entryFlag(resuming: resuming),
-      device: MenuNames.clean(device))
+      device: MenuNames.clean(device), fastRetry: fastRetry ? true : nil)
+  }
+}
+
+/// One early retry, for the first attempt of a saved Start session and the first resume after each
+/// valid welcome. Failed attempts never restore it.
+struct MenuFastRetry {
+  /// The page's 8 s timer, the reconnect backoff (up to 2 s here), the 10 s a new attempt needs
+  /// (MenuTrust.savedBudget) and a few seconds for the answer and wake requests.
+  static let neededSeconds = 23.0
+  private var started = false
+  private var rearmed = false
+  private var eligible = false
+
+  /// Call once as each reconnect attempt starts.
+  mutating func attempt(savedStart: Bool) {
+    eligible = rearmed || (savedStart && !started)
+    rearmed = false
+    started = true
+  }
+
+  /// Call on a valid welcome: the next attempt is the first resume of an approved session.
+  mutating func welcomed() {
+    rearmed = true
+    eligible = false
+  }
+
+  /// Whether this attempt's answer opts in. `remaining` is what is left of the reconnect window.
+  func optsIn(offered: Bool?, resuming: Bool, remaining: Double?) -> Bool {
+    guard eligible, resuming, offered == true, let remaining else { return false }
+    return remaining >= Self.neededSeconds
   }
 }
 
@@ -276,6 +311,21 @@ protocol TrustedItems: AnyObject {
   func add(_ account: String, link: String, id: String) throws
   func delete(_ account: String)
   func rename(_ from: String, to: String) throws
+}
+
+/// Signaling waits in milliseconds. A resume's Mac is already awake, so the first few waits are short.
+enum MenuPace {
+  static let quick = [120, 200, 320]
+
+  /// The wait after the empty offer read number `miss` (from 0).
+  static func offerDelay(resuming: Bool, miss: Int) -> Int {
+    resuming && quick.indices.contains(miss) ? quick[miss] : 500
+  }
+
+  /// The waits between hello posts answered 410. A resume keeps the same 25.3 s total as 23 waits of 1.1 s.
+  static func helloDelays(resuming: Bool) -> [Int] {
+    resuming ? quick + Array(repeating: 1100, count: 22) + [460] : [350, 650, 900, 1250, 1650]
+  }
 }
 
 /// Pure deciders for the trusted iPhone flow. The long-lived trust key T works like a recovery

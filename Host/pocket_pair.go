@@ -48,6 +48,23 @@ type pocketRoom struct {
 	// The six digits minted for this fresh pairing. Shown only on the Mac
 	// (pipe event `code`), never in the link, the QR, the Worker or a trace.
 	code string
+	// Both sides agreed, on a saved reconnect, to give up early on ICE that
+	// never leaves new or checking. Set by negotiate. Never set for a QR.
+	fastRetry bool
+	// This attempt resumes a saved pairing (no QR). Set by negotiate, it
+	// shortens the first few empty reads.
+	resume bool
+}
+
+// readDelay is the wait after the empty-slot read number miss (from 0). A
+// resume's phone is already awake, so its hello and answer are polled quickly
+// at first. Everything else keeps the usual cadence.
+func readDelay(resume bool, slot string, miss int) time.Duration {
+	quick := [...]time.Duration{120 * time.Millisecond, 200 * time.Millisecond, 320 * time.Millisecond}
+	if resume && (slot == "hello" || slot == "answer") && miss >= 0 && miss < len(quick) {
+		return quick[miss]
+	}
+	return 650 * time.Millisecond
 }
 
 // The phone's sealed answer. "native" is the Pairhop iPhone app declaring
@@ -59,6 +76,8 @@ type pocketAnswer struct {
 	Native  bool `json:"native"`
 	Repeats bool `json:"repeats"`
 	Entry   bool `json:"entry"`
+	// Honoured only on a saved reconnect, where the offer advertised it.
+	FastRetry bool `json:"fastRetry"`
 	// Display name of the phone (UIDevice name). Untrusted text: cleaned on receipt, never traced.
 	Device string `json:"device"`
 }
@@ -138,7 +157,8 @@ func (r *pocketRoom) end() {
 	_, _ = r.api(ctx, "end", "", "")
 }
 func (r *pocketRoom) read(ctx context.Context, slot string, to any) error {
-	for retries := 0; ; {
+	for retries, misses := 0, 0; ; {
+		delay := 650 * time.Millisecond
 		result, err := r.api(ctx, "read", slot, "")
 		if err != nil {
 			retries++
@@ -150,11 +170,13 @@ func (r *pocketRoom) read(ctx context.Context, slot string, to any) error {
 			if result.Box != "" {
 				return r.open(slot, result.Box, to)
 			}
+			delay = readDelay(r.resume, slot, misses)
+			misses++
 		}
 		select {
 		case <-ctx.Done():
 			return ctx.Err()
-		case <-time.After(650 * time.Millisecond):
+		case <-time.After(delay):
 		}
 	}
 }
@@ -179,10 +201,13 @@ func (r *pocketRoom) seal(slot string, value any) (string, error) {
 	data := r.box.Seal(iv, iv, raw, []byte(slot))
 	return base64.StdEncoding.EncodeToString(data), nil
 }
-func (r *pocketRoom) offer(ctx context.Context, nonce string, desc *webrtc.SessionDescription, ice []webrtc.ICEServer) error {
+func (r *pocketRoom) offer(ctx context.Context, nonce string, desc *webrtc.SessionDescription, ice []webrtc.ICEServer, resume bool) error {
 	value := map[string]any{"nonce": nonce, "offer": desc}
 	if len(ice) > 0 {
 		value["iceServers"] = ice
+	}
+	if resume {
+		value["fastRetry"] = true
 	}
 	ciphertext, err := r.seal("offer", value)
 	if err != nil {
@@ -386,6 +411,7 @@ func awaitGather(ctx context.Context, complete <-chan struct{}, tally *gatherTal
 }
 
 func (r *pocketRoom) negotiate(ctx context.Context, qr string, bind func(*webrtc.PeerConnection) error, forceTURN bool) (*webrtc.PeerConnection, error) {
+	r.resume = qr == ""
 	created, e := r.api(ctx, "create", "", "")
 	if e != nil {
 		return nil, e
@@ -492,7 +518,7 @@ func (r *pocketRoom) negotiate(ctx context.Context, qr string, bind func(*webrtc
 	if e = awaitGather(ctx, gathered, tally, gatherMaxWait); e != nil {
 		return nil, e
 	}
-	if e = r.offer(ctx, nonce, pc.LocalDescription(), extra); e != nil {
+	if e = r.offer(ctx, nonce, pc.LocalDescription(), extra, qr == ""); e != nil {
 		return nil, e
 	}
 	trace("pairing offer posted")
@@ -507,6 +533,7 @@ func (r *pocketRoom) negotiate(ctx context.Context, qr string, bind func(*webrtc
 	r.native = answer.Native
 	r.repeats = answer.Repeats
 	r.entry = answer.Entry
+	r.fastRetry = qr == "" && answer.FastRetry
 	r.device = cleanName(answer.Device)
 	success = true
 	return pc, nil

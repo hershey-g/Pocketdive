@@ -77,6 +77,7 @@ final class MenuViewer: NSObject, ObservableObject, WKNavigationDelegate {
   private var retry: Task<Void, Never>?
   private var reconnectUntil: ContinuousClock.Instant?
   private var failures = 0
+  private var fastRetry = MenuFastRetry()
   private var active = false
   private var closed = false {
     didSet { syncHold() }
@@ -426,6 +427,8 @@ final class MenuViewer: NSObject, ObservableObject, WKNavigationDelegate {
       stage: stage,
       fallback: "Your Mac didn’t answer. Open the Pairhop menu, keep it open and scan the new QR."))
     view.loadFileURL(document, allowingReadAccessTo: document)
+    // A resume joins while the viewer loads. A first pairing joins once it has finished.
+    if resuming { startJoin(invite, view: view, resuming: true) }
   }
 
   /// A trusted wake that was never answered gives up when the reconnect window ends, not a
@@ -455,6 +458,7 @@ final class MenuViewer: NSObject, ObservableObject, WKNavigationDelegate {
       return
     }
     phase = .reconnecting
+    fastRetry.attempt(savedStart: awaitingSavedMac)
     let delay = failures == 0 ? 0 : min(12, 1 << min(failures - 1, 4))
     #if DEBUG
       menuTrace("reconnect in \(delay)s")
@@ -626,12 +630,15 @@ final class MenuViewer: NSObject, ObservableObject, WKNavigationDelegate {
         pass(code)
       }
     }
-    guard active, !closed, webView === self.webView, let invite, attempt == nil else { return }
-    let resuming = recovery != nil
+    if let invite { startJoin(invite, view: webView, resuming: recovery != nil) }
+  }
+
+  private func startJoin(_ invite: MenuInvite, view webView: WKWebView, resuming: Bool) {
+    guard active, !closed, webView === self.webView, attempt == nil else { return }
     let savedMac = awaitingSavedMac
     attempt = Task { [weak self, weak webView] in
       do {
-        try await MenuSignaling(invite: invite).join(resuming: resuming, onHello: {
+        let fast = try await MenuSignaling(invite: invite).join(resuming: resuming, onHello: {
           try Task.checkCancellation()
           guard let self, let webView, webView === self.webView else { throw CancellationError() }
           if savedMac, let until = self.reconnectUntil,
@@ -639,13 +646,19 @@ final class MenuViewer: NSObject, ObservableObject, WKNavigationDelegate {
           {
             self.arm(seconds, MenuTrust.unreachableMessage)
           }
+        }, fastRetry: { offer in
+          guard let self, let webView, webView === self.webView else { return false }
+          return self.fastRetry.optsIn(
+            offered: offer.fastRetry, resuming: resuming,
+            remaining: self.reconnectUntil.map { ($0 - .now) / .seconds(1) })
         }) { offer in
           guard let self, let webView else { throw CancellationError() }
+          if resuming { try await self.waitForPage(webView) }
           return try await self.answer(offer, view: webView, resuming: resuming)
         }
         try Task.checkCancellation()
         _ = try await webView?.callAsyncJavaScript(
-          "answerSent()", arguments: [:], in: nil, contentWorld: .page)
+          "answerSent(fast)", arguments: ["fast": fast], in: nil, contentWorld: .page)
       } catch {
         #if DEBUG
           menuTrace("join failed: \(String(describing: error))")
@@ -655,6 +668,16 @@ final class MenuViewer: NSObject, ObservableObject, WKNavigationDelegate {
         self?.interrupted(known?.errorDescription ?? self?.failureText(.couldNotConnect) ?? MenuTrust.message(.couldNotConnect, canReconnect: false, pairing: true),
           lost: true, error: known)
       }
+    }
+  }
+
+  /// A resume's offer can arrive before its page has loaded. Stop, suspend or a new view ends the wait.
+  private func waitForPage(_ view: WKWebView) async throws {
+    while true {
+      try Task.checkCancellation()
+      guard active, !closed, view === webView else { throw CancellationError() }
+      if pageLoaded { return }
+      try await Task.sleep(for: .milliseconds(20))
     }
   }
 
@@ -715,6 +738,7 @@ final class MenuViewer: NSObject, ObservableObject, WKNavigationDelegate {
         // Save before the first ping acknowledges the Mac's key rotation.
         do { try Vault.saveRecovery(updated) } catch { Vault.clearRecovery() }
         recovery = updated
+        fastRetry.welcomed()
       }
       invite = nil
       everApproved = true

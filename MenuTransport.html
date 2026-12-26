@@ -18,6 +18,7 @@ let displays = 1, selected = 0, voice = false, turn = "", micOn = false
 let zoomDetail = false, wantsDetail = false
 let pairhopOffered = false, pairhopReady = false, pairhopGranted = false
 let pairhopRequested = false, displayed = -1, delivered = -1
+let stuckTimer, progressed = false
 
 function close() {
   if (closed) return
@@ -27,6 +28,7 @@ function close() {
   clearInterval(routeTimer)
   clearTimeout(routeFirst)
   clearTimeout(closeTimer)
+  clearTimeout(stuckTimer)
   parts = []
   peer?.close()
 }
@@ -111,7 +113,22 @@ function announceReady() {
   }
 }
 
-function answerSent() {
+// ICE still getting started, with nothing connected yet.
+function stuck() {
+  return !closed && !progressed && ["new", "checking"].includes(peer?.iceConnectionState)
+}
+
+// Sticky: once anything connected, the normal timeouts apply.
+function progress() {
+  progressed = true
+  clearTimeout(stuckTimer)
+}
+
+// fastRetry is true only when the sealed answer told the Mac this phone retries early.
+function answerSent(fastRetry) {
+  if (fastRetry === true && stuckTimer === undefined && stuck()) {
+    stuckTimer = setTimeout(() => { if (stuck()) stop("connection") }, 8000)
+  }
   ready = true
   announceReady()
 }
@@ -455,6 +472,7 @@ function bind(channel) {
     return
   }
   channels[channel.label] = channel
+  progress()
   channel.binaryType = "arraybuffer"
   channel.onmessage = channel.label === "pocketdive" ? controlMessage : pictureMessage
   channel.onerror = channel.onclose = () => stop("connection")
@@ -467,7 +485,11 @@ async function answerOffer(offer, iceServers, recover = false) {
   resuming = recover
   peer = new RTCPeerConnection({ iceServers, bundlePolicy: "max-bundle" })
   peer.ondatachannel = ({ channel }) => bind(channel)
+  peer.oniceconnectionstatechange = () => {
+    if (["connected", "completed"].includes(peer.iceConnectionState)) progress()
+  }
   peer.onconnectionstatechange = () => {
+    if (peer.connectionState === "connected") progress()
     if (peer.connectionState === "failed") stop("connection")
   }
   await peer.setRemoteDescription(offer)

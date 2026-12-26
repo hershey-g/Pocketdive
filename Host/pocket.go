@@ -34,6 +34,10 @@ var trustResendEvery = 3 * time.Second
 
 const trustResendMax = 3
 
+// fastRetryWait is how long after negotiation an agreed saved reconnect may sit
+// with ICE still new or checking before the attempt is dropped for a new one.
+var fastRetryWait = 6 * time.Second
+
 const pictureChunk = 12 * 1024
 const maxDisplayJPEG = 2 * 1024 * 1024
 
@@ -264,14 +268,16 @@ func connectPocket(parent context.Context, room *pocketRoom, qr, secret string, 
 	trace("negotiated after %dms", time.Since(began).Milliseconds())
 	defer pc.Close()
 	go room.end()
-	for i := 0; i < 2; i++ {
-		select {
-		case <-ready:
-		case <-pairing.Done():
-			trace("channels not open after %dms ice=%s pc=%s dtls=%s", time.Since(began).Milliseconds(),
-				pc.ICEConnectionState().String(), pc.ConnectionState().String(), pc.SCTP().Transport().State().String())
-			return failed
-		}
+	var early <-chan time.Time
+	if room.fastRetry {
+		timer := time.NewTimer(fastRetryWait)
+		defer timer.Stop()
+		early = timer.C
+	}
+	if !awaitChannels(pairing, ready, early, pc.ICEConnectionState) {
+		trace("channels not open after %dms ice=%s pc=%s dtls=%s", time.Since(began).Milliseconds(),
+			pc.ICEConnectionState().String(), pc.ConnectionState().String(), pc.SCTP().Transport().State().String())
+		return failed
 	}
 	// The scanning client has proved possession of the QR key and completed
 	// DTLS. Wait for the menu to remove the code before capturing anything.
@@ -338,6 +344,26 @@ func connectPocket(parent context.Context, room *pocketRoom, qr, secret string, 
 		}
 	}
 	return err
+}
+
+// awaitChannels waits for both data channels to open. When early fires and ICE
+// is still new or checking it gives up. A transport that got further keeps the
+// whole of ctx. A nil early never fires.
+func awaitChannels(ctx context.Context, ready <-chan struct{}, early <-chan time.Time, state func() webrtc.ICEConnectionState) bool {
+	for open := 0; open < 2; {
+		select {
+		case <-ready:
+			open++
+		case <-early:
+			early = nil
+			if s := state(); s == webrtc.ICEConnectionStateNew || s == webrtc.ICEConnectionStateChecking {
+				return false
+			}
+		case <-ctx.Done():
+			return false
+		}
+	}
+	return true
 }
 
 // Only the connected phone receives this single-use number, inside DTLS.

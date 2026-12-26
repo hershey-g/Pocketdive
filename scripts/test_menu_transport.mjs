@@ -7,7 +7,7 @@ import { createContext, runInContext } from "node:vm"
 const html = readFileSync(new URL("../MenuTransport.html", import.meta.url), "utf8")
 const script = html.match(/<script>([\s\S]*?)<\/script>/)[1]
 
-async function connection(resuming = false) {
+async function connection(resuming = false, channels = true) {
   let peer
   const events = []
   const sent = []
@@ -42,10 +42,10 @@ async function connection(resuming = false) {
     peer.ondatachannel({ channel })
     return channel
   }
-  const control = add("pocketdive")
-  const pictures = add("pictures")
+  const control = channels ? add("pocketdive") : undefined
+  const pictures = channels ? add("pictures") : undefined
   return {
-    context, control, pictures, events, sent, peer,
+    context, control, pictures, events, sent, peer, add,
     open(channel) {
       channel.readyState = "open"
       channel.onopen()
@@ -1007,4 +1007,116 @@ test("a second mic start cannot overlap or send stale audio into a new turn", as
   } finally {
     context.close()
   }
+})
+
+// A resume whose channels have not arrived, with timers the test runs by hand.
+async function stuckConnection(state = "checking") {
+  const session = await connection(true, false)
+  const timers = new Map()
+  let next = 0
+  session.context.setTimeout = (run, delay) => {
+    timers.set(++next, { run, delay })
+    return next
+  }
+  session.context.clearTimeout = id => timers.delete(id)
+  session.peer.iceConnectionState = state
+  return {
+    ...session,
+    timers,
+    fire() {
+      for (const [id, timer] of [...timers]) {
+        timers.delete(id)
+        timer.run()
+      }
+    },
+    ice(value) {
+      session.peer.iceConnectionState = value
+      session.peer.oniceconnectionstatechange()
+    },
+  }
+}
+
+test("fast retry: ICE still new or checking after 8 s ends the connection once", async () => {
+  for (const state of ["new", "checking"]) {
+    const session = await stuckConnection(state)
+    session.context.answerSent(true)
+    session.context.answerSent(true)
+    assert.deepEqual([...session.timers.values()].map(t => t.delay), [8000])
+    session.fire()
+    assert.deepEqual(session.events.map(e => [e.kind, e.value]), [["ended", "connection"]])
+    assert.equal(session.peer.closed, true)
+  }
+})
+
+test("fast retry: legacy, fresh and later attempts keep the normal timeouts", async () => {
+  for (const flag of [undefined, false, "true", 1]) {
+    const session = await stuckConnection()
+    session.context.answerSent(flag)
+    assert.equal(session.timers.size, 0)
+  }
+})
+
+test("fast retry: progress or close cancels the timer", async () => {
+  const progress = {
+    "ICE connected": s => s.ice("connected"),
+    "ICE completed": s => s.ice("completed"),
+    "peer connected": s => {
+      s.peer.connectionState = "connected"
+      s.peer.onconnectionstatechange()
+    },
+    "a channel": s => s.add("pocketdive"),
+    "close": s => s.context.close(),
+    "leave": s => s.context.leave(),
+  }
+  for (const [name, happen] of Object.entries(progress)) {
+    const session = await stuckConnection()
+    session.context.answerSent(true)
+    assert.equal(session.timers.size, 1, name)
+    happen(session)
+    assert.equal(session.timers.size, 0, name)
+    assert.equal(session.value("ended"), undefined, name)
+  }
+})
+
+test("fast retry: progress before the answer is posted never arms, even if ICE checks again", async () => {
+  for (const happen of [s => s.ice("connected"), s => s.add("pictures")]) {
+    const session = await stuckConnection()
+    happen(session)
+    session.peer.iceConnectionState = "checking"
+    session.context.answerSent(true)
+    assert.equal(session.timers.size, 0)
+  }
+})
+
+test("fast retry: a state that moved on without an event is left alone", async () => {
+  for (const state of ["connected", "disconnected"]) {
+    const session = await stuckConnection()
+    session.context.answerSent(true)
+    session.peer.iceConnectionState = state
+    session.fire()
+    assert.equal(session.value("ended"), undefined)
+  }
+})
+
+test("fast retry: Swift passes the sealed decision to the page", () => {
+  const swift = readFileSync(new URL("../MenuViewer.swift", import.meta.url), "utf8")
+  assert.match(swift, /let fast = try await MenuSignaling\(invite: invite\)\.join\(/)
+  assert.match(swift, /"answerSent\(fast\)", arguments: \["fast": fast\]/)
+})
+
+test("fast retry: only a valid welcome restores eligibility", () => {
+  const swift = readFileSync(new URL("../MenuViewer.swift", import.meta.url), "utf8")
+  assert.equal(swift.split("fastRetry.welcomed()").length, 2)
+  const at = swift.indexOf("fastRetry.welcomed()")
+  assert.ok(at > swift.indexOf("The Mac could not renew the session."))
+  assert.ok(at > swift.indexOf("recovery = updated\n"))
+})
+
+test("fast retry: join keeps both the hello pacing and the opt-in", () => {
+  const swift = readFileSync(new URL("../MenuSignaling.swift", import.meta.url), "utf8")
+  assert.match(swift, /let retryDelays = MenuPace\.helloDelays\(resuming: resuming\)/)
+  assert.match(swift, /try await postHello\(hello, using: session, retryDelays: retryDelays\)/)
+  assert.match(swift, /private func postHello\(_ hello: Request, using session: URLSession, retryDelays: \[Int\]\)/)
+  assert.match(swift, /let fast = await fastRetry\(offer\)/)
+  assert.match(swift, /device: device, fastRetry: fast\)/)
 })

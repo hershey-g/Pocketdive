@@ -151,6 +151,62 @@ extension TrustTests {
     check("answer: no device key when missing", nameless["device"] == nil)
     check("answer: nonce and answer kept", resume["nonce"] as? String == "n" && resume["answer"] != nil)
     pairedCardDetail()
+    fastRetryChecks()
+  }
+
+  static func fastRetryChecks() {
+    let sdp = MenuDescription(type: "answer", sdp: "x")
+    for resuming in [false, true] {
+      let plain = answerJSON(MenuAnswer.make(nonce: "n", answer: sdp, resuming: resuming, device: nil))
+      check("fast retry: no key by default, resuming \(resuming)", plain["fastRetry"] == nil)
+    }
+    let opted = answerJSON(MenuAnswer.make(nonce: "n", answer: sdp, resuming: true, device: nil, fastRetry: true))
+    check("fast retry: key is true when opted in", opted["fastRetry"] as? Bool == true)
+
+    var retry = MenuFastRetry()
+    func opts(_ offered: Bool? = true, resuming: Bool = true, remaining: Double? = 35) -> Bool {
+      retry.optsIn(offered: offered, resuming: resuming, remaining: remaining)
+    }
+    check("fast retry: nothing before an attempt", !opts())
+    retry.attempt(savedStart: true)
+    check("fast retry: first saved start opts in", opts())
+    check("fast retry: needs the Mac's offer", !opts(nil) && !opts(false))
+    check("fast retry: resume only", !opts(resuming: false))
+    check("fast retry: needs a window", !opts(remaining: nil))
+    check("fast retry: enough time left", opts(remaining: MenuFastRetry.neededSeconds))
+    check("fast retry: too little time left", !opts(remaining: MenuFastRetry.neededSeconds - 0.1))
+    retry.attempt(savedStart: true)
+    check("fast retry: a later attempt keeps normal timeouts", !opts())
+
+    retry = MenuFastRetry()
+    retry.attempt(savedStart: false)
+    check("fast retry: not a saved start", !opts())
+    retry.attempt(savedStart: true)
+    check("fast retry: only the first attempt counts", !opts())
+
+    // A valid welcome restores one eligible attempt: the first resume of the approved session.
+    retry = MenuFastRetry()
+    retry.attempt(savedStart: false)
+    retry.welcomed()
+    check("fast retry: a welcome alone does not opt in", !opts())
+    retry.attempt(savedStart: false)
+    check("fast retry: first resume after a welcome opts in", opts(remaining: 120))
+    check("fast retry: after a welcome still needs the offer", !opts(nil) && !opts(false))
+    check("fast retry: after a welcome still resume only", !opts(resuming: false))
+    check("fast retry: after a welcome still needs time", !opts(remaining: MenuFastRetry.neededSeconds - 0.1))
+    retry.attempt(savedStart: false)
+    check("fast retry: a failed resume does not restore it", !opts())
+    retry.attempt(savedStart: false)
+    check("fast retry: nor do later failures", !opts())
+    retry.welcomed()
+    retry.attempt(savedStart: false)
+    check("fast retry: the next welcome restores it", opts())
+
+    retry = MenuFastRetry()
+    retry.attempt(savedStart: true)
+    retry.attempt(savedStart: true)
+    retry.attempt(savedStart: true)
+    check("fast retry: failed saved starts never restore it", !opts())
   }
 
   static func pairedCardDetail() {

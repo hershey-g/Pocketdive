@@ -268,5 +268,15 @@ extension TrustTests {
     // Gate fix pass: the phone outlasts the Mac's 90 s digit window.
     check("digits: phone waits longer than the Mac", MenuTrust.digitWaitSeconds > MenuTrust.macDigitWaitSeconds)
     check("digits: phone waits 100 s", MenuTrust.digitWaitSeconds == 100)
+
+    // Resume signaling pace: a few quick waits, then the usual cadence.
+    check("pace: resume offer",
+      (0..<5).map { MenuPace.offerDelay(resuming: true, miss: $0) } == [120, 200, 320, 500, 500])
+    check("pace: fresh offer",
+      (0..<5).allSatisfy { MenuPace.offerDelay(resuming: false, miss: $0) == 500 })
+    let hellos = MenuPace.helloDelays(resuming: true)
+    check("pace: resume hello starts quick then usual", Array(hellos.prefix(5)) == [120, 200, 320, 1100, 1100])
+    check("pace: resume hello window and bound", hellos.reduce(0, +) == 23 * 1100 && hellos.count == 26)
+    check("pace: fresh hello unchanged", MenuPace.helloDelays(resuming: false) == [350, 650, 900, 1250, 1650])
   }
 }

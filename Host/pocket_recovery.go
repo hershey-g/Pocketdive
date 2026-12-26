@@ -24,20 +24,33 @@ type pocketRecovery struct {
 	// Back-off survives failed attempts in one helper. See nextPause.
 	began    time.Time
 	errPause time.Duration
+	// An accepted authenticated wake, trusted or rotating, arms one short
+	// fast-poll burst for the next wait, to catch the phone's followup if the attempt fails.
+	burst      bool
+	burstUntil time.Time
 }
+
+const (
+	burstWindow = 6 * time.Second
+	// Longest pause while only the trust mailbox is waited on. 15 empty reads
+	// a minute, far under the service's per-IP limit.
+	idleTrustPause = 4 * time.Second
+)
 
 // A connection that really came up means the phone is around: start the poll
 // schedule over. Failed attempts never call this.
 func (r *pocketRecovery) connected() {
 	r.began = time.Time{}
 	r.errPause = 0
+	r.burst, r.burstUntil = false, time.Time{}
 }
 
 // nextPause is the wait before the next poll. The schedule (0.8 s, 3 s after
 // 15 s, 12 s after 2 min) runs from the first wait and is not reset by a failed
 // attempt. When every poll in a round failed (offline, 429, 5xx) the pause
 // doubles, up to 30 s (under the phone's 40 s trusted wake window), and stays
-// doubled until a poll succeeds.
+// doubled until a poll succeeds. Successful polls are faster during a burst,
+// and never slower than 4 s while the trust mailbox is the only one.
 func (r *pocketRecovery) nextPause(failed bool) time.Duration {
 	if r.began.IsZero() {
 		r.began = time.Now()
@@ -52,10 +65,22 @@ func (r *pocketRecovery) nextPause(failed bool) time.Duration {
 	if failed {
 		r.errPause = max(2*r.errPause, 2*pause)
 		r.errPause = min(r.errPause, maxErrorPause)
-	} else {
-		r.errPause = 0
+		return max(pause, r.errPause)
 	}
-	return max(pause, r.errPause)
+	r.errPause = 0
+	switch {
+	case time.Now().Before(r.burstUntil):
+		return 800 * time.Millisecond
+	case r.trustOnly():
+		return min(pause, idleTrustPause)
+	}
+	return pause
+}
+
+// trustOnly means no session has left a rotating mailbox to poll as well.
+func (r *pocketRecovery) trustOnly() bool {
+	return r.trust != nil && r.room != nil && r.isTrust(r.room) &&
+		(r.previous == nil || r.isTrust(r.previous))
 }
 
 // The cap sits under the phone's 40 s trusted wake window, so a wake written
@@ -111,6 +136,7 @@ func (r *pocketRecovery) request(mailbox *pocketRoom, reply pocketReply) (*pocke
 		return nil, nil
 	}
 	r.last = value
+	r.burst = true
 	trace("wake accepted trusted=%t", trust)
 	if trust {
 		// The trust mailbox never replaces the rotating one.
@@ -127,6 +153,12 @@ func (r *pocketRecovery) request(mailbox *pocketRoom, reply pocketReply) (*pocke
 }
 
 func (r *pocketRecovery) wait(ctx context.Context) (*pocketRoom, error) {
+	// The burst clock starts here, not at the wake: the attempt in between may
+	// take longer than the whole window.
+	r.burstUntil = time.Time{}
+	if r.burst {
+		r.burst, r.burstUntil = false, time.Now().Add(burstWindow)
+	}
 	for {
 		polled := map[string]bool{}
 		failed, answered := false, false
