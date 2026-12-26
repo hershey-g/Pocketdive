@@ -882,12 +882,14 @@ struct PointerPacer {
   static let interval = 0.05
   private var sent = -Double.infinity
   private var action: String?
-  private var move: (command: String, since: Double)?
+  private var move: (command: String, due: Double)?
 
   mutating func offer(_ command: String, isMove: Bool, now: Double) {
     if isMove {
-      // The delay before the first move lets a second finger cancel it. Later spots keep its turn.
-      move = (command, move?.since ?? now)
+      // The first move of a swipe waits so a second finger can cancel it. While moving, keep the
+      // 20 Hz beat from the last send. Newer spots never postpone a waiting one.
+      let moving = now - sent < 2 * Self.interval
+      move = (command, move?.due ?? (moving ? sent + Self.interval : now + Self.interval))
     } else {
       // The action carries its own position, so an older waiting move is obsolete.
       action = command
@@ -899,12 +901,12 @@ struct PointerPacer {
   func wait(now: Double) -> Double? {
     let open = sent + Self.interval
     if action != nil { return max(0, open - now) }
-    if let move { return max(0, max(open, move.since + Self.interval) - now) }
+    if let move { return max(0, max(open, move.due) - now) }
     return nil
   }
 
   mutating func take(now: Double) -> String? {
-    guard let wait = wait(now: now), wait <= 0.001 else { return nil }
+    guard let delay = wait(now: now), delay <= 0.001 else { return nil }
     sent = now
     if let command = action {
       action = nil
