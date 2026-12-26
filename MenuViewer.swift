@@ -1176,7 +1176,7 @@ final class MenuViewer: NSObject, ObservableObject, WKNavigationDelegate {
     talk = state
     statusTimer?.cancel()
     statusTimer = Task { [weak self] in
-      try? await Task.sleep(for: .milliseconds(6500))
+      try? await Task.sleep(for: state == .starting ? .seconds(20) : .milliseconds(6500))
       guard !Task.isCancelled, let self, self.talk == state else { return }
       self.pendingStop = ""
       self.talk = .notice("Check Skydive on your Mac. It may not have heard the change.")
