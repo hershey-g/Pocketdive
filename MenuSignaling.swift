@@ -120,7 +120,7 @@ struct MenuSignaling {
       bytes.map { String(format: "%02x", $0) }.joined()
     }
     let hello = Request(action: "send", id: invite.id, slot: "hello", box: try invite.seal("hello", nonce))
-    let retryDelays = resuming ? Array(repeating: 1100, count: 23) : [350, 650, 900, 1250, 1650]
+    let retryDelays = MenuPace.helloDelays(resuming: resuming)
     try await postHello(hello, using: session, retryDelays: retryDelays)
 
     try await onHello()
@@ -129,6 +129,7 @@ struct MenuSignaling {
     // seen the room yet. Like the Mac helper, retry a few times before giving
     // up; starting over would rotate the key the Mac is already working on.
     var misses = 0
+    var empty = 0
     while !Task.isCancelled {
       let reply: Reply
       do {
@@ -159,7 +160,8 @@ struct MenuSignaling {
           }
         }
       }
-      try await Task.sleep(for: .milliseconds(500))
+      try await Task.sleep(for: .milliseconds(MenuPace.offerDelay(resuming: resuming, miss: empty)))
+      empty += 1
     }
     throw CancellationError()
   }

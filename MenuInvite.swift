@@ -278,6 +278,21 @@ protocol TrustedItems: AnyObject {
   func rename(_ from: String, to: String) throws
 }
 
+/// Signaling waits in milliseconds. A resume's Mac is already awake, so the first few waits are short.
+enum MenuPace {
+  static let quick = [120, 200, 320]
+
+  /// The wait after the empty offer read number `miss` (from 0).
+  static func offerDelay(resuming: Bool, miss: Int) -> Int {
+    resuming && quick.indices.contains(miss) ? quick[miss] : 500
+  }
+
+  /// The waits between hello posts answered 410. A resume keeps the same 25.3 s total as 23 waits of 1.1 s.
+  static func helloDelays(resuming: Bool) -> [Int] {
+    resuming ? quick + Array(repeating: 1100, count: 22) + [460] : [350, 650, 900, 1250, 1650]
+  }
+}
+
 /// Pure deciders for the trusted iPhone flow. The long-lived trust key T works like a recovery
 /// key: its invite is origin + "/#pocket=" + T. Nothing here logs or stores a key.
 enum MenuTrust {
