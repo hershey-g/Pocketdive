@@ -84,7 +84,9 @@ import Carbon
   /// Only phone voice coming back on (`remote`) ends a pending hand back. The person's own
   /// hotkey start leaves the watch running (it stops pressing Mute, and restores the input
   /// once Skydive stops), so the input is never left on the cable with nothing watching.
-  func start(remote: Bool) {
+  /// `open` is set only for a connected phone that may talk: ChatGPT and Skydive are opened as
+  /// needed, and no keyboard shortcut is ever posted for it.
+  func start(remote: Bool, open: Bool = false) {
     if remote {
       watch.cancel()
       pendingCheck = nil
@@ -126,11 +128,40 @@ import Carbon
           return
         }
       }
+      var launched = false
+      if open, let apps = appControl {
+        if !apps.running(.chatGPT), let url = apps.url(.chatGPT) {
+          trace?("mic opening chatgpt")
+          // Skydive may still work on its own, so a failure here does not end the start.
+          if await apps.open(.chatGPT, url) { launched = true } else { trace?("mic chatgpt open failed") }
+          guard !Task.isCancelled else { return }
+        }
+        // Not running, hidden, or running with its window closed.
+        if !apps.running(.skydive) || apps.hidden(.skydive) || control() == nil,
+          let url = apps.url(.skydive)
+        {
+          trace?("mic opening skydive")
+          let ok = await apps.open(.skydive, url)
+          // Muted or disconnected while it was opening: press nothing.
+          guard !Task.isCancelled else { return }
+          guard ok else {
+            trace?("mic skydive open failed")
+            report?("Couldn’t open Skydive. Open it on your Mac and try again.")
+            return
+          }
+          launched = true
+        }
+        if launched {
+          for _ in 0..<40 where !runningReader() {
+            do { try await Task.sleep(for: startStep) } catch { return }
+          }
+        }
+      }
       guard runningReader() else {
         report?("Open Skydive in ChatGPT first.")
         return
       }
-      if !requested && control() == nil && !sandboxed {
+      if !open && !requested && control() == nil && !sandboxed {
         // Open the launcher once. Never send a blind Command-D to the front app.
         for down in [true, false] {
           let e = CGEvent(keyboardEventSource: nil, virtualKey: 49, keyDown: down)
@@ -140,7 +171,8 @@ import Carbon
       }
       var pressedStart = false
       var stable = 0
-      for _ in 0..<40 {
+      // A cold start takes longer to show its controls.
+      for _ in 0..<(launched ? 160 : 40) {
         guard !Task.isCancelled else { return }
         let current = control()
         if remote && !cableCurrent() {
@@ -237,6 +269,9 @@ import Carbon
   var runningReader: () -> Bool = {
     !NSRunningApplication.runningApplications(withBundleIdentifier: "com.openai.sky.dive").isEmpty
   }
+  /// Replaceable app launcher. A sandboxed self-test without one opens nothing.
+  var apps: SkydiveApps?
+  var appControl: SkydiveApps? { apps ?? (sandboxed ? nil : SkydiveApps.live) }
   /// Self-test only: never read or press the real Skydive. Controls come from these readers.
   var sandboxed = false
   var buttonReader: (() -> (Action, AXUIElement)?)?
