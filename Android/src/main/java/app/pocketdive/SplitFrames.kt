@@ -17,6 +17,21 @@ internal class SplitFrames {
     fun isSecond(request: FrameRequest, count: Int?) = request.screen == Screen.SECOND && count == 2
 }
 
+// A reply only counts as a picture once the main window draws it, whichever display it shows.
+// Display switches keep it; a lost session or a replaced display on screen resets it.
+internal class MainPicture {
+    var shown = false
+        private set
+
+    fun accept(actual: Screen, target: Screen, sideActive: Boolean, requested: Screen): Boolean {
+        val draw = actual == target && !(sideActive && requested == Screen.SECOND)
+        if (draw) shown = true
+        return draw
+    }
+
+    fun reset() { shown = false }
+}
+
 internal fun wantsFrameDetail(
     screen: Screen, zoom: Float, fittedWidth: Float, normalLatencyMs: Long?
 ): Boolean = screen != Screen.BOTH &&

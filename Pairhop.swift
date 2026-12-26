@@ -10,8 +10,66 @@ let ink = Color(red: 0.05, green: 0.098, blue: 0.17)
 let panel = Color.white.opacity(0.065)
 let args = CommandLine.arguments
 @main struct Pairhop: App {
+  // A Live Activity left over from a killed process has no session behind it.
+  init() { PairhopLive.cleanup() }
   var body: some Scene { WindowGroup { Home().preferredColorScheme(.dark) } }
 }
+/// Indeterminate bar for connection waits. The text beside it says what is happening.
+struct LoadingBar: View {
+  @Environment(\.accessibilityReduceMotion) private var reduceMotion
+
+  var body: some View {
+    GeometryReader { proxy in
+      let width = proxy.size.width
+      let segment = Capsule().fill(ocean).frame(width: width * 0.4)
+      if reduceMotion {
+        segment.offset(x: width * 0.3)
+      } else {
+        TimelineView(.animation) { context in
+          let step = context.date.timeIntervalSinceReferenceDate.truncatingRemainder(dividingBy: 1.4) / 1.4
+          segment.offset(x: width * (1.4 * step - 0.4))
+        }
+      }
+    }
+    .frame(maxWidth: 220).frame(height: 4)
+    .background(ocean.opacity(0.2)).clipShape(Capsule())
+    .allowsHitTesting(false)
+    .accessibilityHidden(true)
+  }
+}
+
+/// What a session's Live Activity says. Fixed app text only: no names, addresses or codes.
+struct LiveState: Equatable {
+  var owner: AnyHashable
+  var status: String
+  var connecting = false
+  var micOn = false
+}
+
+/// One session's Live Activity. Only a change is sent, so frames never update it.
+@MainActor final class LiveSlot {
+  private var live: PairhopLive?
+  private var shown: LiveState?
+
+  /// Nil ends the activity. A new one only starts in the foreground, so a late callback
+  /// can't bring back one that ended while the app was away.
+  func sync(_ state: LiveState?, foreground: Bool, onMute: @escaping () -> Void, onEnd: @escaping () -> Void) {
+    guard let state else { return end() }
+    if shown?.owner != state.owner { end() }
+    guard state != shown, live != nil || foreground else { return }
+    let activity = live ?? PairhopLive()
+    live = activity
+    shown = state
+    activity.show(state.status, connecting: state.connecting, micOn: state.micOn, onMute: onMute, onEnd: onEnd)
+  }
+
+  func end() {
+    live?.end()
+    live = nil
+    shown = nil
+  }
+}
+
 // Use the installed icon so the home screen always matches the launcher.
 private struct PairhopIcon: View {
   private static let icon: UIImage? = {
@@ -94,6 +152,7 @@ struct Home: View {
   @State private var zoomTick = 0
   @State private var sideways = false
   @State private var menu: MenuViewer?
+  @State private var privateLive = LiveSlot()
   @State private var cameraHelp = false
   @State var pair = false
   @State var scan = false
@@ -140,6 +199,40 @@ struct Home: View {
       }
       if privacy { ink.ignoresSafeArea() }
     }
+    .onChange(of: privateLiveState) { syncPrivateLive() }
+  }
+
+  /// The private R1 session's activity. R1 never confirms listening, so it only reports the mic.
+  private var privateLiveState: LiveState? {
+    guard link.selected != nil, let session = link.sessionID else { return nil }
+    var state = LiveState(owner: session, status: "", micOn: link.speaking)
+    if link.status.hasPrefix("Reconnecting") {
+      state.status = "Reconnecting"
+    } else if link.status == "Connecting" {
+      state.status = "Connecting"
+    } else if link.image == nil {
+      state.status = "Waiting for the screen"
+    } else {
+      state.status = link.speaking ? "Connected. Mic on" : "Connected. Mic muted"
+      return state
+    }
+    state.connecting = true
+    return state
+  }
+
+  private func syncPrivateLive() {
+    let id = link.sessionID
+    privateLive.sync(privateLiveState, foreground: phase == .active,
+      onMute: { [weak link = self.link] in
+        guard let link, link.sessionID == id else { return }
+        link.mute()
+      },
+      onEnd: { [weak link = self.link] in
+        guard let link, link.sessionID == id else { return }
+        stopLens()
+        link.close()
+        privateLive.end()
+      })
   }
 
   var body: some View {
@@ -262,11 +355,21 @@ struct Home: View {
       restoreMenu()
       menu?.resume()
     }
+    // SwiftUI may not redraw in the background, so a closed link ends its activity here.
+    syncPrivateLive()
   }
 
   private func restoreMenu() {
     guard menu == nil, link.selected == nil, let grant = Vault.recovery() else { return }
-    menu = MenuViewer(grant, restoring: true)
+    adopt(MenuViewer(grant, restoring: true))
+  }
+
+  /// Shows a new menu session. Its Live Activity's End does what the End button does.
+  private func adopt(_ viewer: MenuViewer) {
+    viewer.onEndRequested = { [weak viewer] in
+      if let viewer, menu === viewer { closeMenu() } else { viewer?.close() }
+    }
+    menu = viewer
   }
 
   private func closeMenu() {
@@ -356,7 +459,7 @@ struct Home: View {
         closeMenu()
         pair = false
         let viewer = MenuViewer(invite, restoring: true, trusted: true, startWithMic: enableMic)
-        menu = viewer
+        adopt(viewer)
         if phase == .active { viewer.resume() }
       case .missing:
         refreshTrusted()
@@ -392,7 +495,7 @@ struct Home: View {
     closeMenu()
     pair = false
     let viewer = MenuViewer(invite)
-    menu = viewer
+    adopt(viewer)
     if phase == .active { viewer.resume() }
   }
 
@@ -691,9 +794,9 @@ struct Home: View {
           ).id(key)
         } else {
           VStack(spacing: 8) {
-            ProgressView().tint(.white)
             Text(link.status.isEmpty ? "Loading display" : link.status)
               .font(.footnote).foregroundStyle(.secondary)
+            LoadingBar()
           }
         }
       }.clipShape(.rect(cornerRadius: 12))

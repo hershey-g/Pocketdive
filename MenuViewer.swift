@@ -39,13 +39,19 @@ final class MenuViewer: NSObject, ObservableObject, WKNavigationDelegate {
   }
 
   @Published private(set) var phase = Phase.connecting {
-    didSet { syncHold() }
+    didSet {
+      syncHold()
+      syncLive()
+    }
   }
   /// Paused: screen, mic and camera are off, but the Mac keeps the session
   /// and the reconnect key stays saved, so Resume needs no new scan.
   @Published private(set) var paused = UserDefaults.standard.bool(forKey: MenuViewer.pausedKey)
   static let pausedKey = "menuPaused"
-  @Published private(set) var image: UIImage?
+  @Published private(set) var image: UIImage? {
+    // Only the first frame and its loss change the activity.
+    didSet { if (oldValue == nil) != (image == nil) { syncLive() } }
+  }
   @Published private(set) var webView: WKWebView?
   @Published private(set) var capabilities = MenuCapabilities()
   @Published private(set) var display = 0
@@ -60,13 +66,18 @@ final class MenuViewer: NSObject, ObservableObject, WKNavigationDelegate {
   }
   private var pacer = PointerPacer()
   private var pacerTimer: Task<Void, Never>?
-  @Published private(set) var talking = false
-  @Published private(set) var startingMic = false
+  @Published private(set) var talking = false {
+    didSet { syncLive() }
+  }
+  @Published private(set) var startingMic = false {
+    didSet { syncLive() }
+  }
   private var micOnFirstFrame = SessionMicStart()
   private var micPermission = PrivateMicPermission()
   private var micStart: UUID?
   @Published private(set) var talk = TalkState.off {
     didSet {
+      syncLive()
       // A notice explains the last problem, then clears itself.
       guard case .notice = talk, talk != oldValue else { return }
       let shown = talk
@@ -102,16 +113,29 @@ final class MenuViewer: NSObject, ObservableObject, WKNavigationDelegate {
   private var reconnectUntil: ContinuousClock.Instant?
   private var failures = 0
   private var fastRetry = MenuFastRetry()
-  private var active = false
-  private var closed = false {
-    didSet { syncHold() }
+  private var active = false {
+    didSet { syncLive() }
   }
+  private var closed = false {
+    didSet {
+      syncHold()
+      syncLive()
+    }
+  }
+  private let liveSlot = LiveSlot()
+  private var liveSync: Task<Void, Never>?
+  /// Set by the home screen: ends this session and dismisses it, as the End button does.
+  var onEndRequested: (() -> Void)?
   /// The app left the foreground at some point while this pairing was in flight.
   private var awayDuringPairing = false
   /// One background task for the whole pairing (connecting until the Mac approves or it fails).
-  private let hold = MenuBackgroundHold(
-    begin: { onExpiry in
-      let id = UIApplication.shared.beginBackgroundTask(withName: "PairhopPairing") { onExpiry() }
+  private lazy var hold = MenuBackgroundHold(
+    begin: { [weak self] onExpiry in
+      let id = UIApplication.shared.beginBackgroundTask(withName: "PairhopPairing") { [weak self] in
+        // The app is about to be suspended, so the activity would go stale.
+        MainActor.assumeIsolated { self?.endLive() }
+        onExpiry()
+      }
       #if DEBUG
         if id != .invalid, UIApplication.shared.applicationState == .background {
           menuTrace("pairing task begun in background, remaining \(UIApplication.shared.backgroundTimeRemaining)s")
@@ -162,6 +186,7 @@ final class MenuViewer: NSObject, ObservableObject, WKNavigationDelegate {
         cancelWinddown()
         startApprovedMic()
       }
+      syncLive()
     }
   }
   private var lastPairing = MenuPairingPhase.idle
@@ -189,7 +214,9 @@ final class MenuViewer: NSObject, ObservableObject, WKNavigationDelegate {
   private var connectionGeneration = 0
   private var pendingGeneration = 0
   /// The person pressed Connect with the code from the Mac menu; the page is checking it. Never holds the code.
-  @Published private(set) var codeSubmitted = false
+  @Published private(set) var codeSubmitted = false {
+    didSet { syncLive() }
+  }
   /// The page reported it sent the code to the Mac. A session ending after this and before approval means a wrong code.
   private var codeOut = false
   /// A code submitted before the page finished loading, passed on at once when it has. Cleared as soon as it is handed over.
@@ -1183,6 +1210,71 @@ final class MenuViewer: NSObject, ObservableObject, WKNavigationDelegate {
     }
   }
 
+  // MARK: Live Activity
+
+  /// An end is requested at once; PairhopLive holds its own background task until iOS has
+  /// done it. Updates wait one turn, so a half-made state change (a reconnect tearing down)
+  /// is never shown.
+  private func syncLive() {
+    guard liveState != nil else { return endLive() }
+    guard liveSync == nil else { return }
+    liveSync = Task { @MainActor [weak self] in
+      guard !Task.isCancelled, let self else { return }
+      self.liveSync = nil
+      self.liveSlot.sync(self.liveState, foreground: self.scene == .active,
+        onMute: { [weak self] in self?.muteFromActivity() },
+        onEnd: { [weak self] in self?.endFromActivity() })
+    }
+  }
+
+  private func endLive() {
+    liveSync?.cancel()
+    liveSync = nil
+    liveSlot.end()
+  }
+
+  /// Nil when there is nothing running to show: closed, suspended or paused, failed, or given up.
+  private var liveState: LiveState? {
+    guard active, !closed else { return nil }
+    var state = LiveState(owner: 0, status: "", connecting: true, micOn: talking || startingMic)
+    switch phase {
+    case .connecting:
+      state.status = !showsCodeEntry ? "Connecting"
+        : codeSubmitted ? "Checking the code" : "Enter the code from your Mac"
+      // Waiting on the person, not the network.
+      state.connecting = !showsCodeEntry || codeSubmitted
+    case .verify:
+      state.status = "Waiting for approval on your Mac"
+      state.connecting = false
+    case .reconnecting: state.status = "Reconnecting"
+    case .approved where image == nil: state.status = "Waiting for the first screen"
+    case .approved:
+      state.connecting = false
+      switch talk {
+      // Includes the 20 s "may not have heard" warning, for as long as the screen shows it.
+      case .notice(let text): state.status = text
+      case .stopping: state.status = "Mic muted. Confirming with Skydive"
+      case .starting where talking: state.status = "Mic on. Waiting for Skydive"
+      case .listening where talking: state.status = "Skydive is listening"
+      default:
+        state.status = talking ? "Connected. Mic on"
+          : startingMic ? "Starting mic" : "Connected. Mic muted"
+      }
+    case .waiting, .failed: return nil
+    }
+    return state
+  }
+
+  /// Mute only: an old button press must never turn the mic on.
+  private func muteFromActivity() {
+    guard talking || startingMic else { return }
+    stopTalking(verify: talking)
+  }
+
+  private func endFromActivity() {
+    if let onEndRequested { onEndRequested() } else { close() }
+  }
+
   // MARK: Phone camera
 
   /// Streams the phone camera to the floating camera window on the Mac, so
@@ -1751,7 +1843,8 @@ struct MenuScreen: View {
         if viewer.showsCodeEntry {
           MenuCodeField(viewer: viewer)
         } else {
-          ProgressView("Connecting to your Mac…")
+          Text("Connecting to your Mac…")
+          LoadingBar()
           Text("Keep the Pairhop menu open on your Mac until six digits appear here.")
             .font(.footnote).foregroundStyle(.secondary)
         }
@@ -1764,9 +1857,11 @@ struct MenuScreen: View {
           .privacySensitive()
         Text(MenuPairingLifecycle.verifyHint).font(.footnote).foregroundStyle(.secondary)
       case .approved:
-        ProgressView("Waiting for the first screen…")
+        Text("Waiting for the first screen…")
+        LoadingBar()
       case .reconnecting:
-        ProgressView("Reconnecting to your Mac…")
+        Text("Reconnecting to your Mac…")
+        LoadingBar()
         if viewer.awaitingSavedMac {
           Text("Waiting for your Mac to respond. Make sure it’s awake and unlocked.")
             .font(.subheadline).foregroundStyle(.secondary).padding(.horizontal)
@@ -1801,7 +1896,8 @@ struct MenuCodeField: View {
       Text("Enter the code").font(.title2.bold())
       Text(MenuCodeEntry.prompt).foregroundStyle(.secondary)
       if viewer.codeSubmitted {
-        ProgressView(MenuCodeEntry.checking)
+        Text(MenuCodeEntry.checking)
+        LoadingBar()
       } else {
         TextField("123-456", text: $text)
           .font(.system(.largeTitle, design: .monospaced, weight: .bold))

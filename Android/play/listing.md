@@ -14,7 +14,7 @@ On your Mac, open Private app sharing in the Pairhop menu. To share both display
 
 Voice starts muted. Choose Unmute to send your microphone to the computer, then Mute to stop. Voice needs a compatible virtual microphone on the computer. Other apps using that input may hear you.
 
-The camera is used only to scan pairing codes. Invitations are reusable, so keep them private. While Share a second display is enabled, any valid invitation can request both displays. Saved invitations are encrypted on your device. Forget a computer to remove its local copy. Leaving the app ends a live session.
+The camera is used only to scan pairing codes. Invitations are reusable, so keep them private. While Share a second display is enabled, any valid invitation can request both displays. Saved invitations are encrypted on your device. Forget a computer to remove its local copy. Leaving the app ends a live session. An optional notification shows the live session’s status, with Disconnect and, while mic audio is sending, Mute.
 
 ## Release notes
 

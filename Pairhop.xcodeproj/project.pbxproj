@@ -20,9 +20,43 @@
 		5FA2EF8695366855F40CB30A /* Link.swift in Sources */ = {isa = PBXBuildFile; fileRef = D3A4BDA28A58EEBE0847897B /* Link.swift */; };
 		9F93105095D102B1211358FE /* Foundation.framework in Frameworks */ = {isa = PBXBuildFile; fileRef = 8966292989CAE0A7F2FB79E8 /* Foundation.framework */; };
 		CAE9BB6256887CF588BAD3D3 /* Pairhop.swift in Sources */ = {isa = PBXBuildFile; fileRef = 5841FCACEAA054B00C77AC89 /* Pairhop.swift */; };
+		F1A17E000000000000000011 /* PairhopLive.swift in Sources */ = {isa = PBXBuildFile; fileRef = F1A17E000000000000000001 /* PairhopLive.swift */; };
+		F1A17E000000000000000012 /* PairhopActivity.swift in Sources */ = {isa = PBXBuildFile; fileRef = F1A17E000000000000000002 /* PairhopActivity.swift */; };
+		F1A17E000000000000000013 /* PairhopActivity.swift in Sources */ = {isa = PBXBuildFile; fileRef = F1A17E000000000000000002 /* PairhopActivity.swift */; };
+		F1A17E000000000000000014 /* PairhopLiveWidget.swift in Sources */ = {isa = PBXBuildFile; fileRef = F1A17E000000000000000003 /* PairhopLiveWidget.swift */; };
+		F1A17E000000000000000015 /* PairhopLiveActivity.appex in Embed Foundation Extensions */ = {isa = PBXBuildFile; fileRef = F1A17E000000000000000005 /* PairhopLiveActivity.appex */; settings = {ATTRIBUTES = (RemoveHeadersOnCopy, ); }; };
 /* End PBXBuildFile section */
 
+/* Begin PBXContainerItemProxy section */
+		F1A17E000000000000000026 /* PBXContainerItemProxy */ = {
+			isa = PBXContainerItemProxy;
+			containerPortal = 24383889B41A2BCE218C596C /* Project object */;
+			proxyType = 1;
+			remoteGlobalIDString = F1A17E000000000000000022;
+			remoteInfo = PairhopLiveActivity;
+		};
+/* End PBXContainerItemProxy section */
+
+/* Begin PBXCopyFilesBuildPhase section */
+		F1A17E000000000000000025 /* Embed Foundation Extensions */ = {
+			isa = PBXCopyFilesBuildPhase;
+			buildActionMask = 2147483647;
+			dstPath = "";
+			dstSubfolderSpec = 13;
+			files = (
+				F1A17E000000000000000015 /* PairhopLiveActivity.appex in Embed Foundation Extensions */,
+			);
+			name = "Embed Foundation Extensions";
+			runOnlyForDeploymentPostprocessing = 0;
+		};
+/* End PBXCopyFilesBuildPhase section */
+
 /* Begin PBXFileReference section */
+		F1A17E000000000000000001 /* PairhopLive.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = PairhopLive.swift; sourceTree = "<group>"; };
+		F1A17E000000000000000002 /* PairhopActivity.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = PairhopActivity.swift; sourceTree = "<group>"; };
+		F1A17E000000000000000003 /* PairhopLiveWidget.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = PairhopLiveWidget.swift; sourceTree = "<group>"; };
+		F1A17E000000000000000004 /* Info.plist */ = {isa = PBXFileReference; lastKnownFileType = text.plist.xml; path = Info.plist; sourceTree = "<group>"; };
+		F1A17E000000000000000005 /* PairhopLiveActivity.appex */ = {isa = PBXFileReference; explicitFileType = "wrapper.app-extension"; includeInIndex = 0; path = PairhopLiveActivity.appex; sourceTree = BUILT_PRODUCTS_DIR; };
 		E4159AD144AC2BC521160007 /* Pairhop.entitlements */ = {isa = PBXFileReference; lastKnownFileType = text.plist.entitlements; path = Pairhop.entitlements; sourceTree = "<group>"; };
 		E4159AD144AC2BC521160006 /* MetaLens.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = MetaLens.swift; sourceTree = "<group>"; };
 		E4159AD144AC2BC521160004 /* MenuTransport.html */ = {isa = PBXFileReference; lastKnownFileType = text.html; path = MenuTransport.html; sourceTree = "<group>"; };
@@ -50,6 +84,13 @@
 			);
 			runOnlyForDeploymentPostprocessing = 0;
 		};
+		F1A17E000000000000000024 /* Frameworks */ = {
+			isa = PBXFrameworksBuildPhase;
+			buildActionMask = 2147483647;
+			files = (
+			);
+			runOnlyForDeploymentPostprocessing = 0;
+		};
 /* End PBXFrameworksBuildPhase section */
 
 /* Begin PBXGroup section */
@@ -67,6 +108,8 @@
 				E4159AD144AC2BC521160001 /* MenuInvite.swift */,
 				E4159AD144AC2BC521160006 /* MetaLens.swift */,
 				90446EA4A802E013A09A30C5 /* Info.plist */,
+				F1A17E000000000000000001 /* PairhopLive.swift */,
+				F1A17E000000000000000021 /* LiveActivity */,
 				E4159AD144AC2BC521160007 /* Pairhop.entitlements */,
 				242C86A3E68B40AD92D8E153 /* LICENSE */,
 				242C86A3E68B40AD92D8E151 /* Assets.xcassets */,
@@ -77,6 +120,7 @@
 			isa = PBXGroup;
 			children = (
 				DCDF047F64873A12316DF602 /* Pairhop.app */,
+				F1A17E000000000000000005 /* PairhopLiveActivity.appex */,
 			);
 			name = Products;
 			sourceTree = "<group>";
@@ -97,6 +141,16 @@
 			name = Frameworks;
 			sourceTree = "<group>";
 		};
+		F1A17E000000000000000021 /* LiveActivity */ = {
+			isa = PBXGroup;
+			children = (
+				F1A17E000000000000000002 /* PairhopActivity.swift */,
+				F1A17E000000000000000003 /* PairhopLiveWidget.swift */,
+				F1A17E000000000000000004 /* Info.plist */,
+			);
+			path = LiveActivity;
+			sourceTree = "<group>";
+		};
 /* End PBXGroup section */
 
 /* Begin PBXNativeTarget section */
@@ -107,10 +161,12 @@
 				B7DE43F801354D26375445D6 /* Sources */,
 				8619BBFED9F7F38A900A552D /* Frameworks */,
 				11CDBBB1A52FDAADBF23F6CF /* Resources */,
+				F1A17E000000000000000025 /* Embed Foundation Extensions */,
 			);
 			buildRules = (
 			);
 			dependencies = (
+				F1A17E000000000000000027 /* PBXTargetDependency */,
 			);
 			name = Pairhop;
 			packageProductDependencies = (
@@ -120,6 +176,22 @@
 			productName = Pairhop;
 			productReference = DCDF047F64873A12316DF602 /* Pairhop.app */;
 			productType = "com.apple.product-type.application";
+		};
+		F1A17E000000000000000022 /* PairhopLiveActivity */ = {
+			isa = PBXNativeTarget;
+			buildConfigurationList = F1A17E000000000000000028 /* Build configuration list for PBXNativeTarget "PairhopLiveActivity" */;
+			buildPhases = (
+				F1A17E000000000000000023 /* Sources */,
+				F1A17E000000000000000024 /* Frameworks */,
+			);
+			buildRules = (
+			);
+			dependencies = (
+			);
+			name = PairhopLiveActivity;
+			productName = PairhopLiveActivity;
+			productReference = F1A17E000000000000000005 /* PairhopLiveActivity.appex */;
+			productType = "com.apple.product-type.app-extension";
 		};
 /* End PBXNativeTarget section */
 
@@ -149,6 +221,7 @@
 			projectRoot = "";
 			targets = (
 				51ECC80AF4EDB509B0084F47 /* Pairhop */,
+				F1A17E000000000000000022 /* PairhopLiveActivity */,
 			);
 		};
 /* End PBXProject section */
@@ -178,10 +251,29 @@
 				E4159AD144AC2BC522160002 /* MenuSignaling.swift in Sources */,
 				E4159AD144AC2BC522160005 /* MenuCamera.swift in Sources */,
 				E4159AD144AC2BC522160001 /* MenuInvite.swift in Sources */,
+				F1A17E000000000000000011 /* PairhopLive.swift in Sources */,
+				F1A17E000000000000000012 /* PairhopActivity.swift in Sources */,
+			);
+			runOnlyForDeploymentPostprocessing = 0;
+		};
+		F1A17E000000000000000023 /* Sources */ = {
+			isa = PBXSourcesBuildPhase;
+			buildActionMask = 2147483647;
+			files = (
+				F1A17E000000000000000013 /* PairhopActivity.swift in Sources */,
+				F1A17E000000000000000014 /* PairhopLiveWidget.swift in Sources */,
 			);
 			runOnlyForDeploymentPostprocessing = 0;
 		};
 /* End PBXSourcesBuildPhase section */
+
+/* Begin PBXTargetDependency section */
+		F1A17E000000000000000027 /* PBXTargetDependency */ = {
+			isa = PBXTargetDependency;
+			target = F1A17E000000000000000022 /* PairhopLiveActivity */;
+			targetProxy = F1A17E000000000000000026 /* PBXContainerItemProxy */;
+		};
+/* End PBXTargetDependency section */
 
 /* Begin XCBuildConfiguration section */
 		04AA4EF6D8E483A23BE71DD9 /* Release */ = {
@@ -218,6 +310,7 @@
 				CLANG_WARN_UNREACHABLE_CODE = YES;
 				CLANG_WARN__DUPLICATE_METHOD_MATCH = YES;
 				COPY_PHASE_STRIP = NO;
+				CURRENT_PROJECT_VERSION = 19;
 				DEBUG_INFORMATION_FORMAT = "dwarf-with-dsym";
 				ENABLE_NS_ASSERTIONS = NO;
 				ENABLE_STRICT_OBJC_MSGSEND = YES;
@@ -230,7 +323,9 @@
 				GCC_WARN_UNUSED_FUNCTION = YES;
 				GCC_WARN_UNUSED_VARIABLE = YES;
 				MTL_ENABLE_DEBUG_INFO = NO;
+				MARKETING_VERSION = 1.0;
 				MTL_FAST_MATH = YES;
+				PAIRHOP_BUNDLE_ID = local.pocketdive.client;
 				PRODUCT_NAME = "$(TARGET_NAME)";
 				SWIFT_COMPILATION_MODE = wholemodule;
 				SWIFT_OPTIMIZATION_LEVEL = "-O";
@@ -272,6 +367,7 @@
 				CLANG_WARN_UNREACHABLE_CODE = YES;
 				CLANG_WARN__DUPLICATE_METHOD_MATCH = YES;
 				COPY_PHASE_STRIP = NO;
+				CURRENT_PROJECT_VERSION = 19;
 				DEBUG_INFORMATION_FORMAT = dwarf;
 				ENABLE_STRICT_OBJC_MSGSEND = YES;
 				ENABLE_TESTABILITY = YES;
@@ -290,8 +386,10 @@
 				GCC_WARN_UNUSED_FUNCTION = YES;
 				GCC_WARN_UNUSED_VARIABLE = YES;
 				MTL_ENABLE_DEBUG_INFO = INCLUDE_SOURCE;
+				MARKETING_VERSION = 1.0;
 				MTL_FAST_MATH = YES;
 				ONLY_ACTIVE_ARCH = YES;
+				PAIRHOP_BUNDLE_ID = local.pocketdive.client;
 				PRODUCT_NAME = "$(TARGET_NAME)";
 				SWIFT_ACTIVE_COMPILATION_CONDITIONS = DEBUG;
 				SWIFT_OPTIMIZATION_LEVEL = "-Onone";
@@ -307,7 +405,6 @@
 				CLANG_ENABLE_OBJC_WEAK = NO;
 				CODE_SIGN_ENTITLEMENTS = Pairhop.entitlements;
 				CODE_SIGN_STYLE = Automatic;
-				CURRENT_PROJECT_VERSION = 19;
 				GENERATE_INFOPLIST_FILE = NO;
 				INFOPLIST_FILE = Info.plist;
 				IPHONEOS_DEPLOYMENT_TARGET = 18.0;
@@ -315,8 +412,7 @@
 				META_TEAM_ID = "$(DEVELOPMENT_TEAM)";
 				META_CALLBACK_SCHEME = "$(PRODUCT_BUNDLE_IDENTIFIER).wearables";
 				LD_RUNPATH_SEARCH_PATHS = "$(inherited) @executable_path/Frameworks";
-				MARKETING_VERSION = 1.0;
-				PRODUCT_BUNDLE_IDENTIFIER = local.pocketdive.client;
+				PRODUCT_BUNDLE_IDENTIFIER = "$(PAIRHOP_BUNDLE_ID)";
 				SDKROOT = iphoneos;
 				SWIFT_VERSION = 5.0;
 				TARGETED_DEVICE_FAMILY = 1;
@@ -332,7 +428,6 @@
 				CLANG_ENABLE_OBJC_WEAK = NO;
 				CODE_SIGN_ENTITLEMENTS = Pairhop.entitlements;
 				CODE_SIGN_STYLE = Automatic;
-				CURRENT_PROJECT_VERSION = 19;
 				GENERATE_INFOPLIST_FILE = NO;
 				INFOPLIST_FILE = Info.plist;
 				IPHONEOS_DEPLOYMENT_TARGET = 18.0;
@@ -340,13 +435,47 @@
 				META_TEAM_ID = "$(DEVELOPMENT_TEAM)";
 				META_CALLBACK_SCHEME = "$(PRODUCT_BUNDLE_IDENTIFIER).wearables";
 				LD_RUNPATH_SEARCH_PATHS = "$(inherited) @executable_path/Frameworks";
-				MARKETING_VERSION = 1.0;
-				PRODUCT_BUNDLE_IDENTIFIER = local.pocketdive.client;
+				PRODUCT_BUNDLE_IDENTIFIER = "$(PAIRHOP_BUNDLE_ID)";
 				SDKROOT = iphoneos;
 				SWIFT_VERSION = 5.0;
 				TARGETED_DEVICE_FAMILY = 1;
 			};
 			name = Debug;
+		};
+		F1A17E000000000000000029 /* Debug */ = {
+			isa = XCBuildConfiguration;
+			buildSettings = {
+				APPLICATION_EXTENSION_API_ONLY = YES;
+				CODE_SIGN_STYLE = Automatic;
+				GENERATE_INFOPLIST_FILE = NO;
+				INFOPLIST_FILE = LiveActivity/Info.plist;
+				IPHONEOS_DEPLOYMENT_TARGET = 18.0;
+				LD_RUNPATH_SEARCH_PATHS = "$(inherited) @executable_path/Frameworks @executable_path/../../Frameworks";
+				PRODUCT_BUNDLE_IDENTIFIER = "$(PAIRHOP_BUNDLE_ID).LiveActivity";
+				SDKROOT = iphoneos;
+				SKIP_INSTALL = YES;
+				SWIFT_VERSION = 5.0;
+				TARGETED_DEVICE_FAMILY = 1;
+			};
+			name = Debug;
+		};
+		F1A17E00000000000000002A /* Release */ = {
+			isa = XCBuildConfiguration;
+			buildSettings = {
+				APPLICATION_EXTENSION_API_ONLY = YES;
+				CODE_SIGN_STYLE = Automatic;
+				GENERATE_INFOPLIST_FILE = NO;
+				INFOPLIST_FILE = LiveActivity/Info.plist;
+				IPHONEOS_DEPLOYMENT_TARGET = 18.0;
+				LD_RUNPATH_SEARCH_PATHS = "$(inherited) @executable_path/Frameworks @executable_path/../../Frameworks";
+				PRODUCT_BUNDLE_IDENTIFIER = "$(PAIRHOP_BUNDLE_ID).LiveActivity";
+				SDKROOT = iphoneos;
+				SKIP_INSTALL = YES;
+				SWIFT_VERSION = 5.0;
+				TARGETED_DEVICE_FAMILY = 1;
+				VALIDATE_PRODUCT = YES;
+			};
+			name = Release;
 		};
 /* End XCBuildConfiguration section */
 
@@ -365,6 +494,15 @@
 			buildConfigurations = (
 				B4F219B24F46787766B533EC /* Release */,
 				C8611C2639DBBF04364917FD /* Debug */,
+			);
+			defaultConfigurationIsVisible = 0;
+			defaultConfigurationName = Release;
+		};
+		F1A17E000000000000000028 /* Build configuration list for PBXNativeTarget "PairhopLiveActivity" */ = {
+			isa = XCConfigurationList;
+			buildConfigurations = (
+				F1A17E00000000000000002A /* Release */,
+				F1A17E000000000000000029 /* Debug */,
 			);
 			defaultConfigurationIsVisible = 0;
 			defaultConfigurationName = Release;

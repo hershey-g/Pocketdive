@@ -13,6 +13,14 @@ Away from home? Use a private VPN that lets this device reach the address in you
 - **Unmute** asks for microphone access. The teal **Sending mic audio** status reports audio from the XR device’s selected microphone. With an updated Mac, a separate Skydive status shows idle, starting, listening or that you need to check the Mac. Pairhop sends mic audio and a viewer device label to the host. While Skydive is starting, the status says it is not listening yet. The mic mutes when the main window loses focus, including to the second window, and stays muted until you choose **Unmute**. It does not automatically tell Skydive you are wearing a headset. Say that explicitly if it matters to your request. The app gives Skydive 20 seconds after the mic starts before showing “Check Skydive on Mac”. Listening confirmation appears immediately.
 - The viewer tries to reconnect up to three times after a temporary failure while it is in the foreground. It reconnects muted. **Disconnect**, Back or leaving the app ends the session and stops retries. A rejected invitation requires you to pair again. The screen stays awake during foreground viewing.
 
+## Loading and the session notification
+
+A moving bar shows while the app connects, reconnects or waits for the first picture. It has no percentage.
+
+While a session is live, one ongoing notification shows **Connecting**, **Loading desktop**, **Reconnecting** or **Connected**, the mic state and the Skydive status. It never shows the computer’s name or address. **Disconnect** ends the session. **Mute** appears only while mic audio is being sent, and nothing in the notification can turn the mic on. Opening the notification shade usually takes focus from Pairhop, which already mutes the mic. If the connection drops or a retry is due while the shade has focus, the session ends instead of reconnecting. The notification is removed when the session ends, including when you leave the app. It does not keep a session running in the background.
+
+On Android 13 and newer, choose **Allow session notification** on the screen before **Start session**. Everything else works if you don’t.
+
 ## Viewing only, and display requests
 
 This Android version only views your Mac. It has no remote pointer, trackpad or keyboard, in either window, and it never asks the Mac for control. Pinch, scroll, drag and double-tap change only the picture on this device. Display choice, voice and Skydive status work as described above. Display requests still require approval on the Mac.
@@ -52,6 +60,8 @@ gradle assembleDebug assembleDebugAndroidTest
 adb install -r build/outputs/apk/debug/Pocketdive-debug.apk
 adb install -r build/outputs/apk/androidTest/debug/Pocketdive-debug-androidTest.apk
 adb shell pm grant app.pocketdive android.permission.RECORD_AUDIO
+# Android 13 and newer. Without it the notification checks are skipped.
+adb shell pm grant app.pocketdive android.permission.POST_NOTIFICATIONS
 python3 check-demo.py
 ```
 

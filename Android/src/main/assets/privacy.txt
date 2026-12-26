@@ -12,6 +12,7 @@ Viewing and voice
 Your computer sends live images of its main display or a combined image of the main and second displays to this device. After Unmute, this device sends microphone audio to your computer over the encrypted connection. Other apps on the computer may record audio or act on speech. Touch gestures stay on the device. This version does not send pointer or keyboard input to your computer. Pairhop does not save recordings or desktop images.
 
 Controls and retention
+If allowed, a notification shows the connection, microphone and Skydive status of the live session, without the computer's name or address. It is removed when the session ends.
 Mute stops sharing voice. Leaving the app ends the connection. Saved computers stay on the device until you forget them or remove the app. Use the menu next to a computer to forget it. To revoke other copies, stop sharing and reset the credential on the host.
 
 Pairhop is a fork of Pocketdive by Samraaj Bath, licensed GPL-3.0-only.
