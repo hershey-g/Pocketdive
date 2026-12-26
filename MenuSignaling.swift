@@ -17,6 +17,8 @@ struct MenuOffer: Decodable {
   let nonce: String
   let offer: MenuDescription
   let iceServers: [ICEServer]?
+  /// The Mac can free its listener early for a phone that opts in. Absent on older Macs.
+  let fastRetry: Bool?
 
   struct ICEServer: Decodable {
     let urls: [String]
@@ -112,7 +114,13 @@ struct MenuSignaling {
     }
   }
 
-  func join(resuming: Bool = false, onHello: () async throws -> Void = {}, answer: (MenuOffer) async throws -> MenuDescription) async throws {
+  /// Returns whether the sealed answer opted in to the fast retry.
+  @discardableResult
+  func join(
+    resuming: Bool = false, onHello: () async throws -> Void = {},
+    fastRetry: (MenuOffer) async -> Bool = { _ in false },
+    answer: (MenuOffer) async throws -> MenuDescription
+  ) async throws -> Bool {
     let session = openSession()
     defer { session.invalidateAndCancel() }
 
@@ -147,14 +155,16 @@ struct MenuSignaling {
         guard description.type == "answer", !description.sdp.isEmpty else { throw MenuPairError.invalid }
         // The phone's name goes on every join, a resume included. Display only; cleaned in MenuNames.
         let device = await MainActor.run { UIDevice.current.name }
+        let fast = await fastRetry(offer)
         let sealed = try invite.seal(
-          "answer", MenuAnswer.make(nonce: nonce, answer: description, resuming: resuming, device: device))
+          "answer",
+          MenuAnswer.make(nonce: nonce, answer: description, resuming: resuming, device: device, fastRetry: fast))
         // Resending the identical answer is idempotent on the server.
         let send = Request(action: "send", id: invite.id, slot: "answer", box: sealed)
         for attempt in 0... {
           do {
             _ = try await post(send, using: session)
-            return
+            return fast
           } catch MenuPairError.expired where attempt < 3 {
             try await Task.sleep(for: .milliseconds(450 * (attempt + 1)))
           }

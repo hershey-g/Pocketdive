@@ -122,13 +122,39 @@ struct MenuAnswer: Encodable {
   /// The phone's name, cleaned (see MenuNames). Display only on the Mac. Sent on EVERY join, a resume
   /// included, and absent only when the name is missing. Old helpers ignore it.
   var device: String?
+  /// True or absent. Asks a Mac that offered it to free its listener early if the connection is
+  /// still stuck, because this phone will retry. Only ever on a first saved start (see MenuFastRetry).
+  var fastRetry: Bool?
 
   /// The answer for one join. The three flags are first-join only; `device` is always included.
-  static func make(nonce: String, answer: MenuDescription, resuming: Bool, device: String?) -> MenuAnswer {
+  static func make(
+    nonce: String, answer: MenuDescription, resuming: Bool, device: String?, fastRetry: Bool = false
+  ) -> MenuAnswer {
     MenuAnswer(
       nonce: nonce, answer: answer, native: MenuTrust.nativeFlag(resuming: resuming),
       repeats: MenuTrust.repeatsFlag(resuming: resuming), entry: MenuTrust.entryFlag(resuming: resuming),
-      device: MenuNames.clean(device))
+      device: MenuNames.clean(device), fastRetry: fastRetry ? true : nil)
+  }
+}
+
+/// One early retry, only for the first attempt of a saved Start session.
+struct MenuFastRetry {
+  /// The page's 8 s timer, the 1 s reconnect backoff, the 10 s a new attempt needs
+  /// (MenuTrust.savedBudget) and a few seconds for the answer and wake requests.
+  static let neededSeconds = 23.0
+  private var started = false
+  private var firstStart = false
+
+  /// Call once as each reconnect attempt starts.
+  mutating func attempt(savedStart: Bool) {
+    firstStart = savedStart && !started
+    started = true
+  }
+
+  /// Whether this attempt's answer opts in. `remaining` is what is left of the reconnect window.
+  func optsIn(offered: Bool?, resuming: Bool, remaining: Double?) -> Bool {
+    guard firstStart, resuming, offered == true, let remaining else { return false }
+    return remaining >= Self.neededSeconds
   }
 }
 

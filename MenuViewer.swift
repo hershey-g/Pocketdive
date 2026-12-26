@@ -77,6 +77,7 @@ final class MenuViewer: NSObject, ObservableObject, WKNavigationDelegate {
   private var retry: Task<Void, Never>?
   private var reconnectUntil: ContinuousClock.Instant?
   private var failures = 0
+  private var fastRetry = MenuFastRetry()
   private var active = false
   private var closed = false {
     didSet { syncHold() }
@@ -455,6 +456,7 @@ final class MenuViewer: NSObject, ObservableObject, WKNavigationDelegate {
       return
     }
     phase = .reconnecting
+    fastRetry.attempt(savedStart: awaitingSavedMac)
     let delay = failures == 0 ? 0 : min(12, 1 << min(failures - 1, 4))
     #if DEBUG
       menuTrace("reconnect in \(delay)s")
@@ -631,7 +633,7 @@ final class MenuViewer: NSObject, ObservableObject, WKNavigationDelegate {
     let savedMac = awaitingSavedMac
     attempt = Task { [weak self, weak webView] in
       do {
-        try await MenuSignaling(invite: invite).join(resuming: resuming, onHello: {
+        let fast = try await MenuSignaling(invite: invite).join(resuming: resuming, onHello: {
           try Task.checkCancellation()
           guard let self, let webView, webView === self.webView else { throw CancellationError() }
           if savedMac, let until = self.reconnectUntil,
@@ -639,13 +641,18 @@ final class MenuViewer: NSObject, ObservableObject, WKNavigationDelegate {
           {
             self.arm(seconds, MenuTrust.unreachableMessage)
           }
+        }, fastRetry: { offer in
+          guard let self, let webView, webView === self.webView else { return false }
+          return self.fastRetry.optsIn(
+            offered: offer.fastRetry, resuming: resuming,
+            remaining: self.reconnectUntil.map { ($0 - .now) / .seconds(1) })
         }) { offer in
           guard let self, let webView else { throw CancellationError() }
           return try await self.answer(offer, view: webView, resuming: resuming)
         }
         try Task.checkCancellation()
         _ = try await webView?.callAsyncJavaScript(
-          "answerSent()", arguments: [:], in: nil, contentWorld: .page)
+          "answerSent(fast)", arguments: ["fast": fast], in: nil, contentWorld: .page)
       } catch {
         #if DEBUG
           menuTrace("join failed: \(String(describing: error))")
