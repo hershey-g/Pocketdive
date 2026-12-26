@@ -3112,7 +3112,7 @@ private func b64(_ text: String) -> String { Data(text.utf8).base64EncodedString
     sky.button = .stop
     sky.capture = .capturing
     pump(0.25)
-    guard drained(pipe).hasSuffix("ph-skydive 1 listening\n"), m.listening.presses == 1 else {
+    guard drained(pipe) == "ph-skydive 1 unconfirmed\nph-skydive 1 listening\n", m.listening.presses == 1 else {
       return bad("hotkey start not reported")
     }
     // A menu-only Skydive has no button.
@@ -3141,6 +3141,36 @@ private func b64(_ text: String) -> String { Data(text.utf8).base64EncodedString
     sky.capture = .idle
     pump(0.6)
     guard drained(pipe) == "ph-skydive 1 idle\n" else { return bad("confirmed stop not reported") }
+
+    // A stop confirmed by the Start label alone still ends the turn.
+    if #available(macOS 14.2, *) {
+      sky.capture = .unknown
+      take("voice 1")
+      take("voice 0")
+      pump(0.6)
+      guard drained(pipe) == "ph-skydive 1 unconfirmed\nph-skydive 1 idle\n" else {
+        return bad("ended turn stayed unconfirmed")
+      }
+    }
+
+    // Sync turned off mid-voice with a stop that could not be confirmed, then listening again.
+    m.autoListen = true
+    sky.button = .stop
+    sky.capture = .capturing
+    take("voice 1")
+    pump(0.3)
+    guard drained(pipe) == "ph-skydive 1 starting\nph-skydive 1 listening\n" else { return bad("sync on start") }
+    sky.button = nil
+    sky.capture = .unknown
+    m.autoListen = false
+    pump(0.6)
+    guard drained(pipe) == "ph-skydive 1 unconfirmed\n", !m.listening.stopping else {
+      return bad("unfinished stop after sync off")
+    }
+    sky.button = .stop
+    sky.capture = .capturing
+    pump(0.3)
+    guard drained(pipe) == "ph-skydive 1 listening\n" else { return bad("no recovery after sync off") }
     return true
   }
 

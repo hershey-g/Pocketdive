@@ -27,6 +27,8 @@ import Carbon
   /// Phone voice that no start is tracking ("sync Skydive" off) is only observed: nothing is
   /// opened or pressed. `poll` marks a timed sample, the only kind that counts toward stable.
   func privateViewerStatus(voice: Bool, syncing: Bool, poll: Bool) -> RemoteStatus {
+    // The turn is over and no stop is outstanding: a later session is not ours to report.
+    if !voice, !stopping, !watch.active, pendingCheck == nil { unsettled = false }
     if unsettled || voice && (!syncing || remoteStatus == .idle) {
       let seen = passiveStatus(poll: poll)
       unsettled = seen != .idle
