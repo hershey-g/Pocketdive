@@ -92,6 +92,14 @@ Check on a physical iPhone:
 - Auto-lock staying off while viewing, and Keychain recovery on the device.
 - The microphone prompt, speech reaching Skydive through BlackHole, the level ring, Listening and a confirmed Mute, and a phone call or Siri interrupting a turn.
 
+### Connection status checks
+
+Use the synthetic host with a slow or stalled start, then interrupt it. Test on each platform you changed.
+
+- Connecting and retry bars animate while work is pending, then stop on success, failure or disconnect.
+- Check the native iOS Live Activity on the Lock Screen and, on supported models, the Dynamic Island. Check the Android/XR ongoing notification. Repeat with Live Activities or the optional notification permission off. Connecting must still work.
+- Status stays generic. The only actions are mute (never unmute) and disconnect. Actions from an ended or replaced session do nothing. Leaving the app keeps the existing foreground safety rules.
+
 ## 5. Verify the optional native iPhone session
 
 | Check | Expected result |
@@ -171,9 +179,11 @@ Local builds use `local.pocketdive.client`. For TestFlight, use the Apple Develo
 ```sh
 xcodebuild -project Pairhop.xcodeproj -scheme Pairhop -configuration Release -destination generic/platform=iOS \
   -archivePath "${TMPDIR:-/tmp}/Pairhop.xcarchive" archive \
-  DEVELOPMENT_TEAM="$POCKETDIVE_RELEASE_TEAM" PRODUCT_BUNDLE_IDENTIFIER="$POCKETDIVE_RELEASE_BUNDLE_ID" \
+  DEVELOPMENT_TEAM="$POCKETDIVE_RELEASE_TEAM" PAIRHOP_BUNDLE_ID="$POCKETDIVE_RELEASE_BUNDLE_ID" \
   -allowProvisioningUpdates
 ```
+
+Use `PAIRHOP_BUNDLE_ID` so the embedded widget gets the `.LiveActivity` child identifier. Overriding `PRODUCT_BUNDLE_IDENTIFIER` would give every target the same one.
 
 Bump `CURRENT_PROJECT_VERSION` before uploading through Xcode Organizer or your own App Store Connect release workflow. Keep the production bundle identifier stable across updates.
 
