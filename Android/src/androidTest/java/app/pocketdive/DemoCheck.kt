@@ -477,11 +477,31 @@ class DemoCheck : Instrumentation() {
             checkResizeAndToolsInteraction(activity)
             waitFor(activity, "Unmute", true)
             waitFor(activity, "Mute")
-            SystemClock.sleep(500)
+            fun checkMessage(title: String, inject: PairhopEvent? = null) = onMain {
+                if (inject != null) {
+                    val live = MainActivity::class.java.getDeclaredField("live").apply { isAccessible = true }
+                    val callback = LiveConnection::class.java.getDeclaredField("onPairhop").apply { isAccessible = true }
+                    @Suppress("UNCHECKED_CAST")
+                    val event = callback.get(live.get(activity)) as (PairhopEvent) -> Unit
+                    event(inject)
+                }
+                val status = MainActivity::class.java.getDeclaredField("skydiveStatus").apply { isAccessible = true }
+                check((status.get(activity) as TextView).text == title) { "Expected Skydive status: $title" }
+            }
+            val starting = "Starting Skydive… not listening yet"
+            val warning = "Check Skydive on Mac"
+            checkMessage(starting, PairhopEvent.SKYDIVE_UNCONFIRMED)
+            SystemClock.sleep(18_000)
+            checkMessage(starting, PairhopEvent.SKYDIVE_UNCONFIRMED)
+            SystemClock.sleep(3_000)
+            checkMessage(warning)
             waitFor(activity, "Mute", true)
             checkFocusTransfer(activity)
             waitFor(activity, "Unmute", true)
             waitFor(activity, "Mute")
+            checkMessage(starting, PairhopEvent.SKYDIVE_UNCONFIRMED)
+            checkMessage("Skydive listening", PairhopEvent.SKYDIVE_LISTENING)
+            checkMessage(warning, PairhopEvent.SKYDIVE_UNCONFIRMED)
             SystemClock.sleep(400)
             checkRecovery(activity)
             waitFor(activity, "Unmute", true)

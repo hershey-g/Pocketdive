@@ -10,5 +10,5 @@ export const TESTFLIGHT_OPEN = false
 // testing opt-in link or a signed beta APK from this repo's GitHub Releases in
 // ANDROID_URL, then flip ANDROID_OPEN to true. While it's false the card says
 // "Beta coming soon" and Android and XREAL stay in the Coming soon list.
-export const ANDROID_URL = "https://github.com/hershey-g/pairhop/releases/download/v0.8.1-beta/Pairhop-XR-0.8.1-beta.apk"
+export const ANDROID_URL = "https://github.com/hershey-g/pairhop/releases/download/v0.8.2-beta/Pairhop-XR-0.8.2-beta.apk"
 export const ANDROID_OPEN = true
