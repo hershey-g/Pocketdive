@@ -264,7 +264,7 @@ func TestPairhopMoveScopeAndIndependentLimit(t *testing.T) {
 
 	var events []string
 	active := true
-	p := newPairhop(true, false, func(string) {})
+	p := newPairhop(false, false, func(string) {})
 	p.event = func(event string, value any) {
 		if event == "ph-pointer" {
 			events = append(events, value.(string))
@@ -329,4 +329,17 @@ func TestPairhopMoveScopeAndIndependentLimit(t *testing.T) {
 	p.hello()
 	p.markShared(0, 10)
 	none("in a new session without a grant", "move 0 1 2")
+
+	// A granted private R1 session can tap but never move.
+	p.end()
+	p.private = true
+	p.hello()
+	p.markShared(0, 10)
+	grant()
+	none("on private R1", "move 0 1 2")
+	events = nil
+	p.command("tap 0 3 4", now)
+	if len(events) != 1 {
+		t.Fatalf("private tap lost: %q", events)
+	}
 }

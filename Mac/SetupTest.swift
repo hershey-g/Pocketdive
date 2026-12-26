@@ -2032,9 +2032,7 @@ private func b64(_ text: String) -> String { Data(text.utf8).base64EncodedString
     take("ph-pointer 7 move 805 5 6")
     take("ph-pointer 8 move 805 5")
     take("ph-pointer 8 move 805 5 6")
-    guard dispatched.count == 3, dispatched.last == .init(display: 805, action: .move(5, 6))
-    else { return bad("move escaped the shared display, bounds or session") }
-    dispatched.removeLast()
+    guard dispatched.count == 2 else { return bad("private viewer moved the cursor") }
     take("ph-release 8 control")
     take("ph-pointer 8 move 805 5 6")
     take("ph-pointer 8 tap 701 5 6")
@@ -2108,6 +2106,15 @@ private func b64(_ text: String) -> String { Data(text.utf8).base64EncodedString
     else { return bad("remember stores only a digest") }
     guard request(m, log) == yes, m.pairhopControlActive, m.pairhopConsent == nil
     else { return bad("remembered iPhone was not granted") }
+    var moved: [PairhopPointer] = []
+    m.testPairhopPointer = { moved.append($0) }
+    take(m, "ph-pointer 1 move 906 5 6")
+    take(m, "ph-pointer 1 move 701 10001 6")
+    take(m, "ph-pointer 2 move 701 5 6")
+    take(m, "ph-pointer 1 move 701 5")
+    take(m, "ph-pointer 1 move 701 5 6")
+    guard moved == [.init(display: 701, action: .move(5, 6))] else { return bad("approved menu move") }
+    m.testPairhopPointer = { _ in }
 
     let (again, _, againLog) = followupHarness(defaults: suite)
     defer { again.stop() }
@@ -2196,6 +2203,9 @@ private func b64(_ text: String) -> String { Data(text.utf8).base64EncodedString
     else { return bad("private viewer auto granted") }
     m.decidePairhop(true, remember: true)
     guard m.rememberedPointer == saved else { return bad("private viewer saved approval") }
+    guard saved != nil, m.pairhopControlActive else { return bad("private grant fixture") }
+    m.forgetRememberedPointer()
+    guard m.rememberedPointer == nil, m.pairhopControlActive else { return bad("revoke ended private control") }
     return true
   }
 

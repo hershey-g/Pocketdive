@@ -1356,10 +1356,11 @@ func makeCode(_ invitation: String) -> NSImage? {
   }
   var canRememberPointer: Bool { pairhopConsent == .control && pointerTrustDigest != nil }
 
-  /// The permanent revoke: drops the remembered approval and any live control.
+  /// The permanent revoke: drops the remembered approval and the saved iPhone's live
+  /// control. A private viewer's grant is separate and stays.
   func forgetRememberedPointer() {
     rememberedPointer = nil
-    revokePairhopControl()
+    if !privatePairhopViewer { revokePairhopControl() }
   }
 
   private func grantPairhopControl(_ session: UInt64) {
@@ -1465,6 +1466,8 @@ func makeCode(_ invitation: String) -> NSImage? {
         let pointer = PairhopPointer.parse(words.dropFirst(2)), pairhopActiveDisplays.contains(pointer.display)
       else { return }
       if privatePairhopViewer {
+        // Move is for the approved native menu viewer only.
+        if case .move = pointer.action { return }
         let secondary = pairhopSharedDisplay ?? (shareSecondDisplay ? firstExtendedDisplay : nil)
         guard pointer.display == pairhopMainDisplay || pointer.display == secondary else { return }
       } else if !launchedDisplays.contains(pointer.display) { return }

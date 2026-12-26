@@ -208,6 +208,10 @@ func (p *pairhopSession) command(text string, now time.Time) {
 		return
 	}
 	point, ok := parsePairhopPointer(fields)
+	// Move is for the approved native menu viewer only, never private R1.
+	if point.action == "move" && p.private {
+		return
+	}
 	id := p.shared[point.index]
 	if !ok || !p.control || p.demo || id == 0 || !p.activeDisplay(id) {
 		return
