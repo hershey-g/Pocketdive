@@ -108,6 +108,32 @@ import Carbon
     }
     return idle.map { (.start, $0) }
   }
+  /// Skydive's exact Session > Start Voice menu item, only when enabled. A Skydive with no
+  /// window has no mic button. Only the menu bar is read, and no other item is ever pressed.
+  func startVoiceItem() -> AXUIElement? {
+    guard AXIsProcessTrusted(),
+      let app = NSRunningApplication.runningApplications(
+        withBundleIdentifier: "com.openai.sky.dive"
+      ).first
+    else { return nil }
+    let root = AXUIElementCreateApplication(app.processIdentifier)
+    AXUIElementSetMessagingTimeout(root, 0.25)
+    guard let value = attr(root, kAXMenuBarAttribute), CFGetTypeID(value) == AXUIElementGetTypeID()
+    else { return nil }
+    func child(_ el: AXUIElement, _ role: String, _ title: String? = nil) -> AXUIElement? {
+      (attr(el, kAXChildrenAttribute) as? [AXUIElement])?.first {
+        attr($0, kAXRoleAttribute) as? String == role
+          && (title == nil || attr($0, kAXTitleAttribute) as? String == title)
+      }
+    }
+    guard let session = child(value as! AXUIElement, kAXMenuBarItemRole, "Session"),
+      let menu = child(session, kAXMenuRole),
+      let item = child(menu, kAXMenuItemRole, "Start Voice"),
+      attr(item, kAXEnabledAttribute) as? Bool == true
+    else { return nil }
+    return item
+  }
+  private func menuControl() -> AXUIElement? { sandboxed ? menuReader?() : startVoiceItem() }
   func press(_ b: AXUIElement) -> Bool {
     // Self-test: nothing is ever pressed. The press is only counted.
     if sandboxed { presses += 1; return true }
@@ -132,7 +158,9 @@ import Carbon
   /// Only phone voice coming back on (`remote`) ends a pending hand back. The person's own
   /// hotkey start leaves the watch running (it stops pressing Mute, and restores the input
   /// once Skydive stops), so the input is never left on the cable with nothing watching.
-  func start(remote: Bool) {
+  /// `open` is set only for a connected phone that may talk: ChatGPT and Skydive are opened as
+  /// needed, and no keyboard shortcut is ever posted for it.
+  func start(remote: Bool, open: Bool = false) {
     if remote {
       watch.cancel()
       pendingCheck = nil
@@ -165,11 +193,12 @@ import Carbon
         report?("Allow Pairhop in Accessibility to operate Skydive’s microphone button.")
         return
       }
-      var requested = false
+      // A menu start stands for the one Start of this unmute, even if the voice event repeats.
+      var requested = remote && menuStarted
       if remote {
         // Observe an existing connection before waiting, so a mute while the
         // route settles cannot turn into a new Start request.
-        if !restarting, let state = control()?.0 { requested = state != .start }
+        if !restarting, let state = control()?.0 { requested = requested || state != .start }
         // CoreAudio can report the new default before clients finish switching.
         // Wait for five consecutive samples (500 ms), restarting on route churn.
         var selected = 0
@@ -185,11 +214,40 @@ import Carbon
           return
         }
       }
+      var launched = false
+      if open, let apps = appControl {
+        if !apps.running(.chatGPT), let url = apps.url(.chatGPT) {
+          trace?("mic opening chatgpt")
+          // Skydive may still work on its own, so a failure here does not end the start.
+          if await apps.open(.chatGPT, url) { launched = true } else { trace?("mic chatgpt open failed") }
+          guard !Task.isCancelled else { return }
+        }
+        // Not running, hidden, or running with its window closed.
+        if !apps.running(.skydive) || apps.hidden(.skydive) || control() == nil,
+          let url = apps.url(.skydive)
+        {
+          trace?("mic opening skydive")
+          let ok = await apps.open(.skydive, url)
+          // Muted or disconnected while it was opening: press nothing.
+          guard !Task.isCancelled else { return }
+          guard ok else {
+            trace?("mic skydive open failed")
+            report?("Couldn’t open Skydive. Open it on your Mac and try again.")
+            return
+          }
+          launched = true
+        }
+        if launched {
+          for _ in 0..<40 where !runningReader() {
+            do { try await Task.sleep(for: startStep) } catch { return }
+          }
+        }
+      }
       guard runningReader() else {
         report?("Open Skydive in ChatGPT first.")
         return
       }
-      if !requested && control() == nil && !sandboxed {
+      if !open && !requested && control() == nil && !sandboxed {
         // Open the launcher once. Never send a blind Command-D to the front app.
         for down in [true, false] {
           let e = CGEvent(keyboardEventSource: nil, virtualKey: 49, keyDown: down)
@@ -199,9 +257,15 @@ import Carbon
       }
       var pressedStart = false
       var stable = 0
-      for _ in 0..<40 {
+      var sawControl = false
+      var missing = 0
+      let deadline = ContinuousClock.now + startLimit
+      // A cold start takes longer to show its controls.
+      for _ in 0..<(launched ? 160 : 40) {
         guard !Task.isCancelled else { return }
+        guard ContinuousClock.now < deadline else { break }
         let current = control()
+        if current == nil { missing += 1 } else { sawControl = true }
         if remote && !cableCurrent() {
           // Cancel only a start we just initiated, never an existing local session.
           if pressedStart, let (state, button) = current, state != .start {
@@ -216,6 +280,19 @@ import Carbon
           if !requested { break }
           pressedStart = true
           if remote { trace?("mic startup requested") }
+        }
+        // A phone unmute with no mic button anywhere: use the menu, once per unmute. A window
+        // that is only slow to appear gets a moment first.
+        if open && remote && !requested && !sawControl && !menuStarted && missing >= 8 && trusted
+          && startupCapture() != .capturing, let item = menuControl()
+        {
+          requested = true
+          menuStarted = true
+          guard pressMenu(item) else {
+            trace?("mic startup menu press failed")
+            break
+          }
+          trace?("mic startup menu requested")
         }
         if let state = current?.0, state != .start {
           // A pending or live connection returning to idle can be a manual mute.
@@ -251,6 +328,10 @@ import Carbon
       if !Task.isCancelled, remote || !listening { report?("Check Skydive. Listening couldn’t be confirmed.") }
     }
   }
+  private func pressMenu(_ item: AXUIElement) -> Bool {
+    if sandboxed { menuPresses += 1; return true }
+    return AXUIElementPerformAction(item, kAXPressAction as CFString) == .success
+  }
   /// "Expand voice input" is the only extra control ever pressed, once, and only
   /// while Skydive is capturing with no mute control on screen.
   func expandButton() -> AXUIElement? {
@@ -282,6 +363,13 @@ import Carbon
   private func cableCurrent() -> Bool { cableReader() }
   /// Self-test counter: presses that were skipped because `sandboxed`.
   private(set) var presses = 0
+  /// Self-test counter for menu presses skipped because `sandboxed`.
+  private(set) var menuPresses = 0
+  var menuReader: (() -> AXUIElement?)?
+  /// Set by a menu start until the next stop, so a repeated voice event cannot press it again.
+  private var menuStarted = false
+  /// The longest a start keeps looking once the apps are open.
+  var startLimit: Duration = .seconds(20)
   /// The person started Skydive themselves while a hand back was pending: the watch no longer
   /// presses Mute (it would fight them) and only waits for Skydive to stop on its own.
   private var quiet = false
@@ -297,6 +385,9 @@ import Carbon
   var runningReader: () -> Bool = {
     !NSRunningApplication.runningApplications(withBundleIdentifier: "com.openai.sky.dive").isEmpty
   }
+  /// Replaceable app launcher. A sandboxed self-test without one opens nothing.
+  var apps: SkydiveApps?
+  var appControl: SkydiveApps? { apps ?? (sandboxed ? nil : SkydiveApps.live) }
   /// Self-test only: never read or press the real Skydive. Controls come from these readers.
   var sandboxed = false
   var buttonReader: (() -> (Action, AXUIElement)?)?
@@ -372,7 +463,12 @@ import Carbon
     locallyStoppingRemoteVoice = false
     stopping = true
     if remoteStatus != .idle { remoteStatus = .unconfirmed }
-    var check = MicRelease(starting: !listening)
+    // A menu start that never showed it was listening may still be connecting, with no control
+    // to cancel it. Ask for a much longer quiet stretch before the Mac mic comes back.
+    var check = MicRelease(
+      starting: !listening,
+      quiet: menuStarted && !listening ? MicRelease.menuQuietSeconds : MicRelease.quietSeconds)
+    menuStarted = false
     let alreadyOff = sample(&check, mayPress: mayPress())
     work = Task { [weak self] in
       guard let self else { return }

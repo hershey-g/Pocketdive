@@ -61,7 +61,7 @@ private func isClosed(_ pipe: Pipe) -> Bool {
 @MainActor extension Model {
   // Exercise the QR gate without asking macOS for a permission or making a room.
   func testSetup() -> Bool {
-    guard testMode, child == nil, testStopListening(), testRemotePair(), testTrust(), testTrustLifecycle(), testFollowups(), testPairCode(), testRemoteCode(), testPairedCard(), testMainMenuXR(), testPairedXR(), testPairhopConsent(), testQAFixes() else { return false }
+    guard testMode, child == nil, testStopListening(), testRemotePair(), testTrust(), testTrustLifecycle(), testFollowups(), testPairCode(), testRemoteCode(), testPairedCard(), testMainMenuXR(), testPairedXR(), testPairhopConsent(), testQAFixes(), testSkydiveLaunch() else { return false }
     let sample = Model(defaults: testDefaults())
     sample.testMode = true
     sample.continueWithoutVoice()
@@ -3650,6 +3650,281 @@ private func b64(_ text: String) -> String { Data(text.utf8).base64EncodedString
       m.voiceSetupProgress()
       guard !m.voiceSetup, log.args.count == again + 1, m.listenerReady, m.mainScreen == .pairedCard else { return bad("finishing voice setup brings the listener back") }
       m.stop()
+      return true
+    }
+    return passed
+  }
+}
+
+// MARK: Opening Skydive on unmute. Fake apps only: nothing is launched or pressed.
+
+@MainActor private final class FakeApps {
+  var installed: Set<SkydiveApps.App> = [.chatGPT, .skydive]
+  var running: Set<SkydiveApps.App> = []
+  var hidden: Set<SkydiveApps.App> = []
+  var opened: [SkydiveApps.App] = []
+  var fails = false
+  /// Holds the Skydive launch open until `release` is resumed.
+  var hold = false
+  var release: CheckedContinuation<Void, Never>?
+  func control() -> SkydiveApps {
+    SkydiveApps(
+      url: { self.installed.contains($0) ? URL(fileURLWithPath: "/nonexistent/fake.app") : nil },
+      running: { self.running.contains($0) },
+      hidden: { self.hidden.contains($0) },
+      open: { app, _ in
+        self.opened.append(app)
+        if app == .skydive {
+          if self.hold { await withCheckedContinuation { self.release = $0 } }
+          if self.fails { return false }
+        }
+        self.running.insert(app)
+        self.hidden.remove(app)
+        return true
+      })
+  }
+}
+
+@MainActor extension Model {
+  fileprivate func testSkydiveLaunch() -> Bool {
+    func bad(_ label: String) -> Bool { print("FAIL skydive launch: " + label); return false }
+    var passed = true
+    func run(_ block: @MainActor () -> Bool) { if !block() { passed = false } }
+    var lines: [String] = []
+    func harness() -> (Model, FakeMic, FakeSkydive, LaunchLog, FakeApps) {
+      let (m, mic, sky, log) = micHarness()
+      let apps = FakeApps()
+      m.listening.apps = apps.control()
+      m.listening.runningReader = { apps.running.contains(.skydive) }
+      m.traceSink = { lines.append($0) }
+      m.viewOnly = false
+      m.skydiveOK = false
+      m.driver = true
+      m.accessOK = true
+      return (m, mic, sky, log, apps)
+    }
+    func trusted(_ m: Model) {
+      m.startTrustedListener()
+      m.event("session trusted")
+    }
+
+    // Idle listener: voice stays on for a closed, installed Skydive and nothing is opened.
+    run {
+      let (m, _, _, log, apps) = harness()
+      m.startTrustedListener()
+      m.event("voice 1")
+      pump(0.1)
+      guard log.args.count == 1, !log.args[0].contains("-no-voice"), !m.viewOnly else { return bad("closed Skydive forced view only") }
+      guard apps.opened.isEmpty, m.listening.presses == 0 else { return bad("idle listener opened an app") }
+      m.stop()
+      return true
+    }
+    // Not installed, or no Accessibility: still view only.
+    for missingApp in [true, false] {
+      run {
+        let (m, _, _, log, apps) = harness()
+        if missingApp { apps.installed = [] } else { m.accessOK = false }
+        m.startTrustedListener()
+        guard log.args.count == 1, log.args[0].contains("-no-voice") else { return bad("view only fallback kept") }
+        m.stop()
+        return true
+      }
+    }
+    // Both closed, controls arriving late: open each once, press once.
+    run {
+      let (m, _, sky, _, apps) = harness()
+      m.listening.startStep = .milliseconds(20)
+      trusted(m)
+      guard apps.opened.isEmpty else { return bad("opened before unmute") }
+      m.event("voice 1")
+      pump(1.4)
+      guard apps.opened == [.chatGPT, .skydive], m.listening.presses == 0 else { return bad("cold open (\(apps.opened.count))") }
+      sky.button = .start
+      pump(0.4)
+      guard m.listening.presses == 1 else { return bad("delayed control pressed once (\(m.listening.presses))") }
+      m.stop()
+      return true
+    }
+    // Hidden Skydive with ChatGPT running: only Skydive is brought back. A live mic is not toggled.
+    run {
+      let (m, _, sky, _, apps) = harness()
+      apps.running = [.chatGPT, .skydive]
+      apps.hidden = [.skydive]
+      sky.button = .stop
+      sky.capture = .capturing
+      trusted(m)
+      m.event("voice 1")
+      pump(0.25)
+      guard apps.opened == [.skydive], m.listening.presses == 0 else { return bad("hidden Skydive") }
+      m.stop()
+      return true
+    }
+    // Nested Skydive is found in whichever ChatGPT app carries it.
+    run {
+      let apps = [URL(fileURLWithPath: "/a/Codex.app"), URL(fileURLWithPath: "/b/ChatGPT.app")]
+      let found = SkydiveApps.nested(in: apps, exists: { $0.hasPrefix("/b/") })
+      guard found?.path == "/b/ChatGPT.app/Contents/Resources/Skydive.app",
+        SkydiveApps.nested(in: apps, exists: { _ in false }) == nil
+      else { return bad("nested lookup") }
+      return true
+    }
+    // A private viewer, the same as the iPhone, even after an earlier view-only choice.
+    run {
+      let (m, _, sky, _, apps) = harness()
+      m.viewOnly = true
+      sky.button = .start
+      m.event("session 192.0.2.5")
+      m.event("voice 1")
+      pump(0.3)
+      guard apps.opened == [.chatGPT, .skydive], m.listening.presses == 1 else { return bad("private viewer") }
+      m.stop()
+      return true
+    }
+    // Muted, view only, or sync off: nothing opens and nothing is pressed.
+    for mode in 0..<3 {
+      run {
+        let (m, _, sky, _, apps) = harness()
+        sky.button = .start
+        if mode == 2 { m.autoListen = false }
+        trusted(m)
+        if mode == 1 { m.viewOnly = true }
+        if mode != 0 { m.event("voice 1") }
+        pump(0.2)
+        guard apps.opened.isEmpty else { return bad("opened while muted, view only or sync off (\(mode))") }
+        // View only never receives voice from the helper, so only the others assert no press.
+        if mode != 1 { guard m.listening.presses == 0 else { return bad("pressed (\(mode))") } }
+        m.stop()
+        return true
+      }
+    }
+    // Mute while Skydive is still opening: no press, and the Mac mic comes back.
+    run {
+      let (m, mic, sky, _, apps) = harness()
+      apps.hold = true
+      trusted(m)
+      m.event("voice 1")
+      pump(0.2)
+      guard apps.release != nil, mic.claimed else { return bad("launch not in flight") }
+      m.event("voice 0")
+      sky.button = .start
+      apps.release?.resume()
+      pump(0.3)
+      guard m.listening.presses == 0, !mic.claimed else { return bad("mute during launch") }
+      m.stop()
+      return true
+    }
+    // A launch that fails says so and presses nothing.
+    run {
+      let (m, _, sky, _, apps) = harness()
+      apps.fails = true
+      sky.button = .start
+      trusted(m)
+      m.event("voice 1")
+      pump(0.3)
+      guard m.listening.presses == 0, m.notice.hasPrefix("Couldn’t open Skydive") else { return bad("launch failure") }
+      m.stop()
+      return true
+    }
+    // A Skydive with no window has no button: one menu start, never a second press of anything.
+    func menuOnly(_ m: Model) { m.listening.menuReader = { AXUIElementCreateSystemWide() } }
+    run {
+      let (m, _, sky, _, apps) = harness()
+      menuOnly(m)
+      var ready = 0
+      m.listening.ready = { ready += 1 }
+      trusted(m)
+      m.event("voice 1")
+      pump(0.3)
+      guard apps.opened == [.chatGPT, .skydive], m.listening.menuPresses == 1, ready == 0 else { return bad("menu start") }
+      m.event("voice 1")
+      pump(0.3)
+      sky.button = .start
+      pump(0.2)
+      guard m.listening.menuPresses == 1, m.listening.presses == 0, ready == 0 else { return bad("pressed again after menu start") }
+      sky.button = .stop
+      sky.capture = .capturing
+      m.event("voice 1")
+      pump(0.3)
+      guard ready == 1, m.listening.menuPresses == 1, m.listening.presses == 0 else { return bad("menu start confirmation") }
+      m.stop()
+      return true
+    }
+    // Mute after a menu start that never captured: the Mac mic waits for a long quiet stretch.
+    run {
+      let (m, mic, sky, _, _) = harness()
+      menuOnly(m)
+      sky.capture = .idle
+      var tick = 0.0
+      var lastHeld = 0.0
+      m.listening.clock = {
+        tick += 0.125
+        if mic.claimed { lastHeld = tick }
+        return tick
+      }
+      trusted(m)
+      m.event("voice 1")
+      pump(0.3)
+      let muted = tick
+      m.event("voice 0")
+      pump(2)
+      guard !mic.claimed, lastHeld - muted >= 7.5, m.listening.menuPresses == 1 else { return bad("mute after menu start") }
+      m.stop()
+      return true
+    }
+    // A button that is there is used instead of the menu, and a manual mute is left alone.
+    for first in [Listening.Action.start, .stop] {
+      run {
+        let (m, _, sky, _, _) = harness()
+        menuOnly(m)
+        sky.button = first
+        trusted(m)
+        m.event("voice 1")
+        pump(0.2)
+        sky.button = nil
+        pump(0.2)
+        guard m.listening.menuPresses == 0, m.listening.presses == (first == .start ? 1 : 0) else { return bad("menu used beside a button") }
+        m.stop()
+        return true
+      }
+    }
+    // A browser session opens no app and uses no menu.
+    run {
+      let (m, _, _, _, apps) = harness()
+      menuOnly(m)
+      apps.running = [.skydive]
+      trusted(m)
+      m.browser = true
+      m.event("voice 1")
+      pump(0.3)
+      guard apps.opened.isEmpty, m.listening.menuPresses == 0 else { return bad("browser used the menu") }
+      m.browser = false
+      m.stop()
+      return true
+    }
+    // Mute or disconnect while Skydive is opening: no menu start.
+    for disconnect in [false, true] {
+      run {
+        let (m, _, _, _, apps) = harness()
+        menuOnly(m)
+        apps.hold = true
+        trusted(m)
+        m.event("voice 1")
+        pump(0.2)
+        guard apps.release != nil else { return bad("launch not in flight") }
+        if disconnect { m.clearSession() } else { m.event("voice 0") }
+        apps.release?.resume()
+        pump(0.3)
+        guard m.listening.menuPresses == 0, m.listening.presses == 0 else { return bad("menu after cancel (\(disconnect))") }
+        m.stop()
+        return true
+      }
+    }
+    // Fixed words only: no paths or addresses.
+    run {
+      guard lines.contains("mic startup menu requested"), lines.contains("mic opening chatgpt"), lines.contains("mic opening skydive"),
+        lines.contains("mic skydive open failed"),
+        !lines.contains(where: { $0.contains("nonexistent") || $0.contains("192.0.2.5") })
+      else { return bad("traces") }
       return true
     }
     return passed
