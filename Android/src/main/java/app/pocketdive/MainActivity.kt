@@ -638,6 +638,7 @@ class MainActivity : ComponentActivity() {
             ++secondGeneration
             side.clearFrame()
             if (presented == Screen.SECOND) {
+                mainPicture.reset()
                 displayedFrame = false
                 desktop.visibility = View.INVISIBLE
             }

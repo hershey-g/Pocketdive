@@ -6,12 +6,14 @@ import android.app.AlertDialog
 import android.app.Instrumentation
 import android.app.Notification
 import android.app.NotificationManager
+import android.app.PendingIntent
 import android.content.ClipData
 import android.content.ClipboardManager
 import android.content.Intent
 import android.content.res.Configuration
 import android.graphics.Bitmap
 import android.graphics.Rect
+import android.net.Uri
 import android.os.Bundle
 import android.os.PersistableBundle
 import android.os.SystemClock
@@ -20,6 +22,7 @@ import android.view.View
 import android.view.ViewGroup
 import android.view.inspector.WindowInspector
 import android.widget.Button
+import android.widget.ProgressBar
 import android.widget.ScrollView
 import android.widget.Switch
 import android.widget.TextView
@@ -356,6 +359,7 @@ class DemoCheck : Instrumentation() {
             val event = onPairhop.get(live) as (PairhopEvent) -> Unit
             @Suppress("UNCHECKED_CAST")
             val frame = onFrame.get(live) as (FrameRequest, Bitmap, Int?, Long) -> Unit
+            val progress = checkNotNull(find(root) { it as? ProgressBar })
             fun oldFrame(generation: Int) {
                 frame(FrameRequest(Screen.SECOND, false, generation), oldImage, 2, 80)
                 check(desktop.visibility == View.INVISIBLE) { "A replaced second display frame was shown" }
@@ -376,9 +380,11 @@ class DemoCheck : Instrumentation() {
             event(PairhopEvent.SECOND_ON)
             check(find(root, "Use virtual")?.isEnabled == true)
             check(find(root, "Share second")?.isEnabled == false)
+            check(progress.visibility == View.VISIBLE) { "No progress while the replaced display had no picture" }
             oldFrame(0)
             frame(FrameRequest(Screen.SECOND, false, 1), oldImage, 2, 80)
             check(desktop.visibility == View.VISIBLE) { "Current second frame was rejected" }
+            check(progress.visibility == View.GONE) { "Progress stayed over the new second frame" }
             event(PairhopEvent.SECOND_OFF)
             event(PairhopEvent.VIRTUAL_ON)
             check(find(root, "Use physical")?.isEnabled == true)
@@ -431,6 +437,32 @@ class DemoCheck : Instrumentation() {
         }
         revealControls()
         waitFor(activity, "Unmute")
+    }
+
+    // Session A's Disconnect can arrive late, after session B has started.
+    private fun checkStaleDisconnect(activity: MainActivity, oldUri: Uri, oldIntent: PendingIntent?) {
+        fun field(name: String) = MainActivity::class.java.getDeclaredField(name).apply { isAccessible = true }
+        val live = field("live")
+        val owner = field("sessionNotification")
+        val microphone = field("microphone")
+        lateinit var current: Any
+        lateinit var currentOwner: Any
+        onMain {
+            current = checkNotNull(live.get(activity))
+            currentOwner = checkNotNull(owner.get(activity))
+            check(microphone.get(activity) != null) { "Mic was not live before the stale Disconnect" }
+        }
+        fun checkUntouched() = onMain {
+            check(live.get(activity) === current && owner.get(activity) === currentOwner &&
+                microphone.get(activity) != null) { "An old session's Disconnect reached the new session" }
+        }
+        // Closing session A cancelled its intent. Sending it may only fail or do nothing.
+        try { oldIntent?.send() } catch (_: PendingIntent.CanceledException) {}
+        SystemClock.sleep(500)
+        checkUntouched()
+        // A broadcast already in flight skips that cancellation and reaches dispatch.
+        onMain { SessionNotification.dispatch(targetContext, oldUri) }
+        checkUntouched()
     }
 
     private fun checkRecovery(activity: Activity) {
@@ -534,10 +566,23 @@ class DemoCheck : Instrumentation() {
             waitFor(activity, "Main", true)
             waitFor(activity, "Fill", true)
             waitFor(activity, "+", true)
+            val oldSession = MainActivity::class.java.getDeclaredField("sessionNotification")
+                .apply { isAccessible = true }
+            val token = SessionNotification::class.java.getDeclaredField("token").apply { isAccessible = true }
+            lateinit var oldUri: Uri
+            onMain {
+                oldUri = Uri.parse("pairhop-session://${token.get(oldSession.get(activity))}/disconnect")
+            }
+            awaitNotification("Notification lacked Disconnect") { shown ->
+                shown?.actions?.any { it.title.toString() == "Disconnect" } == true
+            }
+            val oldIntent = sessionNotification()?.actions
+                ?.singleOrNull { it.title.toString() == "Disconnect" }?.actionIntent
             pressAction(activity, "Disconnect")
             awaitNotification("Notification survived Disconnect") { it == null }
             startSession(activity, pairedName, expectedMic = false, setMic = true)
             checkSavedWorkspace(activity)
+            checkStaleDisconnect(activity, oldUri, oldIntent)
             waitFor(activity, "Disconnect", true)
             startSession(activity, pairedName, expectedMic = true, interruptMicStart = true)
             waitFor(activity, "Unmute", true)

@@ -18,7 +18,7 @@ internal class SplitFrames {
 }
 
 // A reply only counts as a picture once the main window draws it, whichever display it shows.
-// Display switches keep it; a lost session resets it.
+// Display switches keep it; a lost session or a replaced display on screen resets it.
 internal class MainPicture {
     var shown = false
         private set

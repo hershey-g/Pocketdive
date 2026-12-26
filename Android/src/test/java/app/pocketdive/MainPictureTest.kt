@@ -30,4 +30,15 @@ class MainPictureTest {
         picture.reset()
         assertFalse(picture.shown)
     }
+
+    @Test fun aReplacedDisplayHasNoPictureUntilItsNextFrame() {
+        val picture = MainPicture()
+        picture.accept(Screen.SECOND, Screen.SECOND, sideActive = false, requested = Screen.SECOND)
+        picture.reset()
+        // A reply for another display can't bring the progress spinner down.
+        assertFalse(picture.accept(Screen.MAIN, Screen.SECOND, sideActive = false, requested = Screen.MAIN))
+        assertFalse(picture.shown)
+        assertTrue(picture.accept(Screen.SECOND, Screen.SECOND, sideActive = false, requested = Screen.SECOND))
+        assertTrue(picture.shown)
+    }
 }
