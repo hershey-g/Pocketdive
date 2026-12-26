@@ -3,7 +3,9 @@
 import Foundation
 
 extension TrustTests {
-  private final class Rig {
+  /// Owned apart from the rig: MenuSwitchGrace calls end and cancel from its deinit,
+  /// while the rig that holds it is already going away.
+  private final class RigState {
     var clock = 0.0
     var begun = 0
     var ended: [Int] = []
@@ -14,24 +16,41 @@ extension TrustTests {
     var timeouts = 0
     var refuse = false
     var expireAtBegin = false
-    lazy var grace: MenuSwitchGrace = MenuSwitchGrace(
-      begin: { [unowned self] onExpiry in
-        if refuse { return nil }
-        begun += 1
-        expiries.append(onExpiry)
-        if expireAtBegin { onExpiry() }
-        return begun
-      },
-      end: { [unowned self] token, flush in
-        ended.append(token)
-        flushed.append(flush)
-      },
-      schedule: { [unowned self] _, fire in
-        timers.append(fire)
-        return { [unowned self] in cancelled += 1 }
-      },
-      now: { [unowned self] in clock })
-    func leave() -> Bool { grace.leave(onTimeout: { [unowned self] in timeouts += 1 }) }
+  }
+
+  @dynamicMemberLookup
+  private final class Rig {
+    let state: RigState
+    let grace: MenuSwitchGrace
+
+    init() {
+      let state = RigState()
+      self.state = state
+      grace = MenuSwitchGrace(
+        begin: { onExpiry in
+          if state.refuse { return nil }
+          state.begun += 1
+          state.expiries.append(onExpiry)
+          if state.expireAtBegin { onExpiry() }
+          return state.begun
+        },
+        end: { token, flush in
+          state.ended.append(token)
+          state.flushed.append(flush)
+        },
+        schedule: { _, fire in
+          state.timers.append(fire)
+          return { state.cancelled += 1 }
+        },
+        now: { state.clock })
+    }
+
+    subscript<T>(dynamicMember path: ReferenceWritableKeyPath<RigState, T>) -> T {
+      get { state[keyPath: path] }
+      set { state[keyPath: path] = newValue }
+    }
+
+    func leave() -> Bool { grace.leave(onTimeout: { [state] in state.timeouts += 1 }) }
   }
 
   static func switchGrace() {
@@ -110,6 +129,20 @@ extension TrustTests {
       r.expireAtBegin = true
       check("switch: expiry during begin holds nothing", !r.leave() && !r.grace.isHolding)
       check("switch: expiry during begin ends once", r.ended == [1] && r.timeouts == 0 && r.timers.isEmpty)
+    }
+
+    do {
+      var r: Rig? = Rig()
+      let state = r!.state
+      weak var grace = r!.grace
+      _ = r!.leave()
+      r = nil
+      check("switch deinit: a held rig is released", grace == nil)
+      check("switch deinit: ends the task once without a flush", state.ended == [1] && state.flushed == [false])
+      check("switch deinit: cancels the timer, no timeout", state.cancelled == 1 && state.timeouts == 0)
+      state.timers[0]()
+      state.expiries[0]()
+      check("switch deinit: stale callbacks do nothing", state.ended == [1] && state.timeouts == 0)
     }
   }
 }
