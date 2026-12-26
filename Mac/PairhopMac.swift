@@ -329,6 +329,11 @@ func makeCode(_ invitation: String) -> NSImage? {
   var listenerReady: Bool { trustedListening && child != nil && !connected && !recovering }
   /// Skydive, the microphone driver and (when syncing) Accessibility are all in place.
   var voiceReady: Bool { skydiveOK && driver && (!autoListen || accessOK) }
+  /// A trusted phone keeps voice while an installed Skydive is closed: unmuting opens it.
+  var trustedVoiceReady: Bool {
+    let apps = listening.apps ?? (testMode ? nil : SkydiveApps.live)
+    return (skydiveOK || apps?.url(.skydive) != nil) && driver && (!autoListen || accessOK)
+  }
   /// The phone's name from the join in flight. Kept only once that phone is the trusted one.
   private var pendingPhoneName: String?
   var pairedName: String { _ = trustRevision; return DeviceName.shown(defaults.string(forKey: Self.phoneNameKey)) }
@@ -613,7 +618,7 @@ func makeCode(_ invitation: String) -> NSImage? {
       return
     }
     // Nobody is at the Mac to finish voice setup: fall back to the screen alone.
-    if !readyForQR {
+    if !viewOnly && !trustedVoiceReady {
       viewOnly = true
       trustedForcedViewOnly = true
     }
@@ -734,7 +739,7 @@ func makeCode(_ invitation: String) -> NSImage? {
   func recheckTrustedMode() {
     guard trustedIdle, trustedForcedViewOnly else { return }
     if !testMode { refresh() }
-    guard screenOK, skydiveOK, driver, !autoListen || accessOK else { return }
+    guard screenOK, trustedVoiceReady else { return }
     trace("voice is ready, restarting the listener in full mode")
     stop("mode-change")
     startTrustedListener()
@@ -948,7 +953,10 @@ func makeCode(_ invitation: String) -> NSImage? {
   private func startSkydiveForVoice() {
     guard micGlue, autoListen, automatic || !mic.holdsCable() else { return }
     listening.trace = { [weak self] in self?.trace($0) }
-    listening.start(remote: true)
+    // Only a connected iPhone or private viewer opens apps: never an idle listener or a browser.
+    // The view-only choice is the iPhone listener's: a private viewer's helper never runs with it.
+    let viewing = (pocket || trustedListening) && viewOnly
+    listening.start(remote: true, open: connected && !browser && !recovering && !viewing)
   }
   func route() {
     guard micGlue else { return }

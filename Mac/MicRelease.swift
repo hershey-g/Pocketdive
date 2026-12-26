@@ -87,6 +87,8 @@ struct MicRelease {
   /// (not capturing yet) is not mistaken for a stopped one.
   static let quietSeconds: TimeInterval = 2
   static let quietNeeded = 3
+  static let menuQuietSeconds: TimeInterval = 8
+  private let quietHold: TimeInterval
   private var quietSince: TimeInterval?
   private var labels: StopListening
   private var quiet = 0
@@ -95,7 +97,8 @@ struct MicRelease {
   private let minimumTicks: Int
   private(set) var expanded = false
 
-  init(starting: Bool) {
+  init(starting: Bool, quiet: TimeInterval = MicRelease.quietSeconds) {
+    quietHold = quiet
     labels = StopListening(starting: starting)
     minimumTicks = starting ? 12 : 4
   }
@@ -119,7 +122,7 @@ struct MicRelease {
       capturing = 0
       quiet += 1
       if quietSince == nil { quietSince = s.now }
-      let held = s.now - (quietSince ?? s.now) >= Self.quietSeconds
+      let held = s.now - (quietSince ?? s.now) >= quietHold
       return held && quiet >= Self.quietNeeded && ticks >= minimumTicks ? .confirmed : .wait
     case .unknown:
       quiet = 0
