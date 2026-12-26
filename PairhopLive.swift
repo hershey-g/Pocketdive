@@ -28,6 +28,14 @@ import Foundation
     }
   }
 
+  // A viewer released without end() must not leave its activity behind.
+  deinit {
+    heartbeat?.cancel()
+    if let old = activity {
+      Task { await old.end(nil, dismissalPolicy: .immediate) }
+    }
+  }
+
   // Safe to call repeatedly. If Live Activities are off, or iOS refuses the
   // request, the next call tries again. A dismissed activity stays dismissed.
   func show(_ status: String, connecting: Bool, micOn: Bool,
@@ -100,7 +108,9 @@ import Foundation
       // Never forward a tap while muted: the viewer's mute may be a toggle.
       guard var muted = state, muted.micOn, let onMute else { return }
       muted.micOn = false
-      if muted.status == "Mic on" { muted.status = "Connected" }
+      // The Mac has yet to confirm the stop. The viewer's next show() says.
+      let micStatuses = ["Mic on", "Starting mic", "Waiting for Skydive", "Skydive is listening"]
+      if micStatuses.contains(muted.status) { muted.status = "Stopping" }
       state = muted
       push()
       onMute()
@@ -134,8 +144,8 @@ import Foundation
   private static func generic(_ status: String, connecting: Bool) -> String {
     let allowed = [
       "Connecting", "Reconnecting", "Connected", "Waiting for approval", "Mic on",
-      "Starting mic", "Waiting for Skydive", "Skydive is listening", "Stopping",
+      "Starting mic", "Waiting for Skydive", "Skydive is listening", "Stopping", "Paused",
     ]
-    return allowed.first { status.hasPrefix($0) } ?? (connecting ? "Connecting" : "Connected")
+    return allowed.first { status.hasPrefix($0) } ?? (connecting ? "Connecting" : "Open Pairhop to check")
   }
 }
