@@ -895,6 +895,12 @@ enum PointerArrow {
     .map { CGPoint(x: $0.0, y: $0.1) }
 
   static func frame(tip: CGPoint) -> CGRect { CGRect(origin: tip, size: size) }
+
+  /// -1 on an axis mirrors the arrow inward there, so the far edge of the viewport can't clip it.
+  static func mirror(tip: CGPoint, in viewport: CGRect) -> CGPoint {
+    CGPoint(x: tip.x + size.width + outline > viewport.maxX ? -1 : 1,
+      y: tip.y + size.height + outline > viewport.maxY ? -1 : 1)
+  }
 }
 
 // Local navigation is the default. Touch input requires explicit control in this live session.
@@ -1075,6 +1081,8 @@ private final class PointerArrowView: UIView {
   init() {
     super.init(frame: PointerArrow.frame(tip: .zero))
     isUserInteractionEnabled = false
+    // Position and mirroring both pivot on the tip.
+    layer.anchorPoint = .zero
     let path = UIBezierPath()
     path.move(to: PointerArrow.points[0])
     PointerArrow.points.dropFirst().forEach { path.addLine(to: $0) }
@@ -1211,7 +1219,10 @@ final class DesktopScroll: UIScrollView, UIScrollViewDelegate {
       return
     }
     cursor = next
-    arrow.frame = PointerArrow.frame(tip: picture.convert(next, to: self))
+    let tip = picture.convert(next, to: self)
+    let mirror = PointerArrow.mirror(tip: tip, in: bounds)
+    arrow.center = tip
+    arrow.transform = CGAffineTransform(scaleX: mirror.x, y: mirror.y)
     arrow.isHidden = false
   }
 

@@ -54,6 +54,38 @@ import Foundation
       $0.x >= 0 && $0.y >= 0 && $0.x <= PointerArrow.size.width && $0.y <= PointerArrow.size.height
     })
     precondition(PointerArrow.size.height >= 32 && PointerArrow.outline >= 2)
+    arrowMirroring()
+  }
+
+  private static func arrowMirroring() {
+    let reach = CGSize(width: PointerArrow.size.width + PointerArrow.outline,
+      height: PointerArrow.size.height + PointerArrow.outline)
+    // Unscrolled, scrolled, and letterboxed (negative offset) viewports.
+    for origin in [CGPoint.zero, CGPoint(x: 500, y: 300), CGPoint(x: -40, y: -120)] {
+      let view = CGRect(origin: origin, size: CGSize(width: 320, height: 200))
+      let corners: [(CGFloat, CGFloat, CGFloat, CGFloat)] = [
+        (view.minX, view.minY, 1, 1), (view.maxX, view.minY, -1, 1),
+        (view.minX, view.maxY, 1, -1), (view.maxX, view.maxY, -1, -1),
+      ]
+      for (x, y, mirrorX, mirrorY) in corners {
+        let tip = CGPoint(x: x, y: y)
+        let mirror = PointerArrow.mirror(tip: tip, in: view)
+        precondition(mirror == CGPoint(x: mirrorX, y: mirrorY))
+        // The tip stays put, and the rest of the arrow points back into the viewport.
+        for point in PointerArrow.points {
+          let drawn = CGPoint(x: tip.x + point.x * mirror.x, y: tip.y + point.y * mirror.y)
+          precondition(drawn.x >= view.minX && drawn.x <= view.maxX)
+          precondition(drawn.y >= view.minY && drawn.y <= view.maxY)
+        }
+      }
+      precondition(PointerArrow.mirror(tip: CGPoint(x: view.midX, y: view.midY), in: view) ==
+        CGPoint(x: 1, y: 1))
+      // Mirrors only once the outlined arrow no longer fits.
+      let fit = CGPoint(x: view.maxX - reach.width, y: view.maxY - reach.height)
+      precondition(PointerArrow.mirror(tip: fit, in: view) == CGPoint(x: 1, y: 1))
+      precondition(PointerArrow.mirror(tip: CGPoint(x: fit.x + 0.5, y: fit.y + 0.5), in: view) ==
+        CGPoint(x: -1, y: -1))
+    }
   }
 
   private static func trackpad() {
