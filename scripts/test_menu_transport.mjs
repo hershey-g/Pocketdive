@@ -1120,3 +1120,52 @@ test("fast retry: join keeps both the hello pacing and the opt-in", () => {
   assert.match(swift, /let fast = await fastRetry\(offer\)/)
   assert.match(swift, /device: device, fastRetry: fast\)/)
 })
+
+test("pointer moves need the same grant and up-to-date frame as taps", async () => {
+  const session = await connection(true)
+  const { context, control, pictures, sent } = session
+  const moves = () => sent.filter(value => typeof value === "string" && value.startsWith("ph1 move"))
+  const frame = async display => {
+    session.partFor(display, 1, 0xff, 0xd8, 0xff, 0xd9)
+    await context.frameRead
+    context.frameDisplayed()
+  }
+  try {
+    session.open(control)
+    context.answerSent()
+    session.open(pictures)
+    context.touchCommand("move 0 1 2")
+    session.host({ type: "welcome", count: 2, pairhop: 1 })
+    context.beginViewing()
+    session.host("PH1:ready")
+    await frame(0)
+    context.touchCommand("move 0 1 2")
+    context.touchMode(true)
+    context.touchCommand("move 0 1 2")
+    assert.deepEqual(moves(), [], "not before or while requesting")
+    session.host("PH1:control:on")
+    for (const bad of ["move 0 1", "move 0 1 2 3", "move 0 1 2 3 4", "move 0 10001 0", "move 0 0 10001",
+      "move 0 -1 2", "move 1 1 2", "move 0 1 2\n", "move 0 1.5 2"]) context.touchCommand(bad)
+    assert.deepEqual(moves(), [])
+    context.touchCommand("move 0 0 10000")
+    assert.deepEqual(moves(), ["ph1 move 0 0 10000"])
+
+    context.selectDisplay(1)
+    context.touchCommand("move 1 1 2")
+    context.touchCommand("move 0 1 2")
+    assert.equal(moves().length, 1, "stale display")
+    await frame(1)
+    context.touchCommand("move 1 3 4")
+    assert.equal(moves().at(-1), "ph1 move 1 3 4")
+
+    session.host("PH1:control:off")
+    context.touchCommand("move 1 5 6")
+    context.touchMode(true)
+    session.host("PH1:control:on")
+    context.touchMode(false)
+    context.touchCommand("move 1 5 6")
+    assert.equal(moves().length, 2, "revoked")
+  } finally {
+    context.close()
+  }
+})

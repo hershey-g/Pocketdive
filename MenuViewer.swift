@@ -36,7 +36,16 @@ final class MenuViewer: NSObject, ObservableObject, WKNavigationDelegate {
   @Published private(set) var capabilities = MenuCapabilities()
   @Published private(set) var display = 0
   @Published private(set) var touchControlAvailable = false
-  @Published private(set) var touchControl = TouchControlMode.viewOnly
+  @Published private(set) var touchControl = TouchControlMode.viewOnly {
+    didSet {
+      // Any end of the grant, including the Mac's own, drops what was waiting to go out.
+      guard !touchControl.isGranted else { return }
+      pacer.clear()
+      pacerTimer?.cancel()
+    }
+  }
+  private var pacer = PointerPacer()
+  private var pacerTimer: Task<Void, Never>?
   @Published private(set) var talking = false
   @Published private(set) var startingMic = false
   private var micOnFirstFrame = SessionMicStart()
@@ -966,10 +975,36 @@ final class MenuViewer: NSObject, ObservableObject, WKNavigationDelegate {
     webView?.evaluateJavaScript("touchMode(false)", completionHandler: nil)
   }
 
+  private var canSendTouch: Bool {
+    guard active, scene == .active, case .approved = phase, image != nil else { return false }
+    return touchControl.isGranted
+  }
+
   func sendTouch(_ action: TouchAction) {
-    guard active, case .approved = phase, image != nil, touchControl.isGranted else { return }
-    webView?.callAsyncJavaScript("touchCommand(command)", arguments: ["command": action.command(display: display)],
-      in: nil, in: .page, completionHandler: nil)
+    guard canSendTouch else { return }
+    let isMove: Bool
+    if case .move = action { isMove = true } else { isMove = false }
+    pacer.offer(action.command(display: display), isMove: isMove, now: ProcessInfo.processInfo.systemUptime)
+    pumpTouch()
+  }
+
+  func cancelTouchMove() { pacer.cancelMove() }
+
+  private func pumpTouch() {
+    pacerTimer?.cancel()
+    // Checked again after every wait, so nothing stale goes out later.
+    guard canSendTouch else { return pacer.clear() }
+    let now = ProcessInfo.processInfo.systemUptime
+    if let command = pacer.take(now: now) {
+      webView?.callAsyncJavaScript("touchCommand(command)", arguments: ["command": command],
+        in: nil, in: .page, completionHandler: nil)
+    }
+    guard let wait = pacer.wait(now: now) else { return }
+    pacerTimer = Task { [weak self] in
+      try? await Task.sleep(for: .seconds(wait))
+      guard !Task.isCancelled else { return }
+      self?.pumpTouch()
+    }
   }
 
   // MARK: Display picker
@@ -1337,6 +1372,8 @@ struct MenuScreen: View {
     }
   }
 
+  private static let approvePrompt = "Approve once on your Mac to start control"
+
   // MARK: Upright, like the web app
 
   private func canvas(_ frame: UIImage, zoom: Int = 0) -> some View {
@@ -1347,7 +1384,9 @@ struct MenuScreen: View {
       touch = nil
     }
     return RemoteCanvas(frame: frame, zoomTick: zoom, screen: viewer.display,
-      onDetail: viewer.setScreenDetail, onTouch: touch)
+      onDetail: viewer.setScreenDetail, onTouch: touch, onMove: { point in
+        if let point { viewer.sendTouch(.move(point)) } else { viewer.cancelTouchMove() }
+      })
   }
 
   private func upright(_ frame: UIImage) -> some View {
@@ -1423,7 +1462,7 @@ struct MenuScreen: View {
       }
       if viewer.touchControlAvailable {
         if viewer.touchControl == .requesting {
-          Text("Approve control on your Mac").font(.footnote).foregroundStyle(.secondary)
+          Text(Self.approvePrompt).font(.footnote).foregroundStyle(.secondary)
         }
         TouchControlButton(mode: viewer.touchControl, toggle: viewer.toggleTouchControl)
       }
@@ -1516,6 +1555,11 @@ struct MenuScreen: View {
               .padding(.horizontal, 14).padding(.vertical, 8)
               .background(.black.opacity(0.72), in: Capsule())
               .accessibilityAddTraits(.updatesFrequently)
+          }
+          if viewer.touchControl == .requesting {
+            Text(Self.approvePrompt).font(.footnote.weight(.semibold)).foregroundStyle(.white)
+              .padding(.horizontal, 14).padding(.vertical, 8)
+              .background(.black.opacity(0.72), in: Capsule())
           }
           HStack(alignment: .center, spacing: 14) {
             round(46) {

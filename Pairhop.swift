@@ -863,13 +863,61 @@ enum TouchAction {
   case tap(TouchPoint)
   case drag(TouchPoint, TouchPoint)
   case scroll(TouchPoint, Int)
+  /// Moves the Mac pointer without pressing anything.
+  case move(TouchPoint)
 
   func command(display: Int) -> String {
     switch self {
     case .tap(let point): return "tap \(display) \(point.x) \(point.y)"
     case .drag(let start, let end): return "drag \(display) \(start.x) \(start.y) \(end.x) \(end.y)"
     case .scroll(let point, let lines): return "scroll \(display) \(point.x) \(point.y) \(lines)"
+    case .move(let point): return "move \(display) \(point.x) \(point.y)"
     }
+  }
+}
+
+/// Paces pointer commands. The Mac drops commands that arrive close together, so moves coalesce
+/// to the latest spot at about 20 Hz and a tap, drag or scroll waits out the gap after a move.
+struct PointerPacer {
+  static let interval = 0.05
+  private var sent = -Double.infinity
+  private var action: String?
+  private var move: (command: String, since: Double)?
+
+  mutating func offer(_ command: String, isMove: Bool, now: Double) {
+    if isMove {
+      // The delay before the first move lets a second finger cancel it. Later spots keep its turn.
+      move = (command, move?.since ?? now)
+    } else {
+      // The action carries its own position, so an older waiting move is obsolete.
+      action = command
+      move = nil
+    }
+  }
+
+  /// Seconds until the next command may go out. Nil when nothing is waiting.
+  func wait(now: Double) -> Double? {
+    let open = sent + Self.interval
+    if action != nil { return max(0, open - now) }
+    if let move { return max(0, max(open, move.since + Self.interval) - now) }
+    return nil
+  }
+
+  mutating func take(now: Double) -> String? {
+    guard let wait = wait(now: now), wait <= 0.001 else { return nil }
+    sent = now
+    if let command = action {
+      action = nil
+      return command
+    }
+    defer { move = nil }
+    return move?.command
+  }
+
+  mutating func cancelMove() { move = nil }
+  mutating func clear() {
+    action = nil
+    move = nil
   }
 }
 
@@ -917,6 +965,8 @@ struct RemoteCanvas: View {
   var onTouch: ((TouchAction) -> Void)? = nil
   var framing: PrivateFraming? = nil
   var framingKey: PrivateFraming.Key? = nil
+  /// Live pointer movement. Nil spot means drop any waiting move.
+  var onMove: ((TouchPoint?) -> Void)? = nil
   @State private var trackpad = Trackpad()
 
   var body: some View {
@@ -925,7 +975,8 @@ struct RemoteCanvas: View {
         TrackpadBar(trackpad: trackpad, send: onTouch).id(screen)
       }
       DesktopSurface(frame: frame, zoomTick: zoomTick, screen: screen, onDetail: onDetail,
-        controlled: onTouch != nil, trackpad: trackpad, framing: framing, framingKey: framingKey)
+        controlled: onTouch != nil, trackpad: trackpad, framing: framing, framingKey: framingKey,
+        onMove: onTouch == nil ? nil : onMove)
         .accessibilityLabel("Shared computer screen")
     }
   }
@@ -981,6 +1032,7 @@ private struct DesktopSurface: UIViewRepresentable {
   let trackpad: Trackpad
   var framing: PrivateFraming? = nil
   var framingKey: PrivateFraming.Key? = nil
+  var onMove: ((TouchPoint?) -> Void)? = nil
   func makeUIView(context: Context) -> DesktopScroll {
     let view = DesktopScroll()
     view.zoomTick = zoomTick
@@ -988,6 +1040,7 @@ private struct DesktopSurface: UIViewRepresentable {
     view.onDetail = onDetail
     trackpad.canvas = view
     view.setControl(controlled)
+    view.onMove = onMove
     framing?.canvas = view
     view.framing = framing
     view.framingKey = framingKey
@@ -997,6 +1050,7 @@ private struct DesktopSurface: UIViewRepresentable {
     view.onDetail = onDetail
     trackpad.canvas = view
     view.setControl(controlled)
+    view.onMove = onMove
     if view.screen != screen {
       view.screen = screen
       view.refit()
@@ -1109,6 +1163,7 @@ final class DesktopScroll: UIScrollView, UIScrollViewDelegate {
   var zoomTick = 0
   var onDetail: ((Bool) -> Void)?
   private var sentDetail: Bool?
+  var onMove: ((TouchPoint?) -> Void)?
   var screen = 0
   weak var framing: PrivateFraming?
   var framingKey: PrivateFraming.Key?
@@ -1176,6 +1231,7 @@ final class DesktopScroll: UIScrollView, UIScrollViewDelegate {
   private func aim(_ touch: UITouch?, count: Int) {
     aimTouch = touch
     aimTouches = count
+    if count > 1 { onMove?(nil) }
     followAim()
   }
 
@@ -1205,9 +1261,12 @@ final class DesktopScroll: UIScrollView, UIScrollViewDelegate {
   @objc private func moveCursor(_ gesture: UIPanGestureRecognizer) {
     let delta = gesture.translation(in: picture)
     gesture.setTranslation(.zero, in: picture)
+    if gesture.state == .cancelled || gesture.state == .failed { onMove?(nil) }
     guard controlled, gesture.numberOfTouches == 1, !isZooming, !isDragging,
       gesture.state == .began || gesture.state == .changed else { return }
     updateCursor(delta)
+    // Only a finger moving the arrow reaches the Mac. Layout, zoom and two-finger pans never do.
+    if aimTouches <= 1, let target { onMove?(target) }
   }
 
   private func updateCursor(_ delta: CGPoint = .zero) {
@@ -1237,7 +1296,7 @@ final class DesktopScroll: UIScrollView, UIScrollViewDelegate {
     }
   }
   /// The next frame starts at the fit view, even when it has the same aspect ratio.
-  func refit() { source = .zero; cursor = nil; clearAim() }
+  func refit() { source = .zero; cursor = nil; clearAim(); onMove?(nil) }
   override func layoutSubviews() {
     super.layoutSubviews()
     guard source.width > 0, source.height > 0, bounds.width > 0, bounds.height > 0,
@@ -1246,6 +1305,7 @@ final class DesktopScroll: UIScrollView, UIScrollViewDelegate {
     let previous = framingKey.flatMap { framing?.positions[$0] }
     let oldBounds = picture.bounds
     clearAim()
+    onMove?(nil)
     restoringFraming = true
     viewport = bounds.size
     setZoomScale(1, animated: false)

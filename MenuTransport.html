@@ -386,10 +386,10 @@ function touchMode(enable) {
 function touchCommand(command) {
   if (closed || !approved || !pairhopGranted || displayed !== selected ||
       typeof command !== "string" || command.length > 48) return
-  const match = /^(tap|drag|scroll) ([0-9]{1,2}) ([0-9]{1,5}) ([0-9]{1,5})(?: (-?[0-9]{1,5}))?(?: ([0-9]{1,5}))?$/.exec(command)
+  const match = /^(tap|drag|scroll|move) ([0-9]{1,2}) ([0-9]{1,5}) ([0-9]{1,5})(?: (-?[0-9]{1,5}))?(?: ([0-9]{1,5}))?$/.exec(command)
   if (!match || match[0] !== command || +match[2] !== selected || +match[3] > 10000 || +match[4] > 10000) return
   const [action, extra, last] = [match[1], match[5], match[6]]
-  if (action === "tap" && (extra !== undefined || last !== undefined)) return
+  if ((action === "tap" || action === "move") && (extra !== undefined || last !== undefined)) return
   if (action === "drag" && (extra === undefined || last === undefined || +extra < 0 || +extra > 10000 || +last > 10000)) return
   if (action === "scroll" && (extra === undefined || last !== undefined || +extra === 0 || Math.abs(+extra) > 10)) return
   send("ph1 " + command)
