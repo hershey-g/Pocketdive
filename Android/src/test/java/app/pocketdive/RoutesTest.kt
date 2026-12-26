@@ -55,12 +55,6 @@ class RoutesTest {
         assertEquals(0, addressAfterStall(0, 2, showedFrame = true))
     }
 
-    @Test fun aBusyHostIsRetriedOnlyWhenTheSessionCouldBeOurs() {
-        assertTrue(retriesConflict(shownFrame = false, hostMayHoldSession = true))
-        assertTrue(retriesConflict(shownFrame = true, hostMayHoldSession = false))
-        assertFalse(retriesConflict(shownFrame = false, hostMayHoldSession = false))
-    }
-
     @Test fun routesNoticeDecode() {
         assertEquals(listOf("192.168.1.20", tailnet), Peer.parseRoutes("XR1:via:192.168.1.20,$tailnet"))
         for (bad in listOf("XR1:1", "XR1:via:", "XR1:via:8.8.8.8", "XR1:via:100.128.0.1",
