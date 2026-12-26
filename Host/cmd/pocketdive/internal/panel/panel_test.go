@@ -29,6 +29,9 @@ func TestPanel(t *testing.T) {
 	if !p.Receive(ready) || "ready "+p.PairingLink() != ready || !p.Visible || strings.Contains(p.Status(), key) {
 		t.Fatal("unexpected ready state")
 	}
+	if p.Status() != "Waiting for phone or headset" {
+		t.Fatal("status names one device type")
+	}
 	p.Visible = false
 	p.Receive("voice 0")
 	if p.Visible || "ready "+p.PairingLink() != ready {

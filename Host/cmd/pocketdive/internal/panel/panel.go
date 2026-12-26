@@ -53,7 +53,7 @@ func (p *State) Status() string {
 	case p.Invitation == "":
 		return "Starting host..."
 	case !p.Connected:
-		return "Waiting for phone"
+		return "Waiting for phone or headset"
 	case p.Voice:
 		return "Connected   /   Microphone on"
 	default:

@@ -91,6 +91,9 @@ func (windowsApps) Running(family string) (bool, error) {
 		return false, err
 	}
 	defer windows.CloseHandle(snapshot)
+	// An unreadable process must not hide a readable match further on, and with
+	// no match it leaves the answer unknown.
+	var unknown error
 	var entry windows.ProcessEntry32
 	entry.Size = uint32(unsafe.Sizeof(entry))
 	for err = windows.Process32First(snapshot, &entry); err == nil; err = windows.Process32Next(snapshot, &entry) {
@@ -98,18 +101,27 @@ func (windowsApps) Running(family string) (bool, error) {
 			continue
 		}
 		var owner uint32
-		if windows.ProcessIdToSessionId(entry.ProcessID, &owner) != nil || owner != session {
+		if err := windows.ProcessIdToSessionId(entry.ProcessID, &owner); err != nil {
+			if err != windows.ERROR_INVALID_PARAMETER { // It did not exit.
+				unknown = err
+			}
+			continue
+		}
+		if owner != session {
 			continue
 		}
 		found, err := processInFamily(entry.ProcessID, family)
-		if err != nil || found {
-			return found, err
+		if found {
+			return true, nil
+		}
+		if err != nil {
+			unknown = err
 		}
 	}
 	if err != windows.ERROR_NO_MORE_FILES {
 		return false, err
 	}
-	return false, nil
+	return false, unknown
 }
 
 func processInFamily(pid uint32, family string) (bool, error) {
@@ -196,7 +208,7 @@ func (windowsApps) AppIDs(family string) ([]string, error) {
 // IApplicationActivationManager, from shobjidl_core.h.
 type activationManager struct {
 	vtbl *struct {
-		QueryInterface, AddRef, Release                        uintptr
+		QueryInterface, AddRef, Release                           uintptr
 		ActivateApplication, ActivateForFile, ActivateForProtocol uintptr
 	}
 }
