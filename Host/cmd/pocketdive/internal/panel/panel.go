@@ -6,6 +6,8 @@ import (
 	"encoding/base64"
 	"net/netip"
 	"strings"
+
+	"pocketdive.local/host/cmd/pocketdive/internal/chatgpt"
 )
 
 var tailnet = netip.MustParsePrefix("100.64.0.0/10")
@@ -21,6 +23,18 @@ type State struct {
 	Connected, Voice, Visible bool
 
 	Problem string
+
+	Chat      chatgpt.Result
+	chatAsked bool
+}
+
+// TakeChat is true once per viewer connection, after the mic first plays.
+func (p *State) TakeChat() bool {
+	if p.chatAsked || !p.Connected || !p.Voice {
+		return false
+	}
+	p.chatAsked = true
+	return true
 }
 
 func (p *State) PairingLink() string {
@@ -39,7 +53,7 @@ func (p *State) Status() string {
 	case p.Invitation == "":
 		return "Starting host..."
 	case !p.Connected:
-		return "Waiting for iPhone"
+		return "Waiting for phone"
 	case p.Voice:
 		return "Connected   /   Microphone on"
 	default:
@@ -75,6 +89,7 @@ func (p *State) Receive(line string) bool {
 		p.Connected = value != "-"
 		p.Voice = false
 		p.Visible = false
+		p.Chat, p.chatAsked = chatgpt.None, false
 		if p.Connected {
 			p.Problem = ""
 		}

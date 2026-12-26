@@ -430,6 +430,8 @@ func (h *Host) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		}
 	}()
 	speaking := false
+	// The Windows panel reports the mic as on only once audio reaches the cable.
+	mic := micReport{afterPlay: runtime.GOOS == "windows"}
 	xrClient := ""
 	var meter, detailUntil time.Time
 	for {
@@ -452,15 +454,21 @@ func (h *Host) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 			if !h.demo && !play(data) {
 				stopAudio()
 				speaking = false
+				mic.stop()
 				emit("voice", 0)
 				emit("error", "audio")
 				select {
 				case notices <- "Audio unavailable. Check your virtual cable.":
 				default:
 				}
-			} else if panel && time.Since(meter) > 75*time.Millisecond {
-				meter = time.Now()
-				emit("peak", audioPeak(data))
+			} else {
+				if mic.played() {
+					emit("voice", 1)
+				}
+				if panel && time.Since(meter) > 75*time.Millisecond {
+					meter = time.Now()
+					emit("peak", audioPeak(data))
+				}
 			}
 			continue
 		}
@@ -502,15 +510,32 @@ func (h *Host) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 			}
 		case "mic":
 			speaking = true
-			emit("voice", 1)
+			if mic.start() {
+				emit("voice", 1)
+			}
 		case "mute":
 			emit("voice", 0)
 			speaking = false
+			mic.stop()
 			if !h.demo {
 				stopAudio()
 			}
 		}
 	}
+}
+
+// micReport chooses when a turn is reported as on: at the request, or after
+// the first successful playback.
+type micReport struct{ afterPlay, sent bool }
+
+func (m *micReport) start() bool { return !m.afterPlay }
+func (m *micReport) stop()       { m.sent = false }
+func (m *micReport) played() bool {
+	if !m.afterPlay || m.sent {
+		return false
+	}
+	m.sent = true
+	return true
 }
 
 // Older XR viewers identify their hardware once. The iPhone can enter and leave

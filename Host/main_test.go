@@ -281,3 +281,21 @@ func TestValidation(t *testing.T) {
 		}
 	}
 }
+
+func TestMicReportWaitsForPlayback(t *testing.T) {
+	windows := micReport{afterPlay: true}
+	if windows.start() {
+		t.Fatal("reported before the cable played")
+	}
+	if !windows.played() || windows.played() || windows.start() || windows.played() {
+		t.Fatal("want one report per turn")
+	}
+	windows.stop()
+	if windows.start() || !windows.played() {
+		t.Fatal("next turn not reported")
+	}
+	other := micReport{}
+	if !other.start() || other.played() {
+		t.Fatal("changed event order elsewhere")
+	}
+}
