@@ -30,6 +30,14 @@ class SessionStatusTest {
         assertEquals("Mic muted", SessionStatus(SessionPhase.RETRYING, false, "Skydive listening").text)
     }
 
+    @Test fun aMutedMicNeverReadsAsListening() {
+        fun text(state: PairhopEvent, sending: Boolean) = SessionStatus(SessionPhase.CONNECTED, sending,
+            notificationSkydive(state, sending, starting = false)).text
+        assertEquals("Mic muted", text(PairhopEvent.SKYDIVE_LISTENING, false))
+        assertEquals("Mic muted · Check Skydive on Mac", text(PairhopEvent.SKYDIVE_UNCONFIRMED, false))
+        assertEquals("Sending mic audio · Skydive listening", text(PairhopEvent.SKYDIVE_LISTENING, true))
+    }
+
     @Test fun theSkydiveWarningWaitsOutTheStartupDelay() {
         fun text(starting: Boolean) = SessionStatus(SessionPhase.CONNECTED, true,
             skydiveLabel(PairhopEvent.SKYDIVE_UNCONFIRMED, sending = true, starting = starting)).text

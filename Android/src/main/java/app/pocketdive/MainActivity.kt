@@ -490,6 +490,7 @@ class MainActivity : ComponentActivity() {
         var presented = screen
         var displayedFrame = false
         var connected = false
+        val mainPicture = MainPicture()
         var opened = false
         var pairhopReady = false
         var requestingDisplay: String? = null
@@ -599,8 +600,8 @@ class MainActivity : ComponentActivity() {
             displayHint.visibility = if (displayHint.text.isEmpty()) View.GONE else View.VISIBLE
             talk.isEnabled = connected
             talk.alpha = if (connected) 1f else 0.55f
-            progress.visibility = if (connected) View.GONE else View.VISIBLE
-            sessionPhase = sessionPhase(connected, live?.reconnecting == true, opened)
+            progress.visibility = if (mainPicture.shown) View.GONE else View.VISIBLE
+            sessionPhase = sessionPhase(mainPicture.shown, live?.reconnecting == true, opened)
             updateMicStatus()
         }
         val hideTools = object : Runnable {
@@ -903,6 +904,7 @@ class MainActivity : ComponentActivity() {
                     skydiveState = null
                     mute()
                     connected = false
+                    mainPicture.reset()
                     opened = false
                     pairhopReady = false
                     displayedFrame = false
@@ -942,7 +944,7 @@ class MainActivity : ComponentActivity() {
                 }
                 val target = frameScreen()
                 val changedCanvas = actual == target && (!displayedFrame || presented != target)
-                if (actual == target && !(side.active && request.screen == Screen.SECOND)) {
+                if (mainPicture.accept(actual, target, side.active, request.screen)) {
                     if (!displayedFrame || presented != target) {
                         presented = target
                         desktop.restoreViewport(views.getValue(presented))
@@ -1104,7 +1106,8 @@ class MainActivity : ComponentActivity() {
         skydiveStatus.text = skydiveLabel(skydiveState, sending, waitingForSkydive)
         skydiveStatus.visibility = if (skydiveStatus.text.isEmpty()) View.GONE else View.VISIBLE
         skydiveStatus.setTextColor(if (skydiveState == PairhopEvent.SKYDIVE_LISTENING) accent else muted)
-        sessionNotification?.update(SessionStatus(sessionPhase, sending, skydiveStatus.text.toString()))
+        sessionNotification?.update(SessionStatus(sessionPhase, sending,
+            notificationSkydive(skydiveState, sending, waitingForSkydive)))
     }
 
     private fun disconnect(error: String? = null) {

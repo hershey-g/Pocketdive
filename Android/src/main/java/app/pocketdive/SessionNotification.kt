@@ -35,6 +35,10 @@ internal enum class SessionAction(val path: String, val label: String) {
     MUTE("mute", "Mute"), DISCONNECT("disconnect", "Disconnect")
 }
 
+// "Listening" beside "Mic muted" reads as a live mic. Stop warnings still show.
+internal fun notificationSkydive(state: PairhopEvent?, sending: Boolean, starting: Boolean) =
+    if (!sending && state == PairhopEvent.SKYDIVE_LISTENING) "" else skydiveLabel(state, sending, starting)
+
 // Everything the notification shows. No computer name, address or error text.
 internal data class SessionStatus(val phase: SessionPhase, val sending: Boolean, val skydive: String) {
     val title: String get() = "Pairhop · ${phase.title}"
