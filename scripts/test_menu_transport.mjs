@@ -1103,3 +1103,20 @@ test("fast retry: Swift passes the sealed decision to the page", () => {
   assert.match(swift, /let fast = try await MenuSignaling\(invite: invite\)\.join\(/)
   assert.match(swift, /"answerSent\(fast\)", arguments: \["fast": fast\]/)
 })
+
+test("fast retry: only a valid welcome restores eligibility", () => {
+  const swift = readFileSync(new URL("../MenuViewer.swift", import.meta.url), "utf8")
+  assert.equal(swift.split("fastRetry.welcomed()").length, 2)
+  const at = swift.indexOf("fastRetry.welcomed()")
+  assert.ok(at > swift.indexOf("The Mac could not renew the session."))
+  assert.ok(at > swift.indexOf("recovery = updated\n"))
+})
+
+test("fast retry: join keeps both the hello pacing and the opt-in", () => {
+  const swift = readFileSync(new URL("../MenuSignaling.swift", import.meta.url), "utf8")
+  assert.match(swift, /let retryDelays = MenuPace\.helloDelays\(resuming: resuming\)/)
+  assert.match(swift, /try await postHello\(hello, using: session, retryDelays: retryDelays\)/)
+  assert.match(swift, /private func postHello\(_ hello: Request, using session: URLSession, retryDelays: \[Int\]\)/)
+  assert.match(swift, /let fast = await fastRetry\(offer\)/)
+  assert.match(swift, /device: device, fastRetry: fast\)/)
+})

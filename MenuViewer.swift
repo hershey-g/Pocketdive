@@ -722,6 +722,7 @@ final class MenuViewer: NSObject, ObservableObject, WKNavigationDelegate {
         // Save before the first ping acknowledges the Mac's key rotation.
         do { try Vault.saveRecovery(updated) } catch { Vault.clearRecovery() }
         recovery = updated
+        fastRetry.welcomed()
       }
       invite = nil
       everApproved = true

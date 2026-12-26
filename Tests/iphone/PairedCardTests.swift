@@ -183,6 +183,30 @@ extension TrustTests {
     check("fast retry: not a saved start", !opts())
     retry.attempt(savedStart: true)
     check("fast retry: only the first attempt counts", !opts())
+
+    // A valid welcome restores one eligible attempt: the first resume of the approved session.
+    retry = MenuFastRetry()
+    retry.attempt(savedStart: false)
+    retry.welcomed()
+    check("fast retry: a welcome alone does not opt in", !opts())
+    retry.attempt(savedStart: false)
+    check("fast retry: first resume after a welcome opts in", opts(remaining: 120))
+    check("fast retry: after a welcome still needs the offer", !opts(nil) && !opts(false))
+    check("fast retry: after a welcome still resume only", !opts(resuming: false))
+    check("fast retry: after a welcome still needs time", !opts(remaining: MenuFastRetry.neededSeconds - 0.1))
+    retry.attempt(savedStart: false)
+    check("fast retry: a failed resume does not restore it", !opts())
+    retry.attempt(savedStart: false)
+    check("fast retry: nor do later failures", !opts())
+    retry.welcomed()
+    retry.attempt(savedStart: false)
+    check("fast retry: the next welcome restores it", opts())
+
+    retry = MenuFastRetry()
+    retry.attempt(savedStart: true)
+    retry.attempt(savedStart: true)
+    retry.attempt(savedStart: true)
+    check("fast retry: failed saved starts never restore it", !opts())
   }
 
   static func pairedCardDetail() {
