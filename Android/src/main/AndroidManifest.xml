@@ -1,0 +1,29 @@
+<manifest xmlns:android="http://schemas.android.com/apk/res/android">
+    <uses-permission android:name="android.permission.INTERNET"/>
+    <uses-permission android:name="android.permission.CAMERA"/>
+    <uses-permission android:name="android.permission.RECORD_AUDIO"/>
+    <uses-feature android:name="android.hardware.camera.any" android:required="false"/>
+    <uses-feature android:name="android.hardware.camera" android:required="false"/>
+    <uses-feature android:name="android.hardware.camera.autofocus" android:required="false"/>
+    <uses-feature android:name="android.hardware.touchscreen" android:required="false"/>
+    <uses-feature android:name="android.hardware.microphone" android:required="false"/>
+    <application android:allowBackup="false" android:fullBackupContent="false" android:dataExtractionRules="@xml/backup" android:usesCleartextTraffic="false"
+        android:theme="@android:style/Theme.Material.NoActionBar"
+        android:label="@string/app_name" android:icon="@mipmap/pairhop_launcher">
+        <activity android:name=".MainActivity" android:exported="true" android:resizeableActivity="true"
+            android:configChanges="orientation|screenSize|screenLayout|smallestScreenSize|keyboard|keyboardHidden|navigation|uiMode|density|fontScale">
+            <intent-filter>
+                <action android:name="android.intent.action.MAIN"/>
+                <category android:name="android.intent.category.LAUNCHER"/>
+            </intent-filter>
+            <layout android:defaultWidth="1280dp" android:defaultHeight="800dp"/>
+        </activity>
+        <activity android:name=".SideWindowActivity" android:exported="false" android:resizeableActivity="true"
+            android:taskAffinity="${applicationId}.display" android:excludeFromRecents="true" android:autoRemoveFromRecents="true"
+            android:configChanges="orientation|screenSize|screenLayout|smallestScreenSize|keyboard|keyboardHidden|navigation|uiMode|density|fontScale">
+            <layout android:defaultWidth="1280dp" android:defaultHeight="720dp"/>
+            <property android:name="android.window.PROPERTY_ACTIVITY_XR_START_MODE"
+                android:value="XR_ACTIVITY_START_MODE_HOME_SPACE"/>
+        </activity>
+    </application>
+</manifest>

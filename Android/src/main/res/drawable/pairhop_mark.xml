@@ -1,0 +1,15 @@
+<vector xmlns:android="http://schemas.android.com/apk/res/android"
+    android:width="48dp" android:height="48dp"
+    android:viewportWidth="108" android:viewportHeight="108">
+    <!-- Center the visible bounds (13, 16.5) to (107, 73) at 70% of the tile's width. -->
+    <group android:pivotX="60" android:pivotY="44.75"
+        android:scaleX="0.8042553" android:scaleY="0.8042553"
+        android:translateX="-6" android:translateY="9.25">
+        <path android:pathData="M26,58 C34,10 86,10 94,58"
+            android:strokeColor="#FFFFFF" android:strokeWidth="11" android:strokeLineCap="round"/>
+        <path android:pathData="M13,60 a13,13 0 1,1 26,0 a13,13 0 1,1 -26,0 Z"
+            android:fillColor="#14213D"/>
+        <path android:pathData="M81,60 a13,13 0 1,1 26,0 a13,13 0 1,1 -26,0 Z"
+            android:fillColor="#FFC94A"/>
+    </group>
+</vector>

@@ -1,0 +1,6 @@
+<adaptive-icon xmlns:android="http://schemas.android.com/apk/res/android">
+    <background android:drawable="@color/pairhop_icon_background"/>
+    <foreground android:drawable="@drawable/pairhop_launcher_foreground"/>
+    <!-- The launcher uses the foreground's alpha as the themed icon mask. -->
+    <monochrome android:drawable="@drawable/pairhop_launcher_foreground"/>
+</adaptive-icon>
