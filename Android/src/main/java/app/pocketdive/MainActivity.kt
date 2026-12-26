@@ -901,9 +901,9 @@ class MainActivity : ComponentActivity() {
                     if (startMicOnFirstFrame) missedMicStart = true
                     startMicOnFirstFrame = false
                     skydiveState = null
+                    mute()
                     connected = false
                     opened = false
-                    mute()
                     pairhopReady = false
                     displayedFrame = false
                     desktop.visibility = View.INVISIBLE
