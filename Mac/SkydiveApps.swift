@@ -2,14 +2,14 @@
 import AppKit
 
 /// Finding and opening ChatGPT and Skydive for a phone that unmuted. Opening never presses a
-/// key or a control. Tests replace every reader, so nothing real is launched.
+/// key or a control. Only Skydive with a missing window is brought to the front. Tests replace every reader, so nothing real is launched.
 @MainActor struct SkydiveApps {
   enum App { case chatGPT, skydive }
   var url: @MainActor (App) -> URL?
   var running: @MainActor (App) -> Bool
   var hidden: @MainActor (App) -> Bool
-  /// False when macOS could not open it.
-  var open: @MainActor (App, URL) async -> Bool
+  /// `activate` brings it to the front. False when macOS could not open it.
+  var open: @MainActor (App, URL, _ activate: Bool) async -> Bool
 
   private static func ids(_ app: App) -> [String] {
     app == .skydive ? ["com.openai.sky.dive"] : ["com.openai.codex", "com.openai.chat"]
@@ -35,10 +35,10 @@ import AppKit
     url: { SkydiveApps.installed($0) },
     running: { !SkydiveApps.processes($0).isEmpty },
     hidden: { SkydiveApps.processes($0).contains { $0.isHidden } },
-    open: { app, url in
+    open: { app, url, activate in
       for process in SkydiveApps.processes(app) where process.isHidden { process.unhide() }
       let config = NSWorkspace.OpenConfiguration()
-      config.activates = false
+      config.activates = activate
       do {
         _ = try await NSWorkspace.shared.openApplication(at: url, configuration: config)
         return true

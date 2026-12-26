@@ -151,9 +151,9 @@ import Carbon
     }
     return idle.map { (.start, $0) }
   }
-  /// Skydive's exact Session > Start Voice menu item, only when enabled. A Skydive with no
-  /// window has no mic button. Only the menu bar is read, and no other item is ever pressed.
-  func startVoiceItem() -> AXUIElement? {
+  /// An exact Session menu item, only when enabled. A Skydive with no window has no mic button.
+  /// Only the menu bar is read. Callers ask for "Start Voice", "Stop Voice" or "Show Composer".
+  func sessionItem(_ title: String) -> AXUIElement? {
     guard AXIsProcessTrusted(),
       let app = NSRunningApplication.runningApplications(
         withBundleIdentifier: "com.openai.sky.dive"
@@ -171,12 +171,14 @@ import Carbon
     }
     guard let session = child(value as! AXUIElement, kAXMenuBarItemRole, "Session"),
       let menu = child(session, kAXMenuRole),
-      let item = child(menu, kAXMenuItemRole, "Start Voice"),
+      let item = child(menu, kAXMenuItemRole, title),
       attr(item, kAXEnabledAttribute) as? Bool == true
     else { return nil }
     return item
   }
-  private func menuControl() -> AXUIElement? { sandboxed ? menuReader?() : startVoiceItem() }
+  private func menuControl() -> AXUIElement? { sandboxed ? menuReader?() : sessionItem("Start Voice") }
+  private func menuStopControl() -> AXUIElement? { sandboxed ? menuStopReader?() : sessionItem("Stop Voice") }
+  private func composerControl() -> AXUIElement? { sandboxed ? composerReader?() : sessionItem("Show Composer") }
   func press(_ b: AXUIElement) -> Bool {
     // Self-test: nothing is ever pressed. The press is only counted.
     if sandboxed { presses += 1; return true }
@@ -238,7 +240,7 @@ import Carbon
         return
       }
       // A menu start stands for the one Start of this unmute, even if the voice event repeats.
-      var requested = remote && menuStarted
+      var requested = false
       if remote {
         // Observe an existing connection before waiting, so a mute while the
         // route settles cannot turn into a new Start request.
@@ -255,23 +257,44 @@ import Carbon
         guard !Task.isCancelled else { return }
         guard selected == 5, cableCurrent() else {
           report?("Skydive stayed muted. In Settings → Advanced, turn on “Use connected device as Mac mic” and try again.")
+          // This unmute already cancelled the earlier release, so end our menu voice here.
+          await abandonMenuVoice()
           return
         }
+        // A menu voice from an earlier unmute is still being stopped: let it end before any Start.
+        if menuOwned && !menuStarted && control() == nil
+          && (menuStopSent || startupCapture() == .idle && menuStopControl() != nil)
+        {
+          var left = 40
+          while pressOwnedStop() || startupCapture() == .capturing {
+            left -= 1
+            guard left > 0 else {
+              report?("Check Skydive. Its voice session hasn’t stopped.")
+              return
+            }
+            do { try await Task.sleep(for: startStep) } catch { return }
+          }
+          guard !Task.isCancelled else { return }
+          forgetMenuVoice()
+        }
+        requested = requested || menuStarted
       }
       var launched = false
       if open, let apps = appControl {
         if !apps.running(.chatGPT), let url = apps.url(.chatGPT) {
           trace?("mic opening chatgpt")
           // Skydive may still work on its own, so a failure here does not end the start.
-          if await apps.open(.chatGPT, url) { launched = true } else { trace?("mic chatgpt open failed") }
+          if await apps.open(.chatGPT, url, false) { launched = true } else { trace?("mic chatgpt open failed") }
           guard !Task.isCancelled else { return }
         }
         // Not running, hidden, or running with its window closed.
-        if !apps.running(.skydive) || apps.hidden(.skydive) || control() == nil,
+        let noControl = control() == nil
+        if !apps.running(.skydive) || apps.hidden(.skydive) || noControl,
           let url = apps.url(.skydive)
         {
           trace?("mic opening skydive")
-          let ok = await apps.open(.skydive, url)
+          // Only a missing window brings Skydive to the front: it may not draw one behind.
+          let ok = await apps.open(.skydive, url, noControl)
           // Muted or disconnected while it was opening: press nothing.
           guard !Task.isCancelled else { return }
           guard ok else {
@@ -303,6 +326,7 @@ import Carbon
       var stable = 0
       var sawControl = false
       var missing = 0
+      var revealed = false
       let deadline = ContinuousClock.now + startLimit
       // A cold start takes longer to show its controls.
       for _ in 0..<(launched ? 160 : 40) {
@@ -317,6 +341,7 @@ import Carbon
           }
           trace?("mic startup route changed")
           report?("Mac input changed. Check the microphone before starting again.")
+          await abandonMenuVoice()
           return
         }
         if let (state, b) = current, state == .start, !requested {
@@ -325,6 +350,14 @@ import Carbon
           pressedStart = true
           if remote { trace?("mic startup requested") }
         }
+        // No composer: ask Skydive to show it, once. "Hide Composer" never matches.
+        if open && remote && !revealed && !sawControl && missing >= 4 && trusted
+          && startupCapture() != .capturing, let item = composerControl()
+        {
+          revealed = true
+          missing = 0  // Give its button time to appear before the menu start below.
+          if pressMenu(item, count: &composerPresses) { trace?("mic startup composer requested") }
+        }
         // A phone unmute with no mic button anywhere: use the menu, once per unmute. A window
         // that is only slow to appear gets a moment first.
         if open && remote && !requested && !sawControl && !menuStarted && missing >= 8 && trusted
@@ -332,7 +365,10 @@ import Carbon
         {
           requested = true
           menuStarted = true
-          guard pressMenu(item) else {
+          // Owned even if the press reports failure: AX can time out after the action landed.
+          menuOwned = true
+          menuStopSent = false
+          guard pressMenu(item, count: &menuPresses) else {
             trace?("mic startup menu press failed")
             break
           }
@@ -374,11 +410,36 @@ import Carbon
       }
       if remote { trace?("mic startup unconfirmed") }
       if !Task.isCancelled, remote || !listening { report?("Check Skydive. Listening couldn’t be confirmed.") }
+      if remote { await abandonMenuVoice() }
     }
   }
-  private func pressMenu(_ item: AXUIElement) -> Bool {
-    if sandboxed { menuPresses += 1; return true }
+  private func pressMenu(_ item: AXUIElement, count: inout Int) -> Bool {
+    if sandboxed { count += 1; return true }
     return AXUIElementPerformAction(item, kAXPressAction as CFString) == .success
+  }
+  /// Press Stop Voice for a session Pairhop started, once unless the press fails.
+  /// True while the item is still enabled, so the session has not ended.
+  private func pressOwnedStop() -> Bool {
+    guard menuOwned, let item = menuStopControl() else { return false }
+    if !menuStopSent {
+      menuStopSent = pressMenu(item, count: &menuStopPresses)
+      if menuStopSent { trace?("mic menu stop requested") }
+    }
+    return true
+  }
+  /// Startup gave up or lost its route: end the voice Pairhop started from the menu. Stop Voice
+  /// can be enabled late, so look for a while. A later release looks again.
+  private func abandonMenuVoice() async {
+    if menuOwned && remoteStatus == .starting && !Task.isCancelled { remoteStatus = .unconfirmed }
+    for _ in 0..<32 {
+      guard menuOwned, !Task.isCancelled, runningReader(), control() == nil else { return }
+      if !pressOwnedStop() && menuStopSent { return }
+      do { try await Task.sleep(for: finishStep) } catch { return }
+    }
+  }
+  private func forgetMenuVoice() {
+    menuOwned = false
+    menuStopSent = false
   }
   /// "Expand voice input" is the only extra control ever pressed, once, and only
   /// while Skydive is capturing with no mute control on screen.
@@ -414,8 +475,15 @@ import Carbon
   /// Self-test counter for menu presses skipped because `sandboxed`.
   private(set) var menuPresses = 0
   var menuReader: (() -> AXUIElement?)?
+  var menuStopReader: (() -> AXUIElement?)?
+  var composerReader: (() -> AXUIElement?)?
+  private(set) var menuStopPresses = 0
+  private(set) var composerPresses = 0
   /// Set by a menu start until the next stop, so a repeated voice event cannot press it again.
   private var menuStarted = false
+  /// Pairhop started the menu voice and no stop is confirmed yet. Only then is Stop Voice pressed.
+  private var menuOwned = false
+  private var menuStopSent = false
   /// The longest a start keeps looking once the apps are open.
   var startLimit: Duration = .seconds(20)
   /// The person started Skydive themselves while a hand back was pending: the watch no longer
@@ -449,16 +517,21 @@ import Carbon
   // One look at Skydive. True once the stop is confirmed.
   private func sample(_ check: inout MicRelease, mayPress: Bool) -> Bool {
     let running = runningReader()
-    guard running else { return true }
+    guard running else { forgetMenuVoice(); return true }
     let current = control()
-    let capture = captureReader()
+    var capture = captureReader()
+    // With no button, our menu voice needs Stop Voice. Idle audio alone does not end the
+    // session, so it cannot confirm while that item is still enabled.
+    if current == nil, !quiet, pressOwnedStop() { capture = .unknown }
     var expand: AXUIElement?
     if current == nil, capture == .capturing, !check.expanded, !sandboxed, !quiet, mayPress { expand = expandButton() }
     switch check.check(
       MicRelease.Sample(
         running: true, button: current?.0, capture: capture, canExpand: expand != nil, now: clock()))
     {
-    case .confirmed: return true
+    case .confirmed:
+      forgetMenuVoice()
+      return true
     case .press:
       if !quiet, mayPress, let (state, element) = current, state != .start, press(element) { check.pressed(state) }
     case .expand:
@@ -511,11 +584,13 @@ import Carbon
     locallyStoppingRemoteVoice = false
     stopping = true
     if remoteStatus != .idle { remoteStatus = .unconfirmed }
+    // Each release may press Stop Voice once, even if an earlier press was ignored.
+    menuStopSent = false
     // A menu start that never showed it was listening may still be connecting, with no control
     // to cancel it. Ask for a much longer quiet stretch before the Mac mic comes back.
     var check = MicRelease(
       starting: !listening,
-      quiet: menuStarted && !listening ? MicRelease.menuQuietSeconds : MicRelease.quietSeconds)
+      quiet: (menuStarted || menuOwned) && !listening ? MicRelease.menuQuietSeconds : MicRelease.quietSeconds)
     menuStarted = false
     let alreadyOff = sample(&check, mayPress: mayPress())
     work = Task { [weak self] in

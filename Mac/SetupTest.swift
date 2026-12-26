@@ -3770,6 +3770,7 @@ private func b64(_ text: String) -> String { Data(text.utf8).base64EncodedString
   var running: Set<SkydiveApps.App> = []
   var hidden: Set<SkydiveApps.App> = []
   var opened: [SkydiveApps.App] = []
+  var activated: [SkydiveApps.App] = []
   var fails = false
   /// Holds the Skydive launch open until `release` is resumed.
   var hold = false
@@ -3779,8 +3780,9 @@ private func b64(_ text: String) -> String { Data(text.utf8).base64EncodedString
       url: { self.installed.contains($0) ? URL(fileURLWithPath: "/nonexistent/fake.app") : nil },
       running: { self.running.contains($0) },
       hidden: { self.hidden.contains($0) },
-      open: { app, _ in
+      open: { app, _, activate in
         self.opened.append(app)
+        if activate { self.activated.append(app) }
         if app == .skydive {
           if self.hold { await withCheckedContinuation { self.release = $0 } }
           if self.fails { return false }
@@ -3846,6 +3848,7 @@ private func b64(_ text: String) -> String { Data(text.utf8).base64EncodedString
       m.event("voice 1")
       pump(1.4)
       guard apps.opened == [.chatGPT, .skydive], m.listening.presses == 0 else { return bad("cold open (\(apps.opened.count))") }
+      guard apps.activated == [.skydive] else { return bad("missing window brings only Skydive forward") }
       sky.button = .start
       pump(0.4)
       guard m.listening.presses == 1 else { return bad("delayed control pressed once (\(m.listening.presses))") }
@@ -3862,7 +3865,7 @@ private func b64(_ text: String) -> String { Data(text.utf8).base64EncodedString
       trusted(m)
       m.event("voice 1")
       pump(0.25)
-      guard apps.opened == [.skydive], m.listening.presses == 0 else { return bad("hidden Skydive") }
+      guard apps.opened == [.skydive], apps.activated.isEmpty, m.listening.presses == 0 else { return bad("hidden Skydive") }
       m.stop()
       return true
     }
@@ -4070,6 +4073,102 @@ private func b64(_ text: String) -> String { Data(text.utf8).base64EncodedString
         m.stop()
         return true
       }
+    }
+    // Show Composer reveals the button: it is used and no menu voice is started.
+    run {
+      let (m, _, _, _, _) = harness()
+      menuOnly(m)
+      m.listening.startStep = .milliseconds(20)
+      m.listening.composerReader = { AXUIElementCreateSystemWide() }
+      m.listening.buttonReader = { [weak m] in
+        m?.listening.composerPresses == 1 ? (.start, AXUIElementCreateSystemWide()) : nil
+      }
+      trusted(m)
+      m.event("voice 1")
+      pump(0.6)
+      guard m.listening.composerPresses == 1, m.listening.presses == 1, m.listening.menuPresses == 0 else {
+        return bad("show composer")
+      }
+      m.stop()
+      return true
+    }
+    /// A windowless Skydive whose Stop Voice item is enabled while `menu.stop` is true.
+    final class Menu { var stop = false }
+    func owned(_ timeout: Duration? = nil) -> (Model, FakeMic, FakeSkydive, Menu) {
+      let (m, mic, sky, _, _) = harness()
+      let menu = Menu()
+      menuOnly(m)
+      m.listening.menuStopReader = { menu.stop ? AXUIElementCreateSystemWide() : nil }
+      m.listening.startStep = .milliseconds(20)
+      if let timeout { m.listening.startLimit = timeout }
+      sky.capture = .idle
+      trusted(m)
+      m.event("voice 1")
+      return (m, mic, sky, menu)
+    }
+    // Immediate mute, Stop Voice enabled late: one stop, and the cable is held until it is gone.
+    run {
+      let (m, mic, _, menu) = owned()
+      pump(0.5)
+      m.event("voice 0")
+      pump(0.05)
+      menu.stop = true
+      pump(0.6)
+      // Idle audio for far longer than the quiet stretch must not confirm while it is enabled.
+      guard m.listening.menuStopPresses == 1, mic.claimed else { return bad("delayed menu stop") }
+      menu.stop = false
+      pump(1.5)
+      guard m.listening.menuStopPresses == 1, !mic.claimed else { return bad("menu stop confirmed") }
+      m.stop()
+      return true
+    }
+    // Unmuting again while that stop is in flight: wait for it, then exactly one new start.
+    run {
+      let (m, _, _, menu) = owned()
+      pump(0.5)
+      menu.stop = true
+      m.event("voice 0")
+      pump(0.05)
+      m.event("voice 1")
+      pump(0.3)
+      guard m.listening.menuStopPresses == 1, m.listening.menuPresses == 1 else { return bad("start during a menu stop") }
+      menu.stop = false
+      pump(0.6)
+      guard m.listening.menuStopPresses == 1, m.listening.menuPresses == 2 else { return bad("restart after menu stop") }
+      m.stop()
+      return true
+    }
+    // A lost route and a timed out start each stop the menu voice, with no restart.
+    for routeLost in [true, false] {
+      run {
+        let (m, mic, _, menu) = owned(routeLost ? nil : .milliseconds(800))
+        pump(0.5)
+        guard m.listening.menuPresses == 1 else { return bad("menu start (\(routeLost))") }
+        if routeLost { mic.cableCurrent = false }
+        menu.stop = true
+        pump(1)
+        m.event("voice 1")
+        pump(0.2)
+        guard m.listening.menuStopPresses == 1, m.listening.menuPresses == 1 else { return bad("abandoned menu voice (\(routeLost))") }
+        menu.stop = false
+        m.stop()
+        return true
+      }
+    }
+    // A menu voice someone else started (only Stop Voice enabled) is never stopped.
+    run {
+      let (m, _, sky, _, _) = harness()
+      m.listening.menuStopReader = { AXUIElementCreateSystemWide() }
+      m.listening.startStep = .milliseconds(20)
+      sky.capture = .idle
+      trusted(m)
+      m.event("voice 1")
+      pump(0.5)
+      m.event("voice 0")
+      pump(0.5)
+      guard m.listening.menuStopPresses == 0, m.listening.menuPresses == 0 else { return bad("stopped another voice") }
+      m.stop()
+      return true
     }
     // Fixed words only: no paths or addresses.
     run {
