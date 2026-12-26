@@ -163,6 +163,11 @@ func poll() {
 			if strings.HasPrefix(line, "session ") {
 				chatRun.Add(1)
 			}
+			// Mute cancels a launch still in progress.
+			if line == "voice 0" && chatBusy {
+				chatRun.Add(1)
+				state.RearmChat()
+			}
 			if !state.Receive(line) {
 				stop("Incompatible host. Check app files.")
 				return

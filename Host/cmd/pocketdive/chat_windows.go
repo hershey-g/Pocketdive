@@ -21,7 +21,8 @@ type chatReply struct {
 }
 
 var (
-	// chatRun changes when sharing stops or the viewer changes.
+	// chatRun changes when sharing stops, the viewer changes, or the mic is
+	// muted during a launch.
 	chatRun    atomic.Uint64
 	chatBusy   bool // window thread only
 	chatDone   = make(chan chatReply, 1)
@@ -97,7 +98,7 @@ func (windowsApps) Running(family string) (bool, error) {
 	var entry windows.ProcessEntry32
 	entry.Size = uint32(unsafe.Sizeof(entry))
 	for err = windows.Process32First(snapshot, &entry); err == nil; err = windows.Process32Next(snapshot, &entry) {
-		if !strings.EqualFold(windows.UTF16ToString(entry.ExeFile[:]), "ChatGPT.exe") {
+		if !chatgpt.AppExecutable(windows.UTF16ToString(entry.ExeFile[:])) {
 			continue
 		}
 		var owner uint32
@@ -168,12 +169,20 @@ func (windowsApps) AppIDs(family string) ([]string, error) {
 	names, text := make([]*uint16, count), make([]uint16, length)
 	result, _, _ = packagesByFamily.Call(uintptr(unsafe.Pointer(name)), uintptr(unsafe.Pointer(&count)), uintptr(unsafe.Pointer(&names[0])),
 		uintptr(unsafe.Pointer(&length)), uintptr(unsafe.Pointer(&text[0])))
-	// One main package per user. Anything else is not safe to guess about.
-	if result != 0 || count != 1 {
+	if result != 0 || count == 0 || int(count) > len(names) {
+		return nil, errApps
+	}
+	// Resource packages share the family. Only the main package has the app.
+	full := make([]string, count)
+	for i := range full {
+		full[i] = windows.UTF16PtrToString(names[i])
+	}
+	index, ok := chatgpt.MainPackage(family, full)
+	if !ok {
 		return nil, errApps
 	}
 	var info uintptr
-	result, _, _ = openPackageInfo.Call(uintptr(unsafe.Pointer(names[0])), 0, uintptr(unsafe.Pointer(&info)))
+	result, _, _ = openPackageInfo.Call(uintptr(unsafe.Pointer(names[index])), 0, uintptr(unsafe.Pointer(&info)))
 	runtime.KeepAlive(text)
 	if result != 0 {
 		return nil, errApps

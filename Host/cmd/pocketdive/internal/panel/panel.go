@@ -37,6 +37,9 @@ func (p *State) TakeChat() bool {
 	return true
 }
 
+// RearmChat lets the next unmute ask again after a launch was cancelled.
+func (p *State) RearmChat() { p.chatAsked = false }
+
 func (p *State) PairingLink() string {
 	if p.Connected {
 		return ""

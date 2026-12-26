@@ -69,3 +69,40 @@ func TestOpenCancelled(t *testing.T) {
 		}
 	}
 }
+
+func TestAppExecutable(t *testing.T) {
+	for name, want := range map[string]bool{
+		"ChatGPT.exe": true, "codex.EXE": true,
+		"ChatGPT Classic.exe": false, "Codex-helper.exe": false, "codex": false, "": false,
+	} {
+		if AppExecutable(name) != want {
+			t.Errorf("%q: want %v", name, want)
+		}
+	}
+}
+
+func TestMainPackage(t *testing.T) {
+	const (
+		main  = "OpenAI.Codex_1.2.3.0_x64__2p2nqsd0c76g0"
+		arm   = "OpenAI.Codex_1.2.3.0_arm64__2p2nqsd0c76g0"
+		scale = "OpenAI.Codex_1.2.3.0_neutral_split.scale-100_2p2nqsd0c76g0"
+		lang  = "OpenAI.Codex_1.2.3.0_neutral_split.language-fr_2p2nqsd0c76g0"
+	)
+	for name, c := range map[string]struct {
+		names []string
+		want  int
+	}{
+		"only main":      {[]string{main}, 0},
+		"resources":      {[]string{scale, main, lang}, 1},
+		"none":           {nil, -1},
+		"only resources": {[]string{scale, lang}, -1},
+		"two mains":      {[]string{main, scale, arm}, -1},
+		"other family":   {[]string{main, "Other.App_1.0.0.0_x64__2p2nqsd0c76g0"}, -1},
+		"malformed":      {[]string{main, "OpenAI.Codex"}, -1},
+	} {
+		got, ok := MainPackage(Family, c.names)
+		if got != c.want || ok != (c.want >= 0) {
+			t.Errorf("%s: %d %v", name, got, ok)
+		}
+	}
+}

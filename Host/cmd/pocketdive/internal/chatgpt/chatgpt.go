@@ -10,6 +10,33 @@ import "strings"
 // OpenAI.ChatGPT). ChatGPT Classic (OpenAI.ChatGPT-Desktop) is a different app.
 const Family = "OpenAI.Codex_2p2nqsd0c76g0"
 
+// AppExecutable reports whether a process name may be the app. The caller must
+// still verify that the process belongs to Family.
+func AppExecutable(name string) bool {
+	return strings.EqualFold(name, "ChatGPT.exe") || strings.EqualFold(name, "Codex.exe")
+}
+
+// MainPackage picks the only main package among the full names installed for a
+// family. A full name is Name_Version_Architecture_ResourceId_PublisherId, and
+// the main app has no resource ID. Unexpected names or several mains fail.
+func MainPackage(family string, names []string) (int, bool) {
+	found := -1
+	for i, name := range names {
+		p := strings.Split(name, "_")
+		if len(p) != 5 || !strings.EqualFold(p[0]+"_"+p[4], family) {
+			return -1, false
+		}
+		if p[3] != "" {
+			continue
+		}
+		if found >= 0 {
+			return -1, false
+		}
+		found = i
+	}
+	return found, found >= 0
+}
+
 type Result int
 
 const (
