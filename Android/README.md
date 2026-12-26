@@ -17,7 +17,7 @@ Away from home? Use a private VPN that lets this device reach the address in you
 
 A moving bar shows while the app connects, reconnects or waits for the first picture. It has no percentage.
 
-While a session is live, one ongoing notification shows **Connecting**, **Loading desktop**, **Reconnecting** or **Connected**, the mic state and the Skydive status. It never shows the computer’s name or address. **Disconnect** ends the session. **Mute** appears only while mic audio is being sent, and nothing in the notification can turn the mic on. Opening the notification shade usually takes focus from Pairhop, which already mutes the mic. The notification is removed when the session ends, including when you leave the app. It does not keep a session running in the background.
+While a session is live, one ongoing notification shows **Connecting**, **Loading desktop**, **Reconnecting** or **Connected**, the mic state and the Skydive status. It never shows the computer’s name or address. **Disconnect** ends the session. **Mute** appears only while mic audio is being sent, and nothing in the notification can turn the mic on. Opening the notification shade usually takes focus from Pairhop, which already mutes the mic. If the connection drops or a retry is due while the shade has focus, the session ends instead of reconnecting. The notification is removed when the session ends, including when you leave the app. It does not keep a session running in the background.
 
 On Android 13 and newer, choose **Allow session notification** on the screen before **Start session**. Everything else works if you don’t.
 
