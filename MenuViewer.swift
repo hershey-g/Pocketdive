@@ -1240,7 +1240,11 @@ final class MenuViewer: NSObject, ObservableObject, WKNavigationDelegate {
     case .connecting:
       state.status = !showsCodeEntry ? "Connecting"
         : codeSubmitted ? "Checking the code" : "Enter the code from your Mac"
-    case .verify: state.status = "Waiting for approval on your Mac"
+      // Waiting on the person, not the network.
+      state.connecting = !showsCodeEntry || codeSubmitted
+    case .verify:
+      state.status = "Waiting for approval on your Mac"
+      state.connecting = false
     case .reconnecting: state.status = "Reconnecting"
     case .approved where image == nil: state.status = "Waiting for the first screen"
     case .approved:
@@ -1851,7 +1855,6 @@ struct MenuScreen: View {
           .accessibilityLabel(code.map(String.init).joined(separator: " "))
           .privacySensitive()
         Text(MenuPairingLifecycle.verifyHint).font(.footnote).foregroundStyle(.secondary)
-        LoadingBar()
       case .approved:
         Text("Waiting for the first screen…")
         LoadingBar()
@@ -1920,7 +1923,6 @@ struct MenuCodeField: View {
         }
         .disabled(!MenuCodeEntry.canSubmit(text, alreadySent: viewer.codeSubmitted))
         Text("Connecting to your Mac…").font(.footnote).foregroundStyle(.secondary)
-        LoadingBar()
       }
     }
     .onAppear { focused = true }

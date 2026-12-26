@@ -204,14 +204,14 @@ struct Home: View {
 
   /// The private R1 session's activity. R1 never confirms listening, so it only reports the mic.
   private var privateLiveState: LiveState? {
-    guard let peer = link.selected else { return nil }
-    var state = LiveState(owner: peer.id, status: "", micOn: link.speaking)
+    guard link.selected != nil, let session = link.sessionID else { return nil }
+    var state = LiveState(owner: session, status: "", micOn: link.speaking)
     if link.status.hasPrefix("Reconnecting") {
       state.status = "Reconnecting"
     } else if link.status == "Connecting" {
       state.status = "Connecting"
     } else if link.image == nil {
-      state.status = "Waiting for the first screen"
+      state.status = "Waiting for the screen"
     } else {
       state.status = link.speaking ? "Connected. Mic on" : "Connected. Mic muted"
       return state
@@ -221,14 +221,14 @@ struct Home: View {
   }
 
   private func syncPrivateLive() {
-    let id = link.selected?.id
+    let id = link.sessionID
     privateLive.sync(privateLiveState, foreground: phase == .active,
-      onMute: { [weak link] in
-        guard let link, link.selected?.id == id else { return }
+      onMute: { [weak link = self.link] in
+        guard let link, link.sessionID == id else { return }
         link.mute()
       },
-      onEnd: { [weak link] in
-        guard let link, link.selected?.id == id else { return }
+      onEnd: { [weak link = self.link] in
+        guard let link, link.sessionID == id else { return }
         stopLens()
         link.close()
         privateLive.end()

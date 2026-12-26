@@ -602,6 +602,8 @@ private final class PrivateAudioTurn: @unchecked Sendable {
 @MainActor final class Link: ObservableObject {
   @Published private(set) var list: [Peer] = []
   @Published private(set) var selected: Peer?
+  /// Names one connect() until close(). Automatic retries keep it, so an old action can't reach a new session.
+  @Published private(set) var sessionID: UUID?
   @Published private(set) var image: UIImage?
   @Published private(set) var display = PrivateDisplay.main
   @Published private(set) var displayCount = 1
@@ -656,6 +658,7 @@ private final class PrivateAudioTurn: @unchecked Sendable {
   func connect(_ p: Peer, startWithMic: Bool = false) {
     close()
     micOnFirstFrame.arm(startWithMic)
+    sessionID = UUID()
     selected = p
     status = "Connecting"
     open(p)
@@ -894,6 +897,7 @@ private final class PrivateAudioTurn: @unchecked Sendable {
     micOnFirstFrame.cancel()
     releaseSocket()
     selected = nil
+    sessionID = nil
     shownFrame = false
     retries = 0
     detailAllowed = true
