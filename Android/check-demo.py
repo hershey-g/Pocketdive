@@ -58,8 +58,8 @@ try:
         # remain muted until the explicit Unmute later in the test.
         starts = logs.count(b"simulated mic")
         mutes = logs.count(b"simulated mute")
-        if (starts, mutes) != (5, 4):
-            raise SystemExit(f"Host observed {starts} mic starts and {mutes} mutes. Expected 5 and 4.")
+        if (starts, mutes) != (6, 5):
+            raise SystemExit(f"Host observed {starts} mic starts and {mutes} mutes. Expected 6 and 5.")
 finally:
     run("reverse", "--remove", port)
 print(display_pass)

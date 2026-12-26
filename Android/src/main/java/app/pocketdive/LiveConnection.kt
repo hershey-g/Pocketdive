@@ -11,6 +11,8 @@ import okhttp3.WebSocket
 import okhttp3.WebSocketListener
 import okio.ByteString
 import java.io.IOException
+import java.net.ConnectException
+import java.net.NoRouteToHostException
 import java.net.ProtocolException
 import java.util.concurrent.Future
 import javax.net.ssl.SSLException
@@ -43,7 +45,8 @@ internal class LiveConnection(
     private var socketShowedFrame = false
     private var awaitingDetail = false
     private var voiceStarting = false
-    // An opened socket went silent before any frame, so the host may not have let it go.
+    // A socket was dropped before any frame, so the host may not have let it go.
+    // That includes a lost upgrade reply: the host accepted, this end never heard.
     private var hostMayHoldSession = false
     private var deadline: Runnable? = null
     private var deviceProof: Future<*>? = null
@@ -85,6 +88,7 @@ internal class LiveConnection(
             override fun onOpen(webSocket: WebSocket, response: Response) = update {
                 upgraded = true
                 socketOpened = true
+                active?.markOpen()
                 val next = current.withPreferred(order[addressIndex])
                 if (next !== current) {
                     current = next
@@ -160,6 +164,7 @@ internal class LiveConnection(
             }
 
             override fun onFailure(webSocket: WebSocket, t: Throwable, response: Response?) = update {
+                if (mayHaveLostSession(t, upgraded, response != null)) hostMayHoldSession = true
                 val next = nextAddress(addressIndex, order.size, upgraded, response != null)
                 if (next != null) {
                     releaseSession()
@@ -175,9 +180,11 @@ internal class LiveConnection(
                     permanentTlsFailure(t, upgraded) -> end("Secure connection failed. Pair again if the certificate changed.")
                     response?.code == 409 -> {
                         // This address replied, so retry it rather than the one that stalled.
-                        if (retriesConflict(shownFrame, hostMayHoldSession))
+                        if (retriesConflict(response.code, shownFrame, hostMayHoldSession)) {
+                            // Outlast the host's read deadline on the session it may still hold.
+                            if (hostMayHoldSession) extendedRetryWindow = true
                             handleLoss("The computer still has an active session.", resumeAt = answered)
-                        else end("The computer already has a session. End it or wait a moment and retry.")
+                        } else end("The computer already has a session. End it or wait a moment and retry.")
                     }
                     response == null && t is IOException && t !is ProtocolException ->
                         handleLoss("Connection lost.", request?.detail == true)
@@ -212,9 +219,10 @@ internal class LiveConnection(
 
     private fun stalled(detail: Boolean) {
         val next = addressAfterStall(addressIndex, order.size, socketShowedFrame)
+        if (!socketShowedFrame) hostMayHoldSession = true
         // Nothing answered yet (TCP accepted, then silence): move on now, like a failure.
         if (next != 0 && !socketOpened && inForeground()) {
-            releaseSession(abort = true)
+            releaseSession()
             addressIndex = next
             onStatus("Trying another address…")
             start()
@@ -222,10 +230,7 @@ internal class LiveConnection(
         }
         // Opened but no frame: the host may still hold that session, so back off
         // and allow enough retries to outlast its read deadline.
-        if (socketOpened && !socketShowedFrame) {
-            hostMayHoldSession = true
-            extendedRetryWindow = true
-        }
+        if (socketOpened && !socketShowedFrame) extendedRetryWindow = true
         handleLoss("No display received.", detail, next)
     }
 
@@ -249,7 +254,7 @@ internal class LiveConnection(
         }, retryDelay)
     }
 
-    private fun releaseSession(abort: Boolean = false) {
+    private fun releaseSession() {
         ++generation
         voiceStarting = false
         deviceProof?.cancel(true)
@@ -258,7 +263,7 @@ internal class LiveConnection(
         deadline = null
         // The UI stops capture before closing the socket and clears any pending mic permission.
         onSession(null)
-        if (abort) active?.abort() else active?.close()
+        active?.close()
         active = null
     }
 
@@ -295,8 +300,14 @@ internal fun nextAddress(index: Int, count: Int, upgraded: Boolean, httpReply: B
 internal fun addressAfterStall(index: Int, count: Int, showedFrame: Boolean): Int =
     if (!showedFrame && index + 1 < count) index + 1 else 0
 
-internal fun retriesConflict(shownFrame: Boolean, hostMayHoldSession: Boolean): Boolean =
-    shownFrame || hostMayHoldSession
+internal fun retriesConflict(status: Int, shownFrame: Boolean, hostMayHoldSession: Boolean): Boolean =
+    status == 409 && (shownFrame || hostMayHoldSession)
+
+// The request may have reached the host and upgraded there. A refused or
+// unroutable connection, or a failed TLS handshake, never sent it.
+internal fun mayHaveLostSession(error: Throwable, upgraded: Boolean, httpReply: Boolean): Boolean =
+    !httpReply && error is IOException && error !is ConnectException &&
+        error !is NoRouteToHostException && !permanentTlsFailure(error, upgraded)
 
 internal fun frameTimeout(detail: Boolean, voiceStarting: Boolean): Long =
     if (detail || voiceStarting) 23_000L else 10_000L

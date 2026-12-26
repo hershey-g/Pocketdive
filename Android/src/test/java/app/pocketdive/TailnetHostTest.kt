@@ -12,8 +12,10 @@ import java.util.concurrent.LinkedBlockingQueue
 import java.util.concurrent.TimeUnit
 
 // Real sockets against the synthetic host bound to this computer's Wi-Fi and
-// Tailscale addresses. Runs only when POCKETDIVE_DEMO (host binary) and
-// POCKETDIVE_DEMO_LAN (the Wi-Fi IPv4) are set and Tailscale is up.
+// Tailscale addresses. The host in this repo does not advertise XR1:via, so this
+// runs only when POCKETDIVE_DEMO (host binary) and POCKETDIVE_DEMO_LAN (the Wi-Fi
+// IPv4) are set, POCKETDIVE_DEMO_ROUTES=1 confirms that binary advertises routes,
+// and Tailscale is up.
 class TailnetHostTest {
     private class Probe : WebSocketListener() {
         val events = LinkedBlockingQueue<Any>()
@@ -31,6 +33,7 @@ class TailnetHostTest {
     @Test fun learnsTailnetAddressAndFallsBackToIt() {
         val path = System.getenv("POCKETDIVE_DEMO")
         val lan = System.getenv("POCKETDIVE_DEMO_LAN")
+        assumeTrue(System.getenv("POCKETDIVE_DEMO_ROUTES") == "1")
         assumeTrue(!path.isNullOrBlank() && !lan.isNullOrBlank())
         val host = ProcessBuilder(path, "-demo", "-ip", lan).start()
         try {

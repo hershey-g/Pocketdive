@@ -82,6 +82,7 @@ class ProtocolTest {
             override fun cancel() = error("Unexpected hard cancel")
         }
         val session = Session(socket)
+        session.markOpen()
         val first = Any()
         val pcm = shortArrayOf(0x1234, -2)
         session.frame()
@@ -100,6 +101,22 @@ class ProtocolTest {
             """{"op":"mute"}""", """{"op":"mic"}""", """{"op":"mute"}""", "close 1000"), sent)
     }
 
+    @Test fun closingBeforeTheUpgradeCancelsInsteadOfQueuingAClose() {
+        val calls = mutableListOf<String>()
+        val session = Session(object : WebSocket {
+            override fun request() = error("unused")
+            override fun queueSize() = 0L
+            override fun send(text: String) = calls.add(text)
+            override fun send(bytes: ByteString) = error("unused")
+            override fun close(code: Int, reason: String?) = calls.add("close $code")
+            override fun cancel() { calls.add("cancel") }
+        })
+        session.close()
+        session.close()
+        assertFalse(session.frame())
+        assertEquals(listOf("cancel"), calls)
+    }
+
     @Test fun viewerNeverRequestsControlOrSendsPointerInput() {
         val sent = mutableListOf<String>()
         val session = Session(object : WebSocket {
@@ -110,6 +127,7 @@ class ProtocolTest {
             override fun close(code: Int, reason: String?) = true
             override fun cancel() = error("unused")
         })
+        session.markOpen()
         for (action in listOf("request control", "tap 0 5000 5000", "drag 1 0 0 1 1", "scroll 0 1 1 3",
             "key a", "", "REQUEST CONTROL", "request control ", "proof a b\ntap 0 1 1",
             "proof a b\",\"text\":\"request control", "proof a")) {
@@ -160,6 +178,7 @@ class ProtocolTest {
             val session = Session(connect(peer, probe))
             try {
                 assertEquals("open", probe.next())
+                session.markOpen()
                 assertEquals(409, attempt(invitation))
                 repeat(3) {
                     session.frame()

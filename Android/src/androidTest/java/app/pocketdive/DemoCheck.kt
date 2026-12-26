@@ -2,6 +2,7 @@
 package app.pocketdive
 
 import android.app.Activity
+import android.app.AlertDialog
 import android.app.Instrumentation
 import android.content.ClipData
 import android.content.ClipboardManager
@@ -20,6 +21,7 @@ import android.widget.Button
 import android.widget.ScrollView
 import android.widget.Switch
 import android.widget.TextView
+import androidx.lifecycle.Lifecycle
 import java.io.File
 import java.util.Base64
 
@@ -368,6 +370,46 @@ class DemoCheck : Instrumentation() {
         waitFor(activity, "Both", true)
     }
 
+    // A dialog takes window focus while the activity stays resumed, like another window would.
+    private fun checkFocusTransfer(activity: MainActivity) {
+        val microphone = MainActivity::class.java.getDeclaredField("microphone").apply { isAccessible = true }
+        // A tap toggles the controls, so only tap while they are hidden.
+        fun revealControls() = onMain {
+            val root = activity.window.decorView
+            if (find(root, "Disconnect")?.isShown != true) find(root) { it as? Desktop }?.performClick()
+        }
+        revealControls()
+        waitFor(activity, "Unmute", true)
+        waitFor(activity, "Mute")
+        SystemClock.sleep(400)
+        lateinit var dialog: AlertDialog
+        onMain {
+            check(microphone.get(activity) != null) { "Mic was not live before the focus transfer" }
+            dialog = AlertDialog.Builder(activity).setMessage("Synthetic focus transfer").show()
+        }
+        try {
+            await({ "The main window did not lose focus" }) { !activity.hasWindowFocus() }
+            await({ "Focus transfer did not mute the mic" }) { microphone.get(activity) == null }
+            onMain {
+                check(activity.lifecycle.currentState.isAtLeast(Lifecycle.State.RESUMED)) {
+                    "The main activity did not stay resumed"
+                }
+                check(find(activity.window.decorView) { view ->
+                    (view as? TextView)?.takeIf { it.text == "Mic off after focus change. Tap Unmute." }
+                } != null) { "The focus mute was not explained" }
+            }
+        } finally {
+            onMain { dialog.dismiss() }
+        }
+        await({ "Focus did not return to the main window" }) { activity.hasWindowFocus() }
+        SystemClock.sleep(500)
+        onMain {
+            check(microphone.get(activity) == null) { "Returning focus turned the mic on" }
+        }
+        revealControls()
+        waitFor(activity, "Unmute")
+    }
+
     private fun checkRecovery(activity: Activity) {
         val root = activity.window.decorView
         val active = MainActivity::class.java.getDeclaredField("session").apply { isAccessible = true }
@@ -435,6 +477,7 @@ class DemoCheck : Instrumentation() {
             waitFor(activity, "Mute")
             SystemClock.sleep(500)
             waitFor(activity, "Mute", true)
+            checkFocusTransfer(activity)
             waitFor(activity, "Unmute", true)
             waitFor(activity, "Mute")
             SystemClock.sleep(400)

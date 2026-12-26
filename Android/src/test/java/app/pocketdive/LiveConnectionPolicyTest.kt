@@ -3,6 +3,10 @@ package app.pocketdive
 
 import org.junit.Assert.*
 import org.junit.Test
+import java.io.IOException
+import java.net.ConnectException
+import java.net.NoRouteToHostException
+import java.net.SocketTimeoutException
 import javax.net.ssl.SSLException
 import javax.net.ssl.SSLHandshakeException
 import javax.net.ssl.SSLPeerUnverifiedException
@@ -13,6 +17,24 @@ class LiveConnectionPolicyTest {
         assertTrue(permanentTlsFailure(SSLException("TLS protocol failure"), upgraded = false))
         assertTrue(permanentTlsFailure(SSLHandshakeException("Bad certificate"), upgraded = false))
         assertTrue(permanentTlsFailure(SSLPeerUnverifiedException("Unverified peer"), upgraded = true))
+    }
+
+    @Test fun aConflictIsRetriedOnlyWhenTheHostMayHoldOurOwnSession() {
+        assertTrue(retriesConflict(409, shownFrame = false, hostMayHoldSession = true))
+        assertTrue(retriesConflict(409, shownFrame = true, hostMayHoldSession = false))
+        assertFalse(retriesConflict(409, shownFrame = false, hostMayHoldSession = false))
+        for (status in listOf(401, 403)) {
+            assertFalse(retriesConflict(status, shownFrame = true, hostMayHoldSession = true))
+        }
+    }
+
+    @Test fun onlyAFailureThatCouldHaveLostTheUpgradeMarksTheSessionHeld() {
+        assertTrue(mayHaveLostSession(SocketTimeoutException(), upgraded = false, httpReply = false))
+        assertTrue(mayHaveLostSession(IOException("reset"), upgraded = false, httpReply = false))
+        assertFalse(mayHaveLostSession(IOException(), upgraded = false, httpReply = true))
+        assertFalse(mayHaveLostSession(ConnectException(), upgraded = false, httpReply = false))
+        assertFalse(mayHaveLostSession(NoRouteToHostException(), upgraded = false, httpReply = false))
+        assertFalse(mayHaveLostSession(SSLHandshakeException("Bad certificate"), upgraded = false, httpReply = false))
     }
 
     @Test fun theFinalDetailRetryOutlastsTheHostsTwentySecondReadDeadline() {

@@ -52,6 +52,9 @@ private val deviceProofAction = Regex("proof [A-Za-z0-9_-]+ [A-Za-z0-9_-]+")
 internal class Session(private val socket: WebSocket) {
     private var turn: Any? = null
     private var closed = false
+    private var opened = false
+
+    @Synchronized fun markOpen() { opened = true }
 
     @Synchronized fun frame(both: Boolean = false) = !closed && socket.send(
         if (both) """{"op":"frame","text":"pair"}""" else """{"op":"frame"}"""
@@ -87,8 +90,7 @@ internal class Session(private val socket: WebSocket) {
         if (!socket.send("""{"op":"mute"}""")) socket.cancel()
     }
 
-    // For a socket that never answered: a close handshake would leave it dialing.
-    @Synchronized fun abort() {
+    @Synchronized private fun abort() {
         closed = true
         turn = null
         socket.cancel()
@@ -96,6 +98,8 @@ internal class Session(private val socket: WebSocket) {
 
     @Synchronized fun close() {
         if (closed) return
+        // close() before the upgrade only queues a frame and leaves the dial running.
+        if (!opened) return abort()
         closed = true
         mute()
         // Flush mute before closing. OkHttp bounds the close handshake to two seconds.
