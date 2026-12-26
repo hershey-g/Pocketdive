@@ -11,6 +11,7 @@ import (
 	"os/exec"
 	"path/filepath"
 	"runtime"
+	"strings"
 	"syscall"
 	"unsafe"
 
@@ -139,6 +140,7 @@ func start(revoke bool) {
 // The panel host exits on pipe EOF, including when the UI crashes.
 // Reap it before letting the user bind the port again.
 func stop(problem string) {
+	chatRun.Add(1)
 	if child != nil {
 		control.Close()
 		child.Process.Kill()
@@ -158,11 +160,20 @@ func poll() {
 				stop("Check address, port or credentials.")
 				return
 			}
+			if strings.HasPrefix(line, "session ") {
+				chatRun.Add(1)
+			}
+			// Mute cancels a launch still in progress.
+			if line == "voice 0" && chatBusy {
+				chatRun.Add(1)
+				state.RearmChat()
+			}
 			if !state.Receive(line) {
 				stop("Incompatible host. Check app files.")
 				return
 			}
 		default:
+			pollChat()
 			if before != state {
 				render()
 			}
@@ -188,12 +199,15 @@ func render() {
 	label(heading, state.Status())
 	bitmap = nil
 	label(showQR, "Show pairing QR")
-	message := "Choose your private network. Start sharing to let a paired iPhone view the primary display.\r\n\r\nVoice needs VB-CABLE. Select CABLE Output in the receiving app.\r\n\r\nClosing this window stops sharing. Saved pairings remain valid."
+	message := "Choose your private network. Start sharing to let a paired phone or headset view the primary display.\r\n\r\nVoice needs VB-CABLE. Select CABLE Output in the receiving app.\r\n\r\nClosing this window stops sharing. Saved pairings remain valid."
 	switch {
 	case len(addresses) == 0:
 		message = "Connect to a private Wi-Fi, Ethernet or Tailscale network, then click Refresh."
 	case state.Connected:
-		message = "One iPhone is connected. Use the phone to unmute or mute.\r\n\r\nStop sharing disconnects the phone and turns off the host."
+		message = "One phone or headset is connected. Use it to unmute or mute.\r\n\r\nStop sharing disconnects it and turns off the host."
+		if guide := state.Chat.Guide(); guide != "" {
+			message += "\r\n\r\n" + guide
+		}
 	case ready && !protected:
 		message = "Windows could not protect the pairing QR from screen capture. Use Copy pairing link and paste it in Pairhop."
 	case ready && protected && state.Visible:
@@ -205,9 +219,9 @@ func render() {
 		}
 		bitmap = code.Bitmap()
 		label(showQR, "Hide pairing QR")
-		message = "Scan or paste in Pairhop on iPhone. Keep this reusable link private."
+		message = "Scan or paste in Pairhop on your iPhone or Android XR device. Keep this reusable link private."
 	case ready:
-		message = "On your iPhone, open Pairhop and choose Pair a computer, then Scan QR code.\r\n\r\nAlready paired? Select this PC on your phone."
+		message = "Open Pairhop on your iPhone or Android XR device and pair this PC with the QR code or link.\r\n\r\nAlready paired? Select this PC there."
 	}
 	height := int32(360)
 	if bitmap != nil {
@@ -266,7 +280,7 @@ func proc(h win.HWND, m uint32, w, l uintptr) uintptr {
 			poll()
 			if link := state.PairingLink(); link != "" {
 				if copyInvitation(h, link) {
-					label(hint, "Pairing link copied. Paste in Pairhop on iPhone. Keep it private.")
+					label(hint, "Pairing link copied. Paste it in Pairhop on your phone or headset. Keep it private.")
 				} else {
 					label(hint, "Could not copy. Try again or scan the QR.")
 				}
@@ -277,12 +291,12 @@ func proc(h win.HWND, m uint32, w, l uintptr) uintptr {
 				render()
 			}
 		case resetID:
-			if child == nil && win.MessageBox(h, wide("Revoke every saved phone and start sharing with a new pairing code?"), wide("Pairhop"), win.MB_YESNO|win.MB_DEFBUTTON2) == win.IDYES {
+			if child == nil && win.MessageBox(h, wide("Revoke every saved phone and headset and start sharing with a new pairing code?"), wide("Pairhop"), win.MB_YESNO|win.MB_DEFBUTTON2) == win.IDYES {
 				start(true)
 			}
 		case aboutID:
 			win.MessageBox(h, wide("Pairhop by Hershey G\r\nPair once. Hop anywhere.\r\n\r\n"+
-				"Pairhop lets you see your PC's screens, show your phone camera and talk to Skydive from your phone.\r\n\r\nThis Windows build shares the main display and sends phone microphone audio to a compatible input. Camera preview and Skydive controls are available on Mac.\r\n\r\n"+
+				"Pairhop lets you see your PC's screens, show your phone camera and talk to Skydive from your phone.\r\n\r\nThis Windows build shares the main display and sends phone or headset microphone audio to a compatible input. When you unmute, it can open the ChatGPT app. You select Skydive yourself. Camera preview and Skydive controls are available on Mac.\r\n\r\n"+
 				"Skydive is a product of OpenAI. Pairhop is an independent project and is not affiliated with or endorsed by OpenAI.\r\n\r\n"+
 				"Pairhop is a fork of Pocketdive by Samraaj Bath, licensed GPL-3.0-only."), wide("About Pairhop"), win.MB_OK)
 		case win.IDCANCEL:

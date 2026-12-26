@@ -6,6 +6,8 @@ import (
 	"net/netip"
 	"strings"
 	"testing"
+
+	"pocketdive.local/host/cmd/pocketdive/internal/chatgpt"
 )
 
 func TestNetworks(t *testing.T) {
@@ -26,6 +28,9 @@ func TestPanel(t *testing.T) {
 	}
 	if !p.Receive(ready) || "ready "+p.PairingLink() != ready || !p.Visible || strings.Contains(p.Status(), key) {
 		t.Fatal("unexpected ready state")
+	}
+	if p.Status() != "Waiting for phone or headset" {
+		t.Fatal("status names one device type")
 	}
 	p.Visible = false
 	p.Receive("voice 0")
@@ -48,5 +53,34 @@ func TestPanel(t *testing.T) {
 	p.Receive("error " + key)
 	if strings.Contains(p.Status(), key) {
 		t.Fatal("leaked pipe data")
+	}
+}
+
+func TestChatRequestedOncePerViewer(t *testing.T) {
+	p := State{IP: "10.0.0.1"}
+	for _, line := range []string{"voice 1", "session -", "voice 1", "session 10.0.0.2", "voice 0", "error audio"} {
+		p.Receive(line)
+		if p.TakeChat() {
+			t.Fatal("asked without playing mic:", line)
+		}
+	}
+	p.Receive("voice 1")
+	if !p.TakeChat() || p.TakeChat() {
+		t.Fatal("want exactly one request")
+	}
+	p.Chat = chatgpt.Opened
+	p.Receive("voice 0")
+	p.Receive("voice 1")
+	if p.TakeChat() || p.Chat != chatgpt.Opened {
+		t.Fatal("repeated on the next unmute")
+	}
+	p.Receive("session -")
+	if p.Chat != chatgpt.None {
+		t.Fatal("stale guidance")
+	}
+	p.Receive("session 10.0.0.2")
+	p.Receive("voice 1")
+	if !p.TakeChat() {
+		t.Fatal("new viewer was not served")
 	}
 }
