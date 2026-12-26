@@ -22,7 +22,70 @@ import Foundation
     microphonePermission()
     visibleCrop()
     lensSize()
+    aimingAids()
     print("Private viewer protocol and crop checks passed")
+  }
+
+  private static func aimingAids() {
+    let image = CGRect(x: 0, y: 0, width: 400, height: 200)
+    func spot(_ x: CGFloat, _ y: CGFloat, touches: Int = 1, controlled: Bool = false) -> CGPoint? {
+      AimRing.spot(CGPoint(x: x, y: y), image: image, touches: touches, controlled: controlled)
+    }
+    // Placed exactly under the finger, including at the image edges.
+    precondition(spot(123.5, 45) == CGPoint(x: 123.5, y: 45))
+    precondition(spot(0, 0) == .zero)
+    precondition(spot(400, 200) == CGPoint(x: 400, y: 200))
+    // Hidden in the letterbox, for two fingers, with no finger, under control and with no image.
+    precondition(spot(10, -1) == nil)
+    precondition(spot(401, 10) == nil)
+    precondition(spot(10, 10, touches: 2) == nil)
+    precondition(spot(10, 10, touches: 0) == nil)
+    precondition(spot(10, 10, controlled: true) == nil)
+    precondition(AimRing.spot(.zero, image: .zero, touches: 1, controlled: false) == nil)
+    // Visible around a fingertip and long enough to see after a tap.
+    precondition(AimRing.diameter >= 80)
+    precondition(AimRing.linger >= 0.3 && AimRing.fade > 0)
+
+    let tip = CGPoint(x: 220, y: 115)
+    let frame = PointerArrow.frame(tip: tip)
+    precondition(frame.origin == tip && frame.size == PointerArrow.size)
+    precondition(PointerArrow.points.first == .zero)
+    precondition(PointerArrow.points.allSatisfy {
+      $0.x >= 0 && $0.y >= 0 && $0.x <= PointerArrow.size.width && $0.y <= PointerArrow.size.height
+    })
+    precondition(PointerArrow.size.height >= 32 && PointerArrow.outline >= 2)
+    arrowMirroring()
+  }
+
+  private static func arrowMirroring() {
+    let reach = CGSize(width: PointerArrow.size.width + PointerArrow.outline,
+      height: PointerArrow.size.height + PointerArrow.outline)
+    // Unscrolled, scrolled, and letterboxed (negative offset) viewports.
+    for origin in [CGPoint.zero, CGPoint(x: 500, y: 300), CGPoint(x: -40, y: -120)] {
+      let view = CGRect(origin: origin, size: CGSize(width: 320, height: 200))
+      let corners: [(CGFloat, CGFloat, CGFloat, CGFloat)] = [
+        (view.minX, view.minY, 1, 1), (view.maxX, view.minY, -1, 1),
+        (view.minX, view.maxY, 1, -1), (view.maxX, view.maxY, -1, -1),
+      ]
+      for (x, y, mirrorX, mirrorY) in corners {
+        let tip = CGPoint(x: x, y: y)
+        let mirror = PointerArrow.mirror(tip: tip, in: view)
+        precondition(mirror == CGPoint(x: mirrorX, y: mirrorY))
+        // The tip stays put, and the rest of the arrow points back into the viewport.
+        for point in PointerArrow.points {
+          let drawn = CGPoint(x: tip.x + point.x * mirror.x, y: tip.y + point.y * mirror.y)
+          precondition(drawn.x >= view.minX && drawn.x <= view.maxX)
+          precondition(drawn.y >= view.minY && drawn.y <= view.maxY)
+        }
+      }
+      precondition(PointerArrow.mirror(tip: CGPoint(x: view.midX, y: view.midY), in: view) ==
+        CGPoint(x: 1, y: 1))
+      // Mirrors only once the outlined arrow no longer fits.
+      let fit = CGPoint(x: view.maxX - reach.width, y: view.maxY - reach.height)
+      precondition(PointerArrow.mirror(tip: fit, in: view) == CGPoint(x: 1, y: 1))
+      precondition(PointerArrow.mirror(tip: CGPoint(x: fit.x + 0.5, y: fit.y + 0.5), in: view) ==
+        CGPoint(x: -1, y: -1))
+    }
   }
 
   private static func trackpad() {
