@@ -1,0 +1,4 @@
+<!-- The adaptive layers are 108 units across and the launcher masks the center 72.
+     Inset the artwork to those 72 units so its visible width stays at 70%. -->
+<inset xmlns:android="http://schemas.android.com/apk/res/android"
+    android:drawable="@drawable/pairhop_mark" android:inset="16.666667%"/>

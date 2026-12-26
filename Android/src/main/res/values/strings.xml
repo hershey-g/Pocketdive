@@ -1,0 +1,8 @@
+<resources>
+    <string name="app_name" translatable="false">Pairhop</string>
+    <string name="brand_wordmark" translatable="false">pairhop</string>
+    <string name="brand_tagline">Pair once. Hop anywhere.</string>
+    <string name="fork_credit">Pairhop is a fork of Pocketdive by Samraaj Bath, licensed GPL-3.0-only.</string>
+    <string name="mute">Mute</string>
+    <string name="unmute">Unmute</string>
+</resources>
