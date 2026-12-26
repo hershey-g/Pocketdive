@@ -30,7 +30,8 @@ internal class LiveConnection(
     private val onAudioError: () -> Unit,
     private val onPairhop: (PairhopEvent) -> Unit,
     private val onEnd: (String) -> Unit,
-    private val onPeerUpdate: (Peer) -> Unit = {}
+    private val onPeerUpdate: (Peer) -> Unit = {},
+    private val onSocketOpen: () -> Unit = {}
 ) {
     private val main = Handler(Looper.getMainLooper())
     private var active: Session? = null
@@ -96,6 +97,7 @@ internal class LiveConnection(
                 }
                 order = current.addresses
                 addressIndex = 0
+                onSocketOpen()
                 sendFrame()
             }
 

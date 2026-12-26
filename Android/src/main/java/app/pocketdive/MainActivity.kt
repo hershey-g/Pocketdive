@@ -13,6 +13,7 @@ import android.graphics.drawable.GradientDrawable
 import android.graphics.drawable.RippleDrawable
 import android.graphics.drawable.StateListDrawable
 import android.net.Uri
+import android.os.Build
 import android.os.Bundle
 import android.os.SystemClock
 import android.provider.Settings
@@ -53,6 +54,9 @@ class MainActivity : ComponentActivity() {
     private var missedMicStart = false
     private var mutedForFocus = false
     private lateinit var skydiveStatus: TextView
+    private var sessionNotification: SessionNotification? = null
+    private var sessionPhase = SessionPhase.CONNECTING
+    private var notificationButton: Button? = null
     private var selectedComputer: Peer? = null
     private lateinit var talk: Button
     private lateinit var micStatus: TextView
@@ -90,6 +94,12 @@ class MainActivity : ComponentActivity() {
         }
     }
 
+    // Asked only from the setup page, so the dialog never takes focus from a live session.
+    private val notificationPermission = registerForActivityResult(RequestPermission()) { allowed ->
+        notificationButton?.visibility = View.GONE
+        if (!allowed) notice("Session notification is off. You can allow it in app settings.")
+    }
+
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         displayConfiguration = Configuration(resources.configuration)
@@ -105,6 +115,7 @@ class MainActivity : ComponentActivity() {
             }
         }
         setContentView(root)
+        SessionNotification.cancelLeftover(this)
         onBackPressedDispatcher.addCallback(this) {
             when {
                 live != null -> disconnect()
@@ -266,6 +277,13 @@ class MainActivity : ComponentActivity() {
                 }
             })
             gap()
+            if (Build.VERSION.SDK_INT >= 33 &&
+                checkSelfPermission(POST_NOTIFICATIONS) != PackageManager.PERMISSION_GRANTED) {
+                addView(button("Allow session notification") {
+                    notificationPermission.launch(POST_NOTIFICATIONS)
+                }.also { notificationButton = it })
+                gap()
+            }
             addView(button("Back") { home() })
         }
     }
@@ -472,6 +490,7 @@ class MainActivity : ComponentActivity() {
         var presented = screen
         var displayedFrame = false
         var connected = false
+        var opened = false
         var pairhopReady = false
         var requestingDisplay: String? = null
         var secondGeneration = 0
@@ -485,6 +504,7 @@ class MainActivity : ComponentActivity() {
         var touchingTools = false
         var screenButtons = emptyMap<Screen, Button>()
         lateinit var tools: View
+        lateinit var progress: ProgressBar
         lateinit var qualityLabel: TextView
         lateinit var toolsButton: Button
         lateinit var cinema: Button
@@ -579,6 +599,8 @@ class MainActivity : ComponentActivity() {
             displayHint.visibility = if (displayHint.text.isEmpty()) View.GONE else View.VISIBLE
             talk.isEnabled = connected
             talk.alpha = if (connected) 1f else 0.55f
+            progress.visibility = if (connected) View.GONE else View.VISIBLE
+            sessionPhase = sessionPhase(connected, live?.reconnecting == true, opened)
             updateMicStatus()
         }
         val hideTools = object : Runnable {
@@ -801,9 +823,15 @@ class MainActivity : ComponentActivity() {
             toolsButton = compactButton("") { setTools(!toolsVisible) }.apply {
                 setActionIcon(R.drawable.ic_controls, "Controls")
             }
+            progress = ProgressBar(this, null, android.R.attr.progressBarStyleHorizontal).apply {
+                isIndeterminate = true
+                indeterminateTintList = ColorStateList.valueOf(accent)
+                contentDescription = "Loading desktop"
+            }
             val status = panel().apply {
                 setPadding(dp(12), 0, dp(12), dp(4))
                 setBackgroundColor(ColorUtils.setAlphaComponent(ink, 246))
+                addView(progress, -1, -2)
                 addView(panel(true).apply {
                     share(panel().apply {
                         addView(micStatus.apply { setPadding(0, dp(5), 0, dp(6)) })
@@ -851,6 +879,10 @@ class MainActivity : ComponentActivity() {
 
         val connection = LiveConnection(
             onPeerUpdate = ::remember,
+            onSocketOpen = {
+                opened = true
+                syncControls()
+            },
             peer = peer,
             inForeground = { mainHasFocus() || side.hasFocus },
             chooseFrame = { detailAllowed ->
@@ -869,8 +901,9 @@ class MainActivity : ComponentActivity() {
                     if (startMicOnFirstFrame) missedMicStart = true
                     startMicOnFirstFrame = false
                     skydiveState = null
-                    mute()
                     connected = false
+                    opened = false
+                    mute()
                     pairhopReady = false
                     displayedFrame = false
                     desktop.visibility = View.INVISIBLE
@@ -997,6 +1030,9 @@ class MainActivity : ComponentActivity() {
         )
         live = connection
         root.keepScreenOn = topResumed
+        sessionNotification = SessionNotification(applicationContext, onMute = { mute() },
+            onDisconnect = { disconnect() })
+        syncControls()
         connection.start()
     }
 
@@ -1068,9 +1104,13 @@ class MainActivity : ComponentActivity() {
         skydiveStatus.text = skydiveLabel(skydiveState, sending, waitingForSkydive)
         skydiveStatus.visibility = if (skydiveStatus.text.isEmpty()) View.GONE else View.VISIBLE
         skydiveStatus.setTextColor(if (skydiveState == PairhopEvent.SKYDIVE_LISTENING) accent else muted)
+        sessionNotification?.update(SessionStatus(sessionPhase, sending, skydiveStatus.text.toString()))
     }
 
     private fun disconnect(error: String? = null) {
+        // First, so the teardown below can't post it again.
+        sessionNotification?.close()
+        sessionNotification = null
         mute()
         live?.close()
         live = null

@@ -4,6 +4,8 @@ package app.pocketdive
 import android.app.Activity
 import android.app.AlertDialog
 import android.app.Instrumentation
+import android.app.Notification
+import android.app.NotificationManager
 import android.content.ClipData
 import android.content.ClipboardManager
 import android.content.Intent
@@ -73,6 +75,25 @@ class DemoCheck : Instrumentation() {
                 true
             }
         }
+
+    // Notification checks need the permission on Android 13 and newer. See the Android README.
+    private val notifications by lazy { targetContext.getSystemService(NotificationManager::class.java) }
+
+    private fun sessionNotification() =
+        notifications.activeNotifications.singleOrNull { it.id == SessionNotification.ID }?.notification
+
+    private fun awaitNotification(message: String, condition: (Notification?) -> Boolean) {
+        if (notifications.areNotificationsEnabled()) await({ message }) { condition(sessionNotification()) }
+    }
+
+    // Uses the notification action when it can be posted, the in-app button otherwise.
+    private fun pressAction(activity: Activity, label: String) {
+        if (!notifications.areNotificationsEnabled()) return waitFor(activity, label, true)
+        awaitNotification("Notification lacked $label") { shown ->
+            shown?.actions?.any { it.title.toString() == label } == true
+        }
+        checkNotNull(sessionNotification()).actions.single { it.title.toString() == label }.actionIntent.send()
+    }
 
     private fun paste(activity: Activity, text: String) {
         val clipboard = activity.getSystemService(ClipboardManager::class.java)
@@ -472,6 +493,10 @@ class DemoCheck : Instrumentation() {
             val pairedName = checkClipboardPairing(activity, vault, peer)
             startSession(activity, pairedName, expectedMic = false)
             checkDisplays(activity)
+            awaitNotification("Missing muted session notification") { shown ->
+                shown?.extras?.getCharSequence(Notification.EXTRA_TITLE)?.toString() == "Pairhop · Connected" &&
+                    shown.actions.map { it.title.toString() } == listOf("Disconnect")
+            }
             checkLiveLayout(activity, listing)
             checkDisplayReplacementControls(activity)
             checkResizeAndToolsInteraction(activity)
@@ -495,7 +520,7 @@ class DemoCheck : Instrumentation() {
             checkMessage(starting, PairhopEvent.SKYDIVE_UNCONFIRMED)
             SystemClock.sleep(3_000)
             checkMessage(warning)
-            waitFor(activity, "Mute", true)
+            pressAction(activity, "Mute")
             checkFocusTransfer(activity)
             waitFor(activity, "Unmute", true)
             waitFor(activity, "Mute")
@@ -509,7 +534,8 @@ class DemoCheck : Instrumentation() {
             waitFor(activity, "Main", true)
             waitFor(activity, "Fill", true)
             waitFor(activity, "+", true)
-            waitFor(activity, "Disconnect", true)
+            pressAction(activity, "Disconnect")
+            awaitNotification("Notification survived Disconnect") { it == null }
             startSession(activity, pairedName, expectedMic = false, setMic = true)
             checkSavedWorkspace(activity)
             waitFor(activity, "Disconnect", true)
@@ -526,6 +552,7 @@ class DemoCheck : Instrumentation() {
                 SystemClock.sleep(100)
             }
             check(disconnected) { "Connection persisted in background" }
+            awaitNotification("Notification survived backgrounding") { it == null }
             status = Activity.RESULT_OK
             result.putString("stream", "PASS: display JPEGs Both 1616x500, Main 800x500, Both 1616x500\n" +
                 "PASS: live layout, canvas gestures, vault, mic, mute, muted recovery, auto-hide, background\n" +
